@@ -1,0 +1,318 @@
+//! CEF process bootstrap, initialization, shutdown and the `Engine` commands.
+
+use crate::client::{AeroClient, Pending, Shared, Tabs};
+use crate::ui_task::on_ui;
+use aero_core::engine::{Engine, EngineEvent};
+use aero_core::geometry::PhysRect;
+use aero_core::ids::TabId;
+use cef::*;
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
+};
+
+fn main_args() -> (MainArgs, Option<CommandLine>) {
+    // Initialize the CEF API version before any other call.
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    let args = args::Args::new();
+    let cmd = args.as_cmd_line();
+    (args.as_main_args().clone(), cmd)
+}
+
+/// CEF starts renderer, GPU and utility processes from this same exe with a
+/// `--type=` switch. Call first thing in `main`: `Some(code)` means this is such
+/// a sub-process, which has already run and must exit with `code`.
+pub fn run_subprocess_if_needed() -> Option<i32> {
+    let (main_args, cmd) = main_args();
+    let is_sub = cmd.is_some_and(|c| c.has_switch(Some(&CefString::from("type"))) != 0);
+    if !is_sub {
+        return None;
+    }
+    let mut app = AeroApp::new(Arc::new(Mutex::new(None)));
+    Some(execute_process(Some(&main_args), Some(&mut app), std::ptr::null_mut()))
+}
+
+wrap_app! {
+    struct AeroApp {
+        ready: Arc<Mutex<Option<Sender<()>>>>,
+    }
+
+    impl App {
+        fn on_before_command_line_processing(
+            &self,
+            _process_type: Option<&CefString>,
+            command_line: Option<&mut CommandLine>,
+        ) {
+            let Some(cl) = command_line else { return };
+            // Keeps Chromium from creating its own spare renderer ahead of time.
+            cl.append_switch(Some(&CefString::from("disable-spare-renderer")));
+        }
+
+        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+            Some(AeroBrowserProcess::new(self.ready.clone()))
+        }
+    }
+}
+
+wrap_browser_process_handler! {
+    struct AeroBrowserProcess {
+        ready: Arc<Mutex<Option<Sender<()>>>>,
+    }
+
+    impl BrowserProcessHandler {
+        fn on_context_initialized(&self) {
+            if let Some(tx) = self.ready.lock().ok().and_then(|mut r| r.take()) {
+                let _ = tx.send(());
+            }
+        }
+    }
+}
+
+/// The CEF engine. Cheap to clone; all clones drive the same browsers.
+#[derive(Clone)]
+pub struct CefEngine {
+    shared: Arc<Shared>,
+}
+
+/// Initializes CEF with its profile under `profile_dir` and waits until it is
+/// ready to create browsers.
+pub fn init(profile_dir: &Path) -> Result<(CefEngine, Receiver<EngineEvent>), String> {
+    let (main_args, _) = main_args();
+    let root = profile_dir.join("cef");
+    std::fs::create_dir_all(&root).map_err(|e| format!("profile dir: {e}"))?;
+
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let mut app = AeroApp::new(Arc::new(Mutex::new(Some(ready_tx))));
+    let settings = Settings {
+        no_sandbox: 1,
+        multi_threaded_message_loop: 1,
+        persist_session_cookies: 1,
+        root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
+        cache_path: CefString::from(root.join("Default").to_string_lossy().as_ref()),
+        log_file: CefString::from(profile_dir.join("cef.log").to_string_lossy().as_ref()),
+        log_severity: LogSeverity::WARNING,
+        // #151517: the design's window colour, so a loading tab never flashes white.
+        background_color: 0xFF15_1517,
+        ..Default::default()
+    };
+    if initialize(Some(&main_args), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
+        return Err("CEF initialize failed (see cef.log in the profile folder)".into());
+    }
+    ready_rx
+        .recv_timeout(Duration::from_secs(15))
+        .map_err(|_| "CEF context did not initialize in 15 s".to_string())?;
+
+    let (tx, rx) = mpsc::channel();
+    let shared = Arc::new(Shared { tx, tabs: Mutex::new(Tabs::default()) });
+    Ok((CefEngine { shared }, rx))
+}
+
+pub(crate) fn apply_bounds(browser: &Browser, r: PhysRect) {
+    if let Some(host) = browser.host() {
+        let hwnd = host.window_handle().0 as HWND;
+        unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), r.x, r.y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+}
+
+pub(crate) fn apply_visible(browser: &Browser, visible: bool) {
+    if let Some(host) = browser.host() {
+        let hwnd = host.window_handle().0 as HWND;
+        unsafe { ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE }) };
+        host.was_hidden(!visible as i32);
+    }
+}
+
+/// Where a new browser goes. Built into a `WindowInfo` on the CEF UI thread,
+/// because `WindowInfo` itself cannot cross threads.
+enum Placement {
+    Child { parent: isize, rect: PhysRect },
+    Hidden,
+}
+
+impl Placement {
+    fn window_info(&self) -> WindowInfo {
+        let base = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() };
+        match *self {
+            Placement::Child { parent, rect } => base.set_as_child(
+                sys::HWND(parent as *mut _),
+                &Rect { x: rect.x, y: rect.y, width: rect.w, height: rect.h },
+            ),
+            Placement::Hidden => WindowInfo {
+                style: WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                bounds: Rect { x: 0, y: 0, width: 1280, height: 800 },
+                ..base
+            },
+        }
+    }
+}
+
+fn browser_settings() -> BrowserSettings {
+    BrowserSettings { background_color: 0xFF15_1517, ..Default::default() }
+}
+
+impl CefEngine {
+    fn with_browser(&self, tab: TabId, f: impl FnOnce(Browser) + Send + 'static) {
+        let shared = self.shared.clone();
+        on_ui(move || {
+            if let Some(b) = shared.browser(tab) {
+                f(b);
+            }
+        });
+    }
+
+    fn create(&self, tab: TabId, place: Placement, url: &str) {
+        let shared = self.shared.clone();
+        let url = url.to_string();
+        if let Ok(mut t) = shared.tabs.lock() {
+            t.pending.entry(tab).or_insert_with(Pending::default);
+        }
+        on_ui(move || {
+            let window_info = place.window_info();
+            let mut client = AeroClient::new(shared, tab);
+            let target = CefString::from(url.as_str());
+            browser_host_create_browser(
+                Some(&window_info),
+                Some(&mut client),
+                Some(&target),
+                Some(&browser_settings()),
+                None,
+                None,
+            );
+        });
+    }
+
+    /// Creates a tab in its own hidden top-level window (`--smoke` mode).
+    pub fn create_hidden_tab(&self, tab: TabId, url: &str) {
+        self.create(tab, Placement::Hidden, url);
+    }
+
+    /// Asks every tab to close and waits until CEF has released them all.
+    /// Returns `false` if some were still open after `timeout`.
+    pub fn close_all_and_wait(&self, timeout: Duration) -> bool {
+        let shared = self.shared.clone();
+        on_ui(move || {
+            let browsers: Vec<Browser> = shared
+                .tabs
+                .lock()
+                .map(|t| t.live.values().cloned().collect())
+                .unwrap_or_default();
+            for b in browsers {
+                if let Some(h) = b.host() {
+                    h.close_browser(1);
+                }
+            }
+        });
+        let start = Instant::now();
+        while self.shared.live_count() > 0 {
+            if start.elapsed() > timeout {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// Shuts CEF down. Call once, on the thread that called [`init`], after
+    /// [`Self::close_all_and_wait`].
+    pub fn shutdown(self) {
+        shutdown();
+    }
+}
+
+impl Engine for CefEngine {
+    fn create_tab(&self, tab: TabId, parent_hwnd: isize, rect: PhysRect, url: &str) {
+        self.create(tab, Placement::Child { parent: parent_hwnd, rect }, url);
+    }
+
+    fn navigate(&self, tab: TabId, url: &str) {
+        let url = url.to_string();
+        if self.shared.browser(tab).is_none()
+            && let Ok(mut t) = self.shared.tabs.lock()
+            && let Some(p) = t.pending.get_mut(&tab)
+        {
+            p.url = Some(url);
+            return;
+        }
+        self.with_browser(tab, move |b| {
+            if let Some(f) = b.main_frame() {
+                f.load_url(Some(&CefString::from(url.as_str())));
+            }
+        });
+    }
+
+    fn go_back(&self, tab: TabId) {
+        self.with_browser(tab, |b| b.go_back());
+    }
+
+    fn go_forward(&self, tab: TabId) {
+        self.with_browser(tab, |b| b.go_forward());
+    }
+
+    fn reload(&self, tab: TabId) {
+        self.with_browser(tab, |b| b.reload());
+    }
+
+    fn stop(&self, tab: TabId) {
+        self.with_browser(tab, |b| b.stop_load());
+    }
+
+    fn set_bounds(&self, tab: TabId, rect: PhysRect) {
+        if self.shared.browser(tab).is_none()
+            && let Ok(mut t) = self.shared.tabs.lock()
+            && let Some(p) = t.pending.get_mut(&tab)
+        {
+            p.bounds = Some(rect);
+            return;
+        }
+        self.with_browser(tab, move |b| apply_bounds(&b, rect));
+    }
+
+    fn set_visible(&self, tab: TabId, visible: bool) {
+        if self.shared.browser(tab).is_none()
+            && let Ok(mut t) = self.shared.tabs.lock()
+            && let Some(p) = t.pending.get_mut(&tab)
+        {
+            p.visible = Some(visible);
+            return;
+        }
+        self.with_browser(tab, move |b| apply_visible(&b, visible));
+    }
+
+    fn close_tab(&self, tab: TabId) {
+        self.with_browser(tab, |b| {
+            if let Some(h) = b.host() {
+                h.close_browser(0);
+            }
+        });
+    }
+
+    fn find(&self, tab: TabId, text: &str, forward: bool) {
+        let text = text.to_string();
+        self.with_browser(tab, move |b| {
+            if let Some(h) = b.host() {
+                h.find(Some(&CefString::from(text.as_str())), forward as i32, 0, 1);
+            }
+        });
+    }
+
+    fn stop_find(&self, tab: TabId) {
+        self.with_browser(tab, |b| {
+            if let Some(h) = b.host() {
+                h.stop_finding(1);
+            }
+        });
+    }
+
+    fn set_zoom(&self, tab: TabId, level: f64) {
+        self.with_browser(tab, move |b| {
+            if let Some(h) = b.host() {
+                h.set_zoom_level(level);
+            }
+        });
+    }
+}
