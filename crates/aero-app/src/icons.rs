@@ -43,7 +43,8 @@ pub fn logo() -> Handle {
     Handle::from_memory(&include_bytes!("../assets/logo/aero-mark.svg")[..])
 }
 
-/// The "aero" lettering for the new-tab page (geometric strokes, warm white).
+/// The "AERO" lettering for the new-tab page: thin, wide caps; the A has no
+/// crossbar so it echoes the Kanat mark.
 pub fn wordmark() -> Handle {
     Handle::from_memory(&include_bytes!("../assets/logo/aero-word.svg")[..])
 }

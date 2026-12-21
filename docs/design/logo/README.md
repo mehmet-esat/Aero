@@ -10,4 +10,4 @@ Seçilen işaret: **Kanat** (`mark-kanat.svg`), iki tonlu şeftali renginde ok u
 
 ## Yazı (wordmark)
 
-Yeni sekme sayfasındaki "aero" yazısı bir fonttan gelmiyor, çizgilerle çizildi: `assets/logo/aero-word.svg`, kaynağı `word-lower-light.svg`. Diğer seçenekler (`word-lower-regular.svg`, `word-upper-light.svg`) `python build_words.py` ile üretiliyor. Hepsi `words-preview.html` sayfasında gerçek arka planın üzerinde karşılaştırılabilir.
+Yeni sekme sayfasındaki "AERO" yazısı bir fonttan gelmiyor, çizgilerle çizildi: `assets/logo/aero-word.svg`, kaynağı `word-upper-light.svg`. Diğer seçenekler (`word-lower-light.svg`, `word-lower-regular.svg`) `python build_words.py` ile üretiliyor. Hepsi `words-preview.html` sayfasında gerçek arka planın üzerinde karşılaştırılabilir.

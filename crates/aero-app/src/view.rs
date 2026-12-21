@@ -280,8 +280,8 @@ fn new_tab_page(s: &Aero) -> El<'_> {
 
     let word = row![
         svg(icons::logo()).width(61).height(61),
-        // Drawn lettering (assets/logo/aero-word.svg), viewBox 177.8 x 44.
-        svg(icons::wordmark()).width(202).height(50),
+        // Drawn lettering (assets/logo/aero-word.svg), viewBox 194.0 x 44.
+        svg(icons::wordmark()).width(203).height(46),
     ]
     .spacing(18)
     .align_y(Alignment::Center);
