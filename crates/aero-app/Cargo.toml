@@ -11,11 +11,13 @@ path = "src/main.rs"
 [dependencies]
 aero-core.workspace = true
 aero-engine.workspace = true
-iced = { version = "0.14", features = ["advanced", "tokio", "svg", "image"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "web-colors", "thread-pool", "advanced", "tokio", "svg", "image-without-codecs"] }
+# Turns on the JPEG decoder inside iced's own `image` dependency.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 raw-window-handle = "0.6"
+tokio = { version = "1", features = ["time"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 embed-manifest = "1"
 
-[dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["jpeg"] }

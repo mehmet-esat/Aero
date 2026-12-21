@@ -1,5 +1,12 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
 mod cli;
+mod icons;
+mod settings;
 mod smoke;
+mod theme;
+mod view;
 
 use cli::Cli;
 
@@ -13,5 +20,18 @@ fn main() {
     if let Some(url) = &cli.smoke {
         std::process::exit(smoke::run(&profile, url));
     }
-    eprintln!("UI not built yet; use --smoke <url>");
+
+    let (engine, events) = match aero_engine::init(&profile) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("Aero başlatılamadı: {e}");
+            std::process::exit(2);
+        }
+    };
+    let result = app::run(engine.clone(), events, profile, cli.open_urls);
+    engine.shutdown();
+    if let Err(e) = result {
+        eprintln!("Aero penceresi hata verdi: {e}");
+        std::process::exit(1);
+    }
 }

@@ -1,0 +1,67 @@
+//! Design tokens from `docs/design/Rota-v2.html` (Yörünge). Every colour and
+//! size the UI uses comes from here.
+
+use iced::Color;
+
+const fn rgb(hex: u32) -> Color {
+    Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+const fn rgba(hex: u32, a: f32) -> Color {
+    let c = rgb(hex);
+    Color { a, ..c }
+}
+
+pub const WINDOW_BG: Color = rgb(0x151517);
+pub const ACCENT: Color = rgb(0xffc299);
+pub const HOVER: Color = rgba(0xffffff, 0.075); // #ffffff13
+pub const HAIRLINE: Color = rgba(0xffffff, 0.07); // #ffffff12
+
+// Tab strip (#strip / .tab)
+pub const STRIP_H: f32 = 46.0;
+pub const STRIP_PAD: f32 = 7.0;
+pub const TAB_H: f32 = 36.0;
+pub const TAB_MIN_W: f32 = 110.0;
+pub const TAB_MAX_W: f32 = 230.0;
+pub const TAB_RADIUS: f32 = 10.0;
+pub const TAB_ACTIVE_BG: Color = rgb(0x343436);
+pub const TAB_TEXT: Color = rgb(0xc6c5c9);
+pub const TAB_TEXT_ACTIVE: Color = Color::WHITE;
+pub const CLOCK_TEXT: Color = rgb(0xc0bfc3);
+
+// Left rail (v3 layout, v2 colours)
+pub const RAIL_W: f32 = 62.0;
+pub const RAIL_TAB: f32 = 40.0;
+
+// Toolbar (nav)
+pub const NAV_H: f32 = 52.0;
+pub const NAV_TEXT: Color = rgb(0xc8c7c9);
+pub const ICON: f32 = 17.0;
+pub const BTN_RADIUS: f32 = 9.0;
+pub const ADDR_BG: Color = rgb(0x242426);
+pub const ADDR_BORDER: Color = rgba(0xffffff, 0.035); // #ffffff09
+pub const ADDR_RADIUS: f32 = 20.0;
+pub const PLACEHOLDER: Color = rgb(0xa4a3aa);
+pub const AVATAR_BG: Color = rgb(0xffd3b3);
+pub const AVATAR_TEXT: Color = rgb(0x452416);
+
+// Page area (section)
+pub const PAGE_PAD: f32 = 7.0;
+pub const PAGE_RADIUS: f32 = 16.0;
+pub const PAGE_BORDER: Color = HAIRLINE;
+pub const PAGE_BG: Color = rgb(0x09090b);
+
+// New-tab page (article)
+pub const WORD_TEXT: Color = rgb(0xfff7ef);
+pub const SEARCH_BG: Color = rgba(0x202022, 0.93); // #202022ed
+pub const SEARCH_BORDER: Color = rgba(0xffffff, 0.18); // #ffffff2e
+pub const SEARCH_PLACEHOLDER: Color = rgb(0xb6b4b7);
+pub const GO_BG: Color = rgb(0xffd0b0);
+pub const GO_TEXT: Color = rgb(0x291813);
+pub const TILE_BG: Color = rgba(0x242225, 0.91); // #242225e8
+pub const TILE_BORDER: Color = rgba(0xffffff, 0.11); // #ffffff1c
+pub const TILE_LABEL: Color = rgb(0xe3dede);
+pub const CAPTION_TEXT: Color = rgb(0xddd7d3);
+pub const PANEL_BG: Color = rgba(0x1a191c, 0.95); // #1a191cf2
+pub const PANEL_BORDER: Color = rgba(0xffffff, 0.125); // #ffffff20
+pub const BACKDROP: Color = rgba(0x061118, 0.5);
+pub const MUTED_TEXT: Color = rgb(0xcccccc);

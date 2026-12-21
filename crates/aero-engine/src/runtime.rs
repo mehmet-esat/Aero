@@ -191,7 +191,32 @@ impl CefEngine {
         self.create(tab, Placement::Hidden, url);
     }
 
+    /// Asks every tab to close (forced, no `beforeunload`), without waiting.
+    /// Each tab reports `EngineEvent::Closed` when CEF has released it.
+    pub fn close_all(&self) {
+        let shared = self.shared.clone();
+        on_ui(move || {
+            let browsers: Vec<Browser> = shared
+                .tabs
+                .lock()
+                .map(|t| t.live.values().cloned().collect())
+                .unwrap_or_default();
+            for b in browsers {
+                if let Some(h) = b.host() {
+                    h.close_browser(1);
+                }
+            }
+        });
+    }
+
+    /// Number of tabs CEF still holds.
+    pub fn live_count(&self) -> usize {
+        self.shared.live_count()
+    }
+
     /// Asks every tab to close and waits until CEF has released them all.
+    /// Only for windows CEF owns (`--smoke`): a child of a window whose thread
+    /// is blocked here would deadlock while being destroyed.
     /// Returns `false` if some were still open after `timeout`.
     pub fn close_all_and_wait(&self, timeout: Duration) -> bool {
         let shared = self.shared.clone();
