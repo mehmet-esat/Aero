@@ -16,3 +16,6 @@ raw-window-handle = "0.6"
 
 [build-dependencies]
 embed-manifest = "1"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
