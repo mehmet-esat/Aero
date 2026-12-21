@@ -280,9 +280,10 @@ fn new_tab_page(s: &Aero) -> El<'_> {
 
     let word = row![
         svg(icons::logo()).width(61).height(61),
-        text("Aero").size(66).font(SEMIBOLD).color(theme::WORD_TEXT),
+        // Drawn lettering (assets/logo/aero-word.svg), viewBox 177.8 x 44.
+        svg(icons::wordmark()).width(202).height(50),
     ]
-    .spacing(14)
+    .spacing(18)
     .align_y(Alignment::Center);
 
     let go = button(icon(icons::next(), 18.0, theme::GO_TEXT))

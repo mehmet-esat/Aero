@@ -43,6 +43,11 @@ pub fn logo() -> Handle {
     Handle::from_memory(&include_bytes!("../assets/logo/aero-mark.svg")[..])
 }
 
+/// The "aero" lettering for the new-tab page (geometric strokes, warm white).
+pub fn wordmark() -> Handle {
+    Handle::from_memory(&include_bytes!("../assets/logo/aero-word.svg")[..])
+}
+
 fn color_svg(body: &str) -> Handle {
     Handle::from_memory(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body}</svg>"#).into_bytes())
 }

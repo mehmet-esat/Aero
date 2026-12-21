@@ -7,3 +7,7 @@ Seçilen işaret: **Kanat** (`mark-kanat.svg`), iki tonlu şeftali renginde ok u
   `cargo run -p aero-app --example gen_icons`
 - Yeni bir logo gelirse yalnızca bu SVG dosyalarını değiştirip yukarıdaki komutu çalıştırmak yeterli.
 - `preview.html` dosyası `python build_preview.py` ile üretiliyor (SVG'ler sayfanın içine gömülü).
+
+## Yazı (wordmark)
+
+Yeni sekme sayfasındaki "aero" yazısı bir fonttan gelmiyor, çizgilerle çizildi: `assets/logo/aero-word.svg`, kaynağı `word-lower-light.svg`. Diğer seçenekler (`word-lower-regular.svg`, `word-upper-light.svg`) `python build_words.py` ile üretiliyor. Hepsi `words-preview.html` sayfasında gerçek arka planın üzerinde karşılaştırılabilir.

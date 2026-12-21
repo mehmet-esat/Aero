@@ -51,7 +51,6 @@ pub const PAGE_BORDER: Color = HAIRLINE;
 pub const PAGE_BG: Color = rgb(0x09090b);
 
 // New-tab page (article)
-pub const WORD_TEXT: Color = rgb(0xfff7ef);
 pub const SEARCH_BG: Color = rgba(0x202022, 0.93); // #202022ed
 pub const SEARCH_BORDER: Color = rgba(0xffffff, 0.18); // #ffffff2e
 pub const SEARCH_PLACEHOLDER: Color = rgb(0xb6b4b7);
