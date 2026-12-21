@@ -1,0 +1,5 @@
+[env]
+# CEF binaries are downloaded once into ./cef (see cef-dll-sys build.rs).
+CEF_PATH = { value = "cef", relative = true }
+# Portable CMake used to build libcef_dll_wrapper; Ninja must be on PATH (scripts/env.ps1).
+CMAKE = { value = "tools/cmake/bin/cmake.exe", relative = true }
