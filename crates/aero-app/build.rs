@@ -12,6 +12,12 @@ fn main() {
                 .long_path_aware(Setting::Enabled),
         )
         .expect("unable to embed manifest");
+        // Explorer / taskbar icon of aero.exe (the window icon is set at run time).
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("assets/logo/aero.ico");
+        res.set("ProductName", "Aero").set("FileDescription", "Aero");
+        res.compile().expect("unable to embed icon");
     }
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=assets/logo/aero.ico");
 }

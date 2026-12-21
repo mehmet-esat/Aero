@@ -99,9 +99,18 @@ pub fn run(engine: CefEngine, events: Receiver<EngineEvent>, profile: PathBuf, o
             size: Size::new(1280.0, 820.0),
             min_size: Some(Size::new(560.0, 400.0)),
             exit_on_close_request: false,
+            icon: window_icon(),
             ..Default::default()
         })
         .run()
+}
+
+/// Title-bar and taskbar icon; the exe's own icon comes from `build.rs`.
+fn window_icon() -> Option<window::Icon> {
+    let png = include_bytes!("../assets/logo/aero-64.png");
+    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    window::icon::from_rgba(img.into_raw(), w, h).ok()
 }
 
 impl Aero {

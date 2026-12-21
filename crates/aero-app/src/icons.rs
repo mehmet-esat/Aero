@@ -36,9 +36,11 @@ pub fn dots() -> Handle {
     line("M5 12h.2M12 12h.2M19 12h.2", 3.5)
 }
 
-/// The sun-gradient "A" mark from the design.
+/// The Aero "Kanat" mark (an arrowhead in two shades of peach).
+/// Source of truth: `assets/logo/aero-mark.svg`; the app icon is built from it
+/// by `examples/gen_icons.rs`.
 pub fn logo() -> Handle {
-    Handle::from_memory(&br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="sun" x2="0.7" y2="1"><stop stop-color="#fff1ce"/><stop offset="1" stop-color="#ff824a"/></linearGradient></defs><path fill="url(#sun)" d="M3 57 29 8Q31 5 35 5H59L51 19H38L18 57ZM26 43 37 24H54L43 42 55 57H36Z"/></svg>"##[..])
+    Handle::from_memory(&include_bytes!("../assets/logo/aero-mark.svg")[..])
 }
 
 fn color_svg(body: &str) -> Handle {
