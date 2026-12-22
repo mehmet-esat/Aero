@@ -1,0 +1,216 @@
+//! The profile database: history, bookmarks, the open tabs and settings.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use std::path::Path;
+
+pub type Result<T> = rusqlite::Result<T>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub url: String,
+    pub title: String,
+    pub visits: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bookmark {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionTab {
+    pub url: String,
+    pub title: String,
+    pub pinned: bool,
+    pub active: bool,
+}
+
+pub struct Store {
+    db: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Store> {
+        let db = Connection::open(path)?;
+        // WAL + NORMAL: writes never wait for the disk; a power cut can lose the
+        // last moments but cannot corrupt the file.
+        db.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        db.execute_batch("PRAGMA synchronous = NORMAL;")?;
+        Self::with(db)
+    }
+
+    pub fn open_in_memory() -> Result<Store> {
+        Self::with(Connection::open_in_memory()?)
+    }
+
+    fn with(mut db: Connection) -> Result<Store> {
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version == 0 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("schema.sql"))?;
+            tx.commit()?;
+        }
+        Ok(Store { db })
+    }
+
+    /// Records a visit. An empty title keeps the one already known.
+    pub fn add_visit(&self, url: &str, title: &str, at_unix: i64) -> Result<()> {
+        self.db
+            .prepare_cached(
+                "INSERT INTO history (url, title, url_key, title_key, visits, last_visit)
+                 VALUES (?1, ?2, ?3, ?4, 1, ?5)
+                 ON CONFLICT (url) DO UPDATE SET
+                    visits = visits + 1,
+                    last_visit = excluded.last_visit,
+                    title = iif(excluded.title = '', title, excluded.title),
+                    title_key = iif(excluded.title = '', title_key, excluded.title_key)",
+            )?
+            .execute(params![url, title, url_key(url), fold(title), at_unix])?;
+        Ok(())
+    }
+
+    /// Updates the title of an address that has been visited; ignores others.
+    pub fn set_title(&self, url: &str, title: &str) -> Result<()> {
+        self.db
+            .prepare_cached("UPDATE history SET title = ?2, title_key = ?3 WHERE url = ?1")?
+            .execute(params![url, title, fold(title)])?;
+        Ok(())
+    }
+
+    /// Visited pages where the address, a host label or a title word starts with
+    /// `prefix`, most visited first.
+    pub fn suggest(&self, prefix: &str, limit: usize) -> Result<Vec<HistoryEntry>> {
+        let title = fold(prefix.trim());
+        if title.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = like_escape(&url_key(prefix.trim()));
+        let title = like_escape(&title);
+        self.db
+            .prepare_cached(
+                r"SELECT url, title, visits FROM history
+                  WHERE url_key LIKE ?1 ESCAPE '\' OR url_key LIKE ?2 ESCAPE '\'
+                     OR title_key LIKE ?3 ESCAPE '\' OR title_key LIKE ?4 ESCAPE '\'
+                  ORDER BY visits DESC, last_visit DESC LIMIT ?5",
+            )?
+            .query_map(
+                params![
+                    format!("{url}%"),
+                    format!("%.{url}%"),
+                    format!("{title}%"),
+                    format!("% {title}%"),
+                    limit as i64
+                ],
+                |r| Ok(HistoryEntry { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)? }),
+            )?
+            .collect()
+    }
+
+    pub fn clear_history(&self) -> Result<()> {
+        self.db.execute("DELETE FROM history", [])?;
+        Ok(())
+    }
+
+    /// Adding an address twice updates its title and returns the same id.
+    pub fn add_bookmark(&self, url: &str, title: &str) -> Result<i64> {
+        self.db.query_row(
+            "INSERT INTO bookmarks (url, title) VALUES (?1, ?2)
+             ON CONFLICT (url) DO UPDATE SET title = excluded.title RETURNING id",
+            params![url, title],
+            |r| r.get(0),
+        )
+    }
+
+    pub fn remove_bookmark(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM bookmarks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn bookmarks(&self) -> Result<Vec<Bookmark>> {
+        self.db
+            .prepare_cached("SELECT id, url, title FROM bookmarks ORDER BY id")?
+            .query_map([], |r| Ok(Bookmark { id: r.get(0)?, url: r.get(1)?, title: r.get(2)? }))?
+            .collect()
+    }
+
+    /// Replaces the saved tab list.
+    pub fn save_session(&self, tabs: &[SessionTab]) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute("DELETE FROM session", [])?;
+        {
+            let mut add = tx.prepare_cached(
+                "INSERT INTO session (pos, url, title, pinned, active) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (i, t) in tabs.iter().enumerate() {
+                add.execute(params![i as i64, t.url, t.title, t.pinned, t.active])?;
+            }
+        }
+        tx.commit()
+    }
+
+    pub fn load_session(&self) -> Result<Vec<SessionTab>> {
+        self.db
+            .prepare("SELECT url, title, pinned, active FROM session ORDER BY pos")?
+            .query_map([], |r| {
+                Ok(SessionTab { url: r.get(0)?, title: r.get(1)?, pinned: r.get(2)?, active: r.get(3)? })
+            })?
+            .collect()
+    }
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        self.db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_setting(&self, key: &str) -> Result<()> {
+        self.db.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
+    /// Settings whose key starts with `prefix`, as (rest of the key, value).
+    pub fn settings_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        self.db
+            .prepare("SELECT substr(key, length(?1) + 1), value FROM settings WHERE substr(key, 1, length(?1)) = ?1")?
+            .query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    }
+}
+
+/// Folds text for searching: lower case, with Turkish letters mapped to their
+/// plain look-alikes, so "ist" finds "İstanbul" and "isik" finds "ışık".
+fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            'İ' | 'I' | 'ı' => out.push('i'),
+            'Ş' | 'ş' => out.push('s'),
+            'Ğ' | 'ğ' => out.push('g'),
+            'Ç' | 'ç' => out.push('c'),
+            'Ö' | 'ö' => out.push('o'),
+            'Ü' | 'ü' => out.push('u'),
+            _ => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
+/// The part of an address people type: no scheme, no `www.`.
+fn url_key(url: &str) -> String {
+    let u = fold(url);
+    let u = u.split_once("://").map_or(u.as_str(), |(_, rest)| rest);
+    u.strip_prefix("www.").unwrap_or(u).to_string()
+}
+
+fn like_escape(text: &str) -> String {
+    text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")
+}
