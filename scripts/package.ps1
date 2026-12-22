@@ -13,6 +13,8 @@ $makensis = @((Get-Command makensis -ErrorAction SilentlyContinue).Source, "${en
 if (-not $makensis) { throw 'makensis.exe not found: install NSIS 3 (https://nsis.sourceforge.io)' }
 
 $stage = "$root\dist\Aero-$version"
+$out = "$root\dist\Aero-Setup-$version.exe"
+if (Test-Path $out) { Remove-Item $out }  # fails while another run still writes it
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory "$stage\locales" -Force | Out-Null
 $files = 'aero.exe', 'aero.dll', 'libcef.dll', 'chrome_elf.dll', 'd3dcompiler_47.dll', 'dxcompiler.dll', 'vk_swiftshader.dll',
@@ -25,7 +27,6 @@ Copy-Item "$root\LICENSE" "$stage\LICENSE.txt"
 # The uninstaller removes exactly these files.
 $rel = Get-ChildItem $stage -Recurse -File | ForEach-Object { $_.FullName.Substring($stage.Length + 1) }
 (@($rel | ForEach-Object { "Delete `"`$INSTDIR\$_`"" }) + 'RMDir "$INSTDIR\locales"') | Set-Content "$stage.remove.nsh" -Encoding utf8
-$out = "$root\dist\Aero-Setup-$version.exe"
 & $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DSTAGE=$stage" "/DOUT=$out" "/DICON=$root\crates\aero-app\assets\logo\aero.ico" "$root\installer\aero.nsi"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 '{0}  {1:N0} MB  sha256 {2}' -f $out, ((Get-Item $out).Length / 1MB), (Get-FileHash $out).Hash

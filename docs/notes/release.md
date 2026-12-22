@@ -17,8 +17,8 @@ Chromium'un güvenlik yamaları yalnızca CEF yükseltilince gelir. Bu yüzden a
 1. `Cargo.toml` → `cef = "=<yeni sürüm>"` (<https://crates.io/crates/cef>), `version`'u artır.
 2. CEF dosyaları ilk derlemede `cef\<sürüm>\` altına kendiliğinden iner (`.cargo\config.toml` → `CEF_PATH`). Yeni sürüm çalışınca eski klasörü sil.
 3. `. .\scripts\env.ps1; cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings`
-4. `.\scripts\build.ps1`, sonra duman testi: `aero.exe --profile <boş klasör> --smoke https://example.com` çıkış kodu 0 olmalı.
+4. `.\scripts\build.ps1`, sonra duman testi: `aero.exe --profile <boş klasör> --smoke https://example.com` çıkış kodu 0 olmalı. Ardından `.\scripts\check-start.ps1 -ProfileDir <boş klasör>`: sayfalar açılmalı, pencere hemen kapanmalı.
 5. Sandbox'ı denetle: hiçbir süreçte `--no-sandbox` olmamalı, renderer'lar Untrusted bütünlükte olmalı.
-6. `.\scripts\measure.ps1 -ProfileDir <boş klasör>` → `memory.md`'ye yaz; hedef 5 site ≤ 300 MB.
+6. `.\scripts\measure.ps1 -ProfileDir <boş klasör>` → `memory.md`'ye yaz; hedef 5 site ≤ 300 MB. `.\scripts\startup.ps1` açılış süresini ölçer (hedef < 1 sn).
 7. Elle bak: YouTube, tam ekran, indirme, kamera izni, Google girişi, sekme uyutma.
 8. `.\scripts\package.ps1`, commit, `git tag v<sürüm>`.

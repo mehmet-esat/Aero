@@ -1,16 +1,17 @@
 # Opens pages in a scratch profile and prints Aero's memory (private working set of the
 # whole process tree) while it settles: measure.ps1 -ProfileDir <dir> [-Urls a,b] [-Seconds 120] [-ExtraArgs ...]
-# -Keep leaves Aero running. Without -Urls the five-site scenario from the plan is used; -Urls @() measures an empty tab.
+# -Exe measures another build. -Keep leaves Aero running. Without -Urls the five-site scenario from the plan is used; -Urls @() measures an empty tab.
 param(
   [Parameter(Mandatory)][string]$ProfileDir,
   [string[]]$Urls = @('https://tr.wikipedia.org/wiki/Rust_(programlama_dili)', 'https://github.com/rust-lang/rust',
     'https://news.ycombinator.com', 'https://doc.rust-lang.org/book/', 'https://www.bbc.com/news'),
-  [int]$Seconds = 120, [int]$Every = 30, [string[]]$ExtraArgs = @(), [switch]$Keep
+  [int]$Seconds = 120, [int]$Every = 30, [string[]]$ExtraArgs = @(), [switch]$Keep,
+  [string]$Exe = "$PSScriptRoot\..\target\release\aero.exe"
 )
+. "$PSScriptRoot\aero-window.ps1"
 $list = @('--profile', $ProfileDir) + $ExtraArgs
 if ($Urls) { $list += '--open-urls'; $list += $Urls }
-$exe = "$PSScriptRoot\..\target\release\aero.exe"
-$p = Start-Process $exe -ArgumentList $list -PassThru -RedirectStandardError "$ProfileDir.log"
+$p = Start-Process $Exe -ArgumentList $list -PassThru -RedirectStandardError "$ProfileDir.log"
 function Get-Tree {
   $procs = @(Get-CimInstance Win32_Process -Filter "Name='aero.exe'" | Where-Object { $_.ProcessId -eq $p.Id -or $_.ParentProcessId -eq $p.Id })
   $perf = @{}
@@ -27,4 +28,4 @@ for ($t = $Every; $t -le $Seconds; $t += $Every) {
   "{0,4} s  {1,6:N1} MB  {2} processes, {3} renderers" -f $t, ($tree | Measure-Object MB -Sum).Sum, $tree.Count, @($tree | Where-Object Kind -eq 'renderer').Count
 }
 ($tree | Sort-Object MB -Descending | ForEach-Object { "$($_.Kind) $($_.MB)" }) -join ' | '
-if ($Keep) { "pid $($p.Id)" } else { $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(6000)) { 'did not close in 6 s' } }
+if ($Keep) { "pid $($p.Id)" } else { [AeroWindow]::Close($p.Id) | Out-Null; if (-not $p.WaitForExit(6000)) { 'did not close in 6 s' } }

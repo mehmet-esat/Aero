@@ -13,6 +13,8 @@
 | 2026-12-22 | release | Boş yeni sekme, uyutma ve bayraklarla son derleme (40. sn) | 70,9 MB |
 | 2026-12-22 | release | **5 site senaryosu**, varsayılan ayarlar (10 dk / 300 MB), 125. sn | **215,0 MB** |
 | 2026-12-22 | release | 5 site senaryosu, uyutma **kapalı**, bayraksız, 120. sn | 345,1 MB |
+| 2026-12-22 | **v0.1.0** | Boş yeni sekme, sandbox açık, 40. sn | **67,2 MB** |
+| 2026-12-22 | **v0.1.0** | **5 site senaryosu**, sandbox açık, varsayılan ayarlar, 130. sn | **226,1 MB** |
 
 ## 5 site senaryosu (hedef ≤ 300 MB)
 
@@ -24,6 +26,14 @@
 
 - Hedef uyutma sayesinde tutuyor. İlk 75 saniyede toplam 300 MB'nin üstünde: bir sekme en az 60 sn kullanılmadan uyutulmaz (`MIN_IDLE`) ve sınır aşılınca her 30 sn'de bir tek sekme uyutulur.
 - Uyutma kapalıyken hedef **aşılıyor** (345 MB). En büyük süreçler sayfaların renderer'ları (80,6 ve 66,9 MB), sonra ana süreç (53 MB) ve GPU süreci (39,6 MB).
+
+v0.1.0 (sandbox açık): 26. sn 425,6 · 52. sn 366,9 · 78. sn 315,8 · 104. sn 227,9 · 130. sn 226,1 MB.
+
+## Açılış süresi (hedef < 1 sn)
+
+`scripts/startup.ps1 -ProfileDir <klasör>`, v0.1.0, boş yeni sekme, çizilmiş pencereye kadar: 308, 246, 264, 274, 264 ms. Dosyalar Windows'un önbelleğindeyken ölçüldü; bilgisayar yeniden başlatıldıktan sonraki **ilk** açılış ölçülmedi, daha uzun sürer.
+
+Boşta işlemci: ana süreç 10 sn'de 16 ms.
 
 ## CEF bayrakları
 

@@ -1,7 +1,7 @@
 # CEF (cef-rs 158.1.1) notları
 
 - Alt süreç girişi: `api_hash(sys::CEF_API_VERSION_LAST, 0)` → `args::Args::new()` → `--type` switch'i varsa `execute_process(Some(&main_args), Some(&mut app), null)` dönüş kodu ile çık. (`aero_engine::run_subprocess_if_needed`)
-- `Settings { multi_threaded_message_loop: 1, no_sandbox: 1, root_cache_path, cache_path = root/Default }`. `initialize` döner, `on_context_initialized` gelince tarayıcı yaratılabilir (bir kanalla beklenir).
+- `Settings { multi_threaded_message_loop: 1, root_cache_path, cache_path = root/Default }`. `initialize` döner, `on_context_initialized` gelince tarayıcı yaratılabilir (bir kanalla beklenir).
 - Pencere bilgisi: `WindowInfo { runtime_style: ALLOY }.set_as_child(sys::HWND(parent), &Rect)`. `WindowInfo` `Send` değil, CEF UI iş parçacığında kurulur.
 - `Browser`, `RefGuard` sayesinde `Send + Sync`; `HashMap<TabId, Browser>` bir `Mutex` içinde tutulabilir.
 - Komutlar `post_task(ThreadId::UI, ...)` ile (`wrap_task!`), bkz. `ui_task.rs`.
@@ -22,6 +22,10 @@
 - Aynı sayfa tıklama olmadan ikinci dosyayı indirmek isterse Chromium izin sorar (`MULTIPLE_DOWNLOADS`, 1 << 14). Cevaplanmazsa indirme hiç başlamaz, hata da vermez.
 - **İzinler:** kamera ve mikrofon `OnRequestMediaAccessPermission`, konum, bildirim ve çoklu indirme `OnShowPermissionPrompt` ile gelir. İkincilerin cevabını Chromium kendisi de saklar; geri almak için `set_content_setting(.., DEFAULT)` gerekir ("Bu sefer" de böyle geri alınır). Ekran paylaşımı reddediliyor.
 - **Bul:** yeni arama yalnızca işaretler, `active` 0 gelir; ilk eşleşmeye gitmek için arama bitince (`final_update`) bir kez daha `find` çağrılır.
-- **Yakınlaştırma** Chromium'da site (host) başınadır ve sekmeler arasında ortaktır. Ctrl+tekerlek henüz yok.
+- **Yakınlaştırma** Chromium'da site (host) başınadır ve sekmeler arasında ortaktır. Alloy'da Ctrl+tekerlek kendiliğinden çalışmaz: sayfaya bir dinleyici konur (`input.rs`), sayfanın kendi dinleyicilerinden sonra bakar ve sayfa tekerleği kendisi kullandıysa (harita gibi) karışmaz.
 - **Tam ekran:** Alloy'da Esc'i biz karşılarız (`ExitFullscreen`). winit çıkışta pencereyi, ekranın üstünde sabit bir çubuk varsa (TahoeShell, 28 px) her seferinde o kadar yukarı koyuyor; yerini biz saklayıp geri koyuyoruz.
 - Deneme: `--use-fake-device-for-media-stream` gerçek kamerayı açmadan izin akışını dener.
+- **Uzantılar:** CEF, başka programların Chrome için kaydettiği uzantıları (`HKCU\Software\Google\Chrome\Extensions`) kurmaya çalışır ve "Gemini in Chrome" bileşenini her profile yükler. `--disable-extensions` birinciyi, `--disable-component-extensions-with-background-pages` ikinciyi keser; PDF görüntüleyici çalışmaya devam eder (denendi).
+- **Biçimler:** hazır CEF derlemesinde H.264 ve AAC yok (`MediaSource.isTypeSupported` ile bakıldı); VP9, AV1, Opus ve MP3 var. Widevine da yok (`NotSupportedError`). Açmak için CEF'i `proprietary_codecs` ile kendimiz derlemek gerekir: 100 GB'tan çok yer, saatler ve lisans.
+- **İkinci açılış:** aynı profille açılan ikinci `aero.exe`'de `initialize` başarısız olur, çıkış kodu `NORMAL_EXIT_PROCESS_NOTIFIED`'dır; çalışan Aero'ya `OnAlreadyRunningAppRelaunch` gelir. Son argümanın sonunda bir NUL kalıyor, atılmalı. Varsayılan tarayıcı komutu `--single-argument %1` kullanır; böylece bir bağlantı kendi bayraklarını ekleyemez.
+- cef-rs'te ödünç alınmış `CefStringList` klonlanınca boş çıkar; `std::mem::take` kullan.

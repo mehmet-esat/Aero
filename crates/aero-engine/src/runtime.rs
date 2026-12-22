@@ -72,6 +72,11 @@ wrap_app! {
             let Some(cl) = command_line else { return };
             // Keeps Chromium from creating its own spare renderer ahead of time.
             cl.append_switch(Some(&CefString::from("disable-spare-renderer")));
+            // Without the first, Chromium installs what other programs registered for
+            // Chrome (HKCU\Software\Google\Chrome\Extensions). The second leaves out
+            // "Gemini in Chrome", which CEF carries along. The PDF viewer stays.
+            cl.append_switch(Some(&CefString::from("disable-extensions")));
+            cl.append_switch(Some(&CefString::from("disable-component-extensions-with-background-pages")));
             // From the fifth on, tabs of the same site share a process; different
             // sites never do. Saves about 14 % with eight tabs (docs/notes/memory.md).
             cl.append_switch_with_value(
