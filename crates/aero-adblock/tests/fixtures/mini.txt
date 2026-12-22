@@ -1,0 +1,7 @@
+[Adblock Plus 2.0]
+! Title: Mini list for tests
+||ads.example.com^
+@@||ads.example.com/ok.js
+||tracker.test^$third-party
+news.test##.ad-banner
+news.test##a[href^="https://ads.example.com/"]

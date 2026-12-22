@@ -11,6 +11,7 @@ license = "MIT"
 aero-core = { path = "crates/aero-core" }
 aero-engine = { path = "crates/aero-engine" }
 aero-store = { path = "crates/aero-store" }
+aero-adblock = { path = "crates/aero-adblock" }
 cef = { version = "=158.1.1", default-features = false }
 
 # The shell is drawn in software; without this a debug build takes seconds per frame.

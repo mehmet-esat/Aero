@@ -1,0 +1,12 @@
+[package]
+name = "aero-adblock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aero-core.workspace = true
+# Without `single-thread`: the engine is called from CEF's I/O threads.
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
+# Windows' own TLS and certificate store; no second TLS stack in the exe.
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
