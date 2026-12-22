@@ -156,3 +156,16 @@ fn restored_tabs_sleep_and_do_not_steal_focus() {
     t.activate(b);
     assert_eq!(t.active().unwrap().title, "B");
 }
+
+#[test]
+fn settings_page_never_becomes_a_web_tab() {
+    let mut t = Tabs::default();
+    let id = t.open(Some("aero://settings".into()), true);
+    assert_eq!(t.get(id).unwrap().state, TabState::Settings);
+    assert!(!t.get(id).unwrap().state.is_web());
+    t.close(id);
+    let again = t.reopen_closed().unwrap();
+    assert_eq!(t.get(again).unwrap().state, TabState::Settings);
+    let restored = t.restore("aero://settings".into(), String::new(), false);
+    assert_eq!(t.get(restored).unwrap().state, TabState::Settings);
+}

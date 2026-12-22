@@ -1,7 +1,9 @@
 //! Per-tab CEF client: turns CEF callbacks into `EngineEvent`s.
 
+use crate::download::{AeroDownloads, Downloads};
 use crate::input::{AeroFocus, AeroKeyboard};
 use crate::page_use::{AeroAudio, AeroDialogs, PageUse, on_answer};
+use crate::permission::{AeroPermissions, Asks};
 use crate::request::{AeroRequest, style_script};
 use aero_core::engine::{EngineEvent, PopupKind, ViewShape};
 use aero_core::filter::RequestFilter;
@@ -10,9 +12,9 @@ use aero_core::ids::TabId;
 use aero_core::popup::{Disposition, PopupRequest, classify_popup};
 use cef::*;
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant};
 
 /// What the shell asked for before CEF finished creating the browser.
@@ -48,13 +50,51 @@ pub struct Shared {
     pub filter: RwLock<Option<Arc<dyn RequestFilter>>>,
     blocked: Mutex<HashMap<TabId, BlockedCount>>,
     uses: Mutex<HashMap<TabId, PageUse>>,
+    downloads: Mutex<Downloads>,
+    asks: Mutex<Asks>,
     /// Aero is closing: no page may hold it up.
     pub quitting: AtomicBool,
 }
 
 impl Shared {
     pub fn new(tx: Sender<EngineEvent>) -> Shared {
-        Shared { tx, tabs: Mutex::default(), filter: RwLock::default(), blocked: Mutex::default(), uses: Mutex::default(), quitting: AtomicBool::new(false) }
+        Shared {
+            tx,
+            tabs: Mutex::default(),
+            filter: RwLock::default(),
+            blocked: Mutex::default(),
+            uses: Mutex::default(),
+            downloads: Mutex::default(),
+            asks: Mutex::default(),
+            quitting: AtomicBool::new(false),
+        }
+    }
+
+    pub fn downloads(&self) -> MutexGuard<'_, Downloads> {
+        self.downloads.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn asks(&self) -> MutexGuard<'_, Asks> {
+        self.asks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Takes a tab away from the user while its downloads finish: Chromium
+    /// stops reporting on them once their browser is gone.
+    pub fn retire(&self, tab: TabId, browser: &Browser) {
+        if self.page_use(tab, |u| std::mem::replace(&mut u.retired, true)) {
+            return;
+        }
+        crate::runtime::apply_visible(browser, false);
+        if let Some(f) = browser.main_frame() {
+            f.load_url(Some(&CefString::from("about:blank")));
+        }
+        // The last download may have ended a moment ago.
+        if self.page_use(tab, |u| u.downloads.is_empty())
+            && let Some(host) = browser.host()
+        {
+            host.close_browser(1);
+        }
+        self.send(EngineEvent::Closed { tab });
     }
 
     /// Reads or changes what is known about a tab's page.
@@ -174,6 +214,18 @@ wrap_client! {
             Some(AeroDialogs::new(self.shared.clone(), self.tab))
         }
 
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(AeroDownloads::new(self.shared.clone(), self.tab))
+        }
+
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(AeroFind::new(self.shared.clone(), self.tab))
+        }
+
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(AeroPermissions::new(self.shared.clone(), self.tab))
+        }
+
         fn on_process_message_received(
             &self,
             browser: Option<&mut Browser>,
@@ -199,7 +251,14 @@ wrap_display_handler! {
             frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
-            if !is_popup(browser) && frame.is_some_and(|f| f.is_main() != 0) {
+            if is_popup(browser) || !frame.is_some_and(|f| f.is_main() != 0) {
+                return;
+            }
+            let retired = self.shared.page_use(self.tab, |u| {
+                u.committed = true;
+                u.retired
+            });
+            if !retired {
                 self.shared.send(EngineEvent::AddressChanged { tab: self.tab, url: s(url) });
             }
         }
@@ -224,6 +283,30 @@ wrap_display_handler! {
         fn on_media_access_change(&self, browser: Option<&mut Browser>, has_video_access: i32, has_audio_access: i32) {
             if !is_popup(browser) {
                 self.shared.page_use(self.tab, |u| u.capturing = has_video_access != 0 || has_audio_access != 0);
+            }
+        }
+    }
+}
+
+wrap_find_handler! {
+    struct AeroFind {
+        shared: Arc<Shared>,
+        tab: TabId,
+    }
+
+    impl FindHandler {
+        fn on_find_result(
+            &self,
+            browser: Option<&mut Browser>,
+            _identifier: i32,
+            count: i32,
+            _selection_rect: Option<&Rect>,
+            active_match_ordinal: i32,
+            final_update: i32,
+        ) {
+            if !is_popup(browser) {
+                let (count, active) = (count.max(0) as u32, active_match_ordinal.max(0) as u32);
+                self.shared.send(EngineEvent::FindResult { tab: self.tab, count, active, done: final_update != 0 });
             }
         }
     }
@@ -266,6 +349,7 @@ wrap_load_handler! {
             let Some(frame) = frame.filter(|f| f.is_main() != 0) else { return };
             if !is_popup(browser) {
                 self.shared.reset_blocked(self.tab);
+                self.shared.drop_asks(self.tab);
                 self.shared.page_use(self.tab, |u| u.sounded = false);
                 self.shared.send(EngineEvent::LoadStart { tab: self.tab });
             }
@@ -401,6 +485,15 @@ wrap_life_span_handler! {
             if browser.as_ref().is_some_and(|b| b.is_popup() != 0) {
                 return 0;
             }
+            let downloading = self.shared.page_use(self.tab, |u| !u.downloads.is_empty());
+            if downloading && !self.shared.quitting.load(Ordering::Relaxed) {
+                // Not yet: the page goes, its browser stays for the downloads.
+                if let Some(b) = browser.cloned() {
+                    let (shared, tab) = (self.shared.clone(), self.tab);
+                    crate::ui_task::post_ui(move || shared.retire(tab, &b));
+                }
+                return 1;
+            }
             // Returning 1 stops CEF from sending WM_CLOSE to our top-level
             // window (closing a tab must not close the whole browser). We then
             // destroy the tab's own window, which lets CEF finish the close.
@@ -426,6 +519,7 @@ wrap_life_span_handler! {
                 tabs.hwnds.remove(&self.tab);
             }
             self.shared.reset_blocked(self.tab);
+            self.shared.drop_asks(self.tab);
             let slept = self.shared.uses.lock().ok().and_then(|mut u| u.remove(&self.tab)).is_some_and(|u| u.sleeping);
             let tab = self.tab;
             self.shared.send(if slept { EngineEvent::Slept { tab } } else { EngineEvent::Closed { tab } });

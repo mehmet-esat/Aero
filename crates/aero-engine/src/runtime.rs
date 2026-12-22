@@ -3,12 +3,13 @@
 use crate::client::{AeroClient, Pending, Shared};
 use crate::page_use::{AeroRenderer, sleep_if_unused};
 use crate::ui_task::on_ui;
-use aero_core::engine::{Engine, EngineEvent, ViewShape};
+use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, ViewShape};
 use aero_core::filter::RequestFilter;
 use aero_core::geometry::PhysRect;
 use aero_core::ids::TabId;
+use aero_core::permission::Permission;
 use cef::*;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -355,11 +356,11 @@ impl Engine for CefEngine {
         self.with_browser(tab, move |b| sleep_if_unused(shared, tab, b));
     }
 
-    fn find(&self, tab: TabId, text: &str, forward: bool) {
+    fn find(&self, tab: TabId, text: &str, forward: bool, next: bool) {
         let text = text.to_string();
         self.with_browser(tab, move |b| {
             if let Some(h) = b.host() {
-                h.find(Some(&CefString::from(text.as_str())), forward as i32, 0, 1);
+                h.find(Some(&CefString::from(text.as_str())), forward as i32, 0, next as i32);
             }
         });
     }
@@ -378,6 +379,39 @@ impl Engine for CefEngine {
                 h.set_zoom_level(level);
             }
         });
+    }
+
+    fn exit_fullscreen(&self, tab: TabId) {
+        self.with_browser(tab, |b| {
+            if let Some(h) = b.host().filter(|h| h.is_fullscreen() != 0) {
+                h.exit_fullscreen(1);
+            }
+        });
+    }
+
+    fn set_download_dir(&self, dir: PathBuf) {
+        self.shared.downloads().dir = dir;
+    }
+
+    fn cancel_download(&self, id: u32) {
+        let shared = self.shared.clone();
+        on_ui(move || {
+            // CEF reports the end from inside `cancel`, which takes the lock again.
+            let control = shared.downloads().cancel(id);
+            if let Some(c) = control {
+                c.cancel();
+            }
+        });
+    }
+
+    fn answer_permission(&self, id: u64, answer: PermissionAnswer) {
+        let shared = self.shared.clone();
+        on_ui(move || shared.answer_permission(id, answer));
+    }
+
+    fn forget_permission(&self, origin: &str, kind: Permission) {
+        let origin = origin.to_string();
+        on_ui(move || crate::permission::forget(&origin, kind));
     }
 
     fn focus(&self, tab: TabId) {

@@ -1,4 +1,5 @@
 use aero_core::shortcuts::{Mods, Shortcut, shortcut};
+use aero_core::zoom::Zoom;
 
 const NONE: Mods = Mods { ctrl: false, shift: false, alt: false };
 const CTRL: Mods = Mods { ctrl: true, ..NONE };
@@ -41,4 +42,21 @@ fn plain_keys_belong_to_the_page() {
     assert_eq!(shortcut('T' as u32, NONE), None);
     assert_eq!(shortcut(0x09, NONE), None);
     assert_eq!(shortcut(0x25, NONE), None);
+}
+
+#[test]
+fn find_zoom_bookmark_downloads() {
+    let shift = Mods { shift: true, ..NONE };
+    assert_eq!(shortcut('F' as u32, CTRL), Some(Shortcut::Find));
+    assert_eq!(shortcut(0x72, NONE), Some(Shortcut::FindStep { forward: true }));
+    assert_eq!(shortcut(0x72, shift), Some(Shortcut::FindStep { forward: false }));
+    assert_eq!(shortcut('D' as u32, CTRL), Some(Shortcut::Bookmark));
+    assert_eq!(shortcut('J' as u32, CTRL), Some(Shortcut::Downloads));
+    for (key, mods) in [(0xBB, CTRL), (0x6B, CTRL), (0xBB, CTRL_SHIFT), ('4' as u32, CTRL_SHIFT)] {
+        assert_eq!(shortcut(key, mods), Some(Shortcut::Zoom(Zoom::In)), "{key:#x}");
+    }
+    assert_eq!(shortcut(0xBD, CTRL), Some(Shortcut::Zoom(Zoom::Out)));
+    assert_eq!(shortcut(0x6D, CTRL), Some(Shortcut::Zoom(Zoom::Out)));
+    assert_eq!(shortcut('0' as u32, CTRL), Some(Shortcut::Zoom(Zoom::Reset)));
+    assert_eq!(shortcut(0x60, CTRL), Some(Shortcut::Zoom(Zoom::Reset)));
 }

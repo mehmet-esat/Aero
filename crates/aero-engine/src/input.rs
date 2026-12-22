@@ -29,12 +29,17 @@ wrap_keyboard_handler! {
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
             let Some(e) = event.filter(|e| e.type_ == KeyEventType::RAWKEYDOWN) else { return 0 };
-            if is_popup(browser) {
-                return 0;
-            }
+            let Some(browser) = browser.filter(|b| b.is_popup() == 0) else { return 0 };
             let on = |flag| e.modifiers & flag != 0;
             let mods = Mods { ctrl: on(CONTROL_DOWN), shift: on(SHIFT_DOWN), alt: on(ALT_DOWN) };
             let Some(s) = shortcut(e.windows_key_code as u32, mods) else { return 0 };
+            // Leaving full screen must not depend on the page.
+            if s == Shortcut::Escape
+                && let Some(host) = browser.host().filter(|h| h.is_fullscreen() != 0)
+            {
+                host.exit_fullscreen(1);
+                return 1;
+            }
             self.shared.send(EngineEvent::Shortcut(s));
             // Pages use Escape themselves (dialogs, players), so they get it too.
             (s != Shortcut::Escape) as i32

@@ -18,3 +18,10 @@
 - Sekme şeritten ancak `OnBeforeClose` gelince silinir, çünkü kullanıcı "İptal" diyebilir. Tepki vermeyen sayfada ikinci kapatma isteği zorlar.
 - Soru penceresi açıkken Windows ana pencereyi kilitler; .NET `CloseMainWindow` o sırada hiçbir şey yollamaz.
 - `locale: "tr"` Chromium'un kendi pencerelerini Türkçe yapar; `accept_language_list` ayrıca verilir.
+- **İndirme:** `CanDownload` 1 döndürmezse indirme başlamaz. Tarayıcı yok edilirse indirme sessizce sürer ama haber gelmez. Bu yüzden indirme varken sekme kapanınca sayfa `about:blank` olur, sekme şeritten silinir, tarayıcı indirme bitince kapanır (`Shared::retire`). `cancel()` geri çağrıyı hemen yapabilir; kilit tutarken çağrılmaz.
+- Aynı sayfa tıklama olmadan ikinci dosyayı indirmek isterse Chromium izin sorar (`MULTIPLE_DOWNLOADS`, 1 << 14). Cevaplanmazsa indirme hiç başlamaz, hata da vermez.
+- **İzinler:** kamera ve mikrofon `OnRequestMediaAccessPermission`, konum, bildirim ve çoklu indirme `OnShowPermissionPrompt` ile gelir. İkincilerin cevabını Chromium kendisi de saklar; geri almak için `set_content_setting(.., DEFAULT)` gerekir ("Bu sefer" de böyle geri alınır). Ekran paylaşımı reddediliyor.
+- **Bul:** yeni arama yalnızca işaretler, `active` 0 gelir; ilk eşleşmeye gitmek için arama bitince (`final_update`) bir kez daha `find` çağrılır.
+- **Yakınlaştırma** Chromium'da site (host) başınadır ve sekmeler arasında ortaktır. Ctrl+tekerlek henüz yok.
+- **Tam ekran:** Alloy'da Esc'i biz karşılarız (`ExitFullscreen`). winit çıkışta pencereyi, ekranın üstünde sabit bir çubuk varsa (TahoeShell, 28 px) her seferinde o kadar yukarı koyuyor; yerini biz saklayıp geri koyuyoruz.
+- Deneme: `--use-fake-device-for-media-stream` gerçek kamerayı açmadan izin akışını dener.

@@ -3,8 +3,11 @@
 mod adfilter;
 mod app;
 mod cli;
+mod downloads;
 mod icons;
+mod permissions;
 mod settings;
+mod settings_page;
 mod smoke;
 mod theme;
 mod view;

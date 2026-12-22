@@ -4,7 +4,9 @@
 use crate::geometry::PhysRect;
 use crate::filter::RequestFilter;
 use crate::ids::TabId;
+use crate::permission::Permission;
 use crate::shortcuts::Shortcut;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// How a page-initiated open should be shown.
@@ -24,6 +26,33 @@ pub struct ViewShape {
     pub radius: i32,
     /// Relative to the view's own origin, with its corner radius.
     pub hole: Option<(PhysRect, i32)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DownloadState {
+    Running,
+    Done,
+    Canceled,
+    Failed,
+}
+
+/// A download as it stands now; the same `id` is reported again as it goes on.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Download {
+    pub id: u32,
+    pub path: PathBuf,
+    pub received: u64,
+    /// `None` if the server does not say.
+    pub total: Option<u64>,
+    pub state: DownloadState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PermissionAnswer {
+    Allow,
+    Deny,
+    /// Closed without an answer; the page may ask again.
+    Dismiss,
 }
 
 /// Events the engine reports to the shell, in order, on one channel.
@@ -53,6 +82,41 @@ pub enum EngineEvent {
     /// The view is gone after [`Engine::sleep_tab`]; the tab itself stays.
     Slept { tab: TabId },
     PopupClosed,
+    /// Matches of the current search. `active` counts from 1; 0 means that none
+    /// is selected yet. `done` once the whole page has been searched.
+    FindResult { tab: TabId, count: u32, active: u32, done: bool },
+    Download(Download),
+    /// A page waits for [`Engine::answer_permission`].
+    PermissionAsked { tab: TabId, id: u64, origin: String, kinds: Vec<Permission> },
+    /// The question no longer matters: the page has gone.
+    PermissionGone { id: u64 },
+}
+
+impl EngineEvent {
+    /// The tab an event is about, if it is about one.
+    pub fn tab(&self) -> Option<TabId> {
+        use EngineEvent::*;
+        match self {
+            AddressChanged { tab, .. }
+            | TitleChanged { tab, .. }
+            | LoadingState { tab, .. }
+            | FaviconUrl { tab, .. }
+            | OpenRequested { opener: tab, .. }
+            | AudioState { tab, .. }
+            | LoadError { tab, .. }
+            | LoadStart { tab }
+            | LoadEnd { tab, .. }
+            | Fullscreen { tab, .. }
+            | Crashed { tab }
+            | PageFocused { tab }
+            | Blocked { tab, .. }
+            | Closed { tab }
+            | Slept { tab }
+            | FindResult { tab, .. }
+            | PermissionAsked { tab, .. } => Some(*tab),
+            Shortcut(_) | PopupClosed | Download(_) | PermissionGone { .. } => None,
+        }
+    }
 }
 
 /// Commands the shell sends to the engine. Every call is non-blocking; results
@@ -74,9 +138,16 @@ pub trait Engine: Send + Sync {
     /// Releases the tab's view to save memory, then reports `Slept`. Does
     /// nothing if its page is in use: sound, camera, unsaved input.
     fn sleep_tab(&self, tab: TabId);
-    fn find(&self, tab: TabId, text: &str, forward: bool);
+    /// `next` moves on from the current match, otherwise a new search starts.
+    fn find(&self, tab: TabId, text: &str, forward: bool, next: bool);
     fn stop_find(&self, tab: TabId);
     fn set_zoom(&self, tab: TabId, level: f64);
+    fn exit_fullscreen(&self, tab: TabId);
+    fn set_download_dir(&self, dir: PathBuf);
+    fn cancel_download(&self, id: u32);
+    fn answer_permission(&self, id: u64, answer: PermissionAnswer);
+    /// Drops an answer the engine itself remembers for `origin`.
+    fn forget_permission(&self, origin: &str, kind: Permission);
     /// Gives the page the keyboard. Call on the thread that owns the parent window.
     fn focus(&self, tab: TabId);
     fn set_shape(&self, tab: TabId, shape: ViewShape);

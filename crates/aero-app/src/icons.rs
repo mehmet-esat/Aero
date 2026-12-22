@@ -27,9 +27,17 @@ icons! {
     search = "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15L21 21";
     shield = "M12 2L21 6V11Q21 18 12 22Q3 18 3 11V6ZM8 12L11 15 16 9";
     edit = "M4 20L5 15 17 3 21 7 9 19ZM14 6L18 10";
+    gear = "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 2.5V6M12 18V21.5M2.5 12H6M18 12H21.5M5.3 5.3L7.8 7.8M16.2 16.2L18.7 18.7M18.7 5.3L16.2 7.8M7.8 16.2L5.3 18.7";
+    up = "M5 15L12 8L19 15";
+    below = "M5 9L12 16L19 9";
     home = "M3 11L12 3 21 11V21H15V14H9V21H3Z";
     moon = "M20 15A9 9 0 0 1 9 3A9 9 0 1 0 20 15Z";
     globe = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12H21M12 3Q16 7.5 12 21M12 3Q8 7.5 12 21";
+}
+
+/// The star of a page that is bookmarked.
+pub fn star_full() -> Handle {
+    color_svg(r#"<path fill="white" d="M12 2L15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z"/>"#)
 }
 
 pub fn dots() -> Handle {

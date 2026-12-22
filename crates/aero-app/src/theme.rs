@@ -54,6 +54,17 @@ pub const PLACEHOLDER: Color = rgb(0xa4a3aa);
 pub const AVATAR_BG: Color = rgb(0xffd3b3);
 pub const AVATAR_TEXT: Color = rgb(0x452416);
 
+// Bars between the toolbar and the page: find, permission questions
+pub const BAR_H: f32 = 46.0;
+pub const FIND_W: f32 = 260.0;
+pub const DENIED_TEXT: Color = rgb(0xff9d8f);
+
+// "Press Esc" note over a full-screen page
+pub const HINT_W: f32 = 300.0;
+pub const HINT_H: f32 = 44.0;
+pub const HINT_TOP: f32 = 28.0;
+pub const HINT_RADIUS: f32 = 14.0;
+
 // Address suggestions
 pub const SUGGEST_ROW_H: f32 = 38.0;
 pub const SUGGEST_PAD: f32 = 6.0;

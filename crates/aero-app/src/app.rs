@@ -1,18 +1,22 @@
 //! The browser window: state, messages, and keeping CEF views in place.
 
 use crate::adfilter::AdFilter;
-use crate::settings::{Settings, TabLayout};
+use crate::downloads::{self, Downloads};
+use crate::permissions::{Choice, Permissions};
+use crate::settings::{SearchEngine, Settings, TabLayout};
 use crate::{theme, view};
-use aero_core::engine::{Engine, EngineEvent, PopupKind, ViewShape};
+use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, ViewShape};
 use aero_core::filter::site_of;
 use aero_core::geometry::{PhysRect, logical_to_physical};
 use aero_core::ids::TabId;
 use aero_core::omnibox::{Resolved, resolve};
+use aero_core::permission::Permission;
 use aero_core::shortcuts::{Mods, Shortcut, shortcut, vk};
 use aero_core::sleep::{TabActivity, tabs_to_sleep};
-use aero_core::tabs::{TabState, Tabs};
+use aero_core::tabs::{SETTINGS_URL, TabState, Tabs};
+use aero_core::zoom::{Zoom, zoom_level, zoom_step};
 use aero_engine::{CefEngine, process_tree_private_bytes};
-use aero_store::{HistoryEntry, SessionTab, Store};
+use aero_store::{Bookmark, HistoryEntry, SessionTab, Store};
 use iced::futures::SinkExt;
 use iced::widget::operation;
 use iced::{Size, Subscription, Task, event, keyboard, mouse, window};
@@ -22,12 +26,13 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const SEARCH: &str = "https://www.google.com/search?q={q}";
 pub const ADDRESS_ID: &str = "address";
 pub const NEWTAB_SEARCH_ID: &str = "newtab-search";
+pub const FIND_ID: &str = "find";
 const MAX_SUGGESTIONS: usize = 6;
 /// Settings key prefix; the rest of the key is the site.
 const ADBLOCK_OFF: &str = "adblock.disabled.";
+const ZOOM: &str = "zoom.";
 
 /// Per-tab UI state that the tab list itself does not hold.
 #[derive(Default, Clone)]
@@ -47,6 +52,8 @@ pub struct TabView {
     titled: bool,
     /// When the user last left the tab, or it was opened in the background.
     left: Option<Instant>,
+    /// The site whose zoom the view was last given.
+    zoomed: Option<String>,
 }
 
 impl TabView {
@@ -63,6 +70,21 @@ pub enum Panel {
     Tab(TabId),
     /// Content blocking on the current site.
     Site,
+    Downloads,
+    /// Actions for one bookmark (right click).
+    Bookmark(i64),
+    /// Closing would cut off downloads.
+    Quit,
+}
+
+/// The find bar.
+#[derive(Default)]
+pub struct Find {
+    pub text: String,
+    pub count: u32,
+    pub active: u32,
+    /// Has been sent to the first match.
+    entered: bool,
 }
 
 pub struct Aero {
@@ -91,6 +113,24 @@ pub struct Aero {
     shown: Option<TabId>,
     /// Memory of all of Aero's processes, as of the last look.
     pub memory: u64,
+    pub find: Option<Find>,
+    /// What was searched for last, offered again.
+    find_text: String,
+    /// Shift is held.
+    shift: bool,
+    pub permissions: Permissions,
+    pub downloads: Downloads,
+    pub bookmarks: Vec<Bookmark>,
+    /// Percent per site; sites at 100 % are left out.
+    zoom: HashMap<String, u32>,
+    /// The tab that fills the screen.
+    pub fullscreen: Option<TabId>,
+    /// Where the window was before full screen: left, top, width, height.
+    before_fullscreen: Option<[i32; 4]>,
+    /// Shows how to leave full screen, for the first seconds.
+    fullscreen_hint: bool,
+    /// "Clear history" was pressed once and waits for the second press.
+    pub clear_asked: bool,
     /// The page, not the shell, has the keyboard.
     page_focus: bool,
     /// `false` with `--open-urls`: such a run leaves the saved session alone.
@@ -135,6 +175,28 @@ pub enum Message {
     SetLayout(TabLayout),
     SetSleepMinutes(u32),
     SetMemoryLimit(u32),
+    SetSearch(SearchEngine),
+    SetRestore(bool),
+    SetAdblock(bool),
+    ClearHistory,
+    OpenSettings,
+    FindInput(String),
+    FindSubmit,
+    FindStep(bool),
+    FindClose,
+    FindFocused(bool),
+    Shift(bool),
+    ZoomReset,
+    ToggleBookmark,
+    RemoveBookmark(i64),
+    OpenInTab(String),
+    CancelDownload(u32),
+    ShowDownload(PathBuf),
+    ClearDownloads,
+    Answer(u64, Choice),
+    ForgetPermission(Permission, String),
+    HideFullscreenHint,
+    QuitAnyway,
     Tick,
     SleepTick,
     CloseRequested,
@@ -181,18 +243,24 @@ impl Aero {
         let settings = Settings::load(&store, &profile);
         let off = store.settings_with_prefix(ADBLOCK_OFF).unwrap_or_default();
         let filter = AdFilter::start(profile.join("adblock"), off.into_iter().map(|(site, _)| site).collect());
+        filter.set_enabled(settings.adblock);
         engine.set_filter(filter.clone());
+        engine.set_download_dir(downloads::folder(&store));
+        let permissions = Permissions::load(&store, &engine);
+        let bookmarks = store.bookmarks().unwrap_or_default();
+        let zoom = store.settings_with_prefix(ZOOM).unwrap_or_default();
+        let zoom = zoom.into_iter().filter_map(|(site, p)| Some((site, p.parse().ok()?))).collect();
 
         let mut tabs = Tabs::default();
         for u in &open_urls {
-            let url = match resolve(u, SEARCH) {
+            let url = match resolve(u, settings.search.template()) {
                 Some(Resolved::Url(x) | Resolved::Search(x)) => x,
                 None => continue,
             };
             tabs.open(Some(url), true);
         }
         let keep_session = open_urls.is_empty();
-        if keep_session {
+        if keep_session && settings.restore_session {
             restore_session(&mut tabs, store.load_session().unwrap_or_default());
         }
         if tabs.active().is_none() {
@@ -222,6 +290,17 @@ impl Aero {
             drag: None,
             shown: None,
             memory: 0,
+            find: None,
+            find_text: String::new(),
+            shift: false,
+            permissions,
+            downloads: Downloads::default(),
+            bookmarks,
+            zoom,
+            fullscreen: None,
+            before_fullscreen: None,
+            fullscreen_hint: false,
+            clear_asked: false,
             page_focus: false,
             keep_session,
             session_dirty: false,
@@ -246,6 +325,7 @@ impl Aero {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     shell_key(&key, modifiers)
                 }
+                iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::Shift(m.shift())),
                 _ => None,
             }),
         ])
@@ -264,12 +344,33 @@ impl Aero {
         self.tabs.active().and_then(|t| site_of(&t.url))
     }
 
-    /// The logical rectangle the web page occupies, matching `view::page_area`.
-    pub fn page_rect(&self) -> (f32, f32, f32, f32) {
-        let (left, top) = match self.settings.tab_layout {
+    /// Zoom of the active page in percent.
+    pub fn active_zoom(&self) -> u32 {
+        let url = self.tabs.active().filter(|t| t.state.is_web()).map(|t| zoom_key(&t.url));
+        url.and_then(|k| self.zoom.get(&k).copied()).unwrap_or(100)
+    }
+
+    pub fn active_bookmark(&self) -> Option<&Bookmark> {
+        let tab = self.tabs.active().filter(|t| t.state.is_web())?;
+        self.bookmarks.iter().find(|b| b.url == tab.url)
+    }
+
+    /// Where the page area starts, below the toolbar.
+    fn page_origin(&self) -> (f32, f32) {
+        match self.settings.tab_layout {
             TabLayout::Top => (theme::PAGE_PAD, theme::STRIP_H + theme::NAV_H),
             TabLayout::Left => (theme::RAIL_W, theme::NAV_H),
-        };
+        }
+    }
+
+    /// The logical rectangle the web page occupies, matching `view::page_area`.
+    pub fn page_rect(&self) -> (f32, f32, f32, f32) {
+        if self.fullscreen.is_some() {
+            return (0.0, 0.0, self.size.width, self.size.height);
+        }
+        let (left, top) = self.page_origin();
+        let bars = self.find.is_some() as u32 + self.permissions.current(self.active_id()).is_some() as u32;
+        let top = top + bars as f32 * theme::BAR_H;
         // +1: inside the section's 1 px border.
         let x = left + 1.0;
         let y = top + 1.0;
@@ -306,17 +407,27 @@ impl Aero {
         let x = left + theme::ADDR_LEFT;
         let w = self.size.width - x - theme::ADDR_RIGHT;
         let h = self.suggestions.len() as f32 * theme::SUGGEST_ROW_H + 2.0 * theme::SUGGEST_PAD;
-        Some((x, self.page_rect().1, w, h))
+        Some((x, self.page_origin().1 + 1.0, w, h))
+    }
+
+    /// Where the "press Esc" note goes over a full-screen page.
+    pub fn hint_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        let x = (self.size.width - theme::HINT_W) / 2.0;
+        (self.fullscreen.is_some() && self.fullscreen_hint).then_some((x, theme::HINT_TOP, theme::HINT_W, theme::HINT_H))
     }
 
     /// The page's rounded corners, and the gap the suggestion list shows through.
     fn shape(&self, page: PhysRect) -> ViewShape {
         let px = |v: f32| (v * self.scale).round() as i32;
-        let hole = self.suggestions_rect().map(|(x, y, w, h)| {
+        let full = self.fullscreen.is_some();
+        let over = if full { self.hint_rect() } else { self.suggestions_rect() };
+        let over_radius = if full { theme::HINT_RADIUS } else { theme::SUGGEST_RADIUS };
+        let hole = over.map(|(x, y, w, h)| {
             let r = logical_to_physical(x, y, w, h, self.scale as f64);
-            (PhysRect { x: r.x - page.x, y: r.y - page.y, ..r }, px(theme::SUGGEST_RADIUS))
+            (PhysRect { x: r.x - page.x, y: r.y - page.y, ..r }, px(over_radius))
         });
-        ViewShape { w: page.w, h: page.h, radius: px(theme::PAGE_RADIUS - 1.0), hole }
+        let radius = if full { 0 } else { px(theme::PAGE_RADIUS - 1.0) };
+        ViewShape { w: page.w, h: page.h, radius, hole }
     }
 
     fn close_suggestions(&mut self) {
@@ -357,8 +468,19 @@ impl Aero {
         Task::batch([operation::focus(ADDRESS_ID), operation::select_all(ADDRESS_ID)])
     }
 
-    fn navigate_active(&mut self, url: String) {
-        let Some(id) = self.active_id() else { return };
+    /// Opens what was typed, as an address or a search.
+    fn go(&mut self, typed: &str) -> Task<Message> {
+        match resolve(typed, self.settings.search.template()) {
+            Some(Resolved::Url(u) | Resolved::Search(u)) => self.navigate_active(u),
+            None => Task::none(),
+        }
+    }
+
+    fn navigate_active(&mut self, url: String) -> Task<Message> {
+        if url == SETTINGS_URL {
+            return self.open_settings();
+        }
+        let Some(id) = self.active_id() else { return Task::none() };
         if let Some(t) = self.tabs.get_mut(id) {
             t.url = url.clone();
             t.state = TabState::Live;
@@ -375,6 +497,20 @@ impl Aero {
         self.ensure_view(id, &url);
         self.sync_views();
         self.focus_page();
+        Task::none()
+    }
+
+    fn open_settings(&mut self) -> Task<Message> {
+        let there = self.tabs.iter().find(|t| t.state == TabState::Settings).map(|t| t.id);
+        if let Some(id) = there {
+            self.tabs.activate(id);
+        } else if let Some(t) = self.active_id().and_then(|id| self.tabs.get_mut(id)).filter(|t| t.state == TabState::NewTab) {
+            t.url = SETTINGS_URL.into();
+            t.state = TabState::Settings;
+        } else {
+            return self.open_tab(Some(SETTINGS_URL.into()), true);
+        }
+        self.show_active()
     }
 
     /// Creates the tab's CEF view on first use; later calls just navigate.
@@ -394,27 +530,135 @@ impl Aero {
             && let Some(v) = self.views.get_mut(&before)
         {
             v.left = Some(Instant::now());
+            self.close_find(before);
         }
+        let window = if self.fullscreen.is_some_and(|id| id != tab.id) { self.leave_fullscreen() } else { Task::none() };
+        self.permissions.shown(tab.id);
+        self.clear_asked = false;
         self.address = tab.url.clone();
         self.editing = false;
         self.panel = None;
         self.suggestion = None;
         self.suggestions.clear();
         self.session_dirty = true;
-        if tab.state != TabState::NewTab && !self.created.contains(&tab.id) {
+        if tab.state.is_web() && !self.created.contains(&tab.id) {
             if let Some(t) = self.tabs.get_mut(tab.id) {
                 t.state = TabState::Live;
             }
             self.ensure_view(tab.id, &tab.url);
         }
         self.sync_views();
-        if tab.state == TabState::NewTab {
-            self.focus_shell();
-            operation::focus(NEWTAB_SEARCH_ID)
-        } else {
+        if tab.state.is_web() {
             self.focus_page();
-            Task::none()
+            return window;
         }
+        self.focus_shell();
+        if tab.state == TabState::NewTab { window.chain(operation::focus(NEWTAB_SEARCH_ID)) } else { window }
+    }
+
+    fn open_find(&mut self) -> Task<Message> {
+        let Some(id) = self.active_id().filter(|id| self.created.contains(id) && self.active_view().error.is_none()) else {
+            return Task::none();
+        };
+        self.panel = None;
+        if self.find.is_none() {
+            let text = self.find_text.clone();
+            if !text.is_empty() {
+                self.engine.find(id, &text, true, false);
+            }
+            self.find = Some(Find { text, ..Default::default() });
+        }
+        self.sync_views();
+        self.focus_find()
+    }
+
+    fn focus_find(&mut self) -> Task<Message> {
+        self.focus_shell();
+        Task::batch([operation::focus(FIND_ID), operation::select_all(FIND_ID)])
+    }
+
+    /// Ends the search on `tab`, where the bar was opened.
+    fn close_find(&mut self, tab: TabId) {
+        if let Some(f) = self.find.take() {
+            self.find_text = f.text;
+            self.engine.stop_find(tab);
+            self.sync_views();
+        }
+    }
+
+    fn step_find(&mut self, forward: bool) -> Task<Message> {
+        match (&self.find, self.active_id()) {
+            (Some(f), Some(id)) if !f.text.is_empty() => self.engine.find(id, &f.text, forward, true),
+            (None, _) => return self.open_find(),
+            _ => {}
+        }
+        Task::none()
+    }
+
+    fn zoom(&mut self, z: Zoom) {
+        let Some(tab) = self.tabs.active().filter(|t| t.state.is_web()) else { return };
+        let (id, key) = (tab.id, zoom_key(&tab.url));
+        let percent = zoom_step(self.active_zoom(), z);
+        let setting = format!("{ZOOM}{key}");
+        let saved = if percent == 100 {
+            self.zoom.remove(&key);
+            self.store.remove_setting(&setting)
+        } else {
+            self.zoom.insert(key, percent);
+            self.store.set_setting(&setting, &percent.to_string())
+        };
+        if let Err(e) = saved {
+            eprintln!("settings: {e}");
+        }
+        self.engine.set_zoom(id, zoom_level(percent));
+    }
+
+    /// Gives a page that has just come to a new site that site's zoom.
+    fn apply_zoom(&mut self, tab: TabId, url: &str) {
+        let key = zoom_key(url);
+        let percent = self.zoom.get(&key).copied().unwrap_or(100);
+        let v = self.views.entry(tab).or_default();
+        if v.zoomed.as_ref() != Some(&key) {
+            v.zoomed = Some(key);
+            self.engine.set_zoom(tab, zoom_level(percent));
+        }
+    }
+
+    fn toggle_bookmark(&mut self) {
+        let done = if let Some(b) = self.active_bookmark() {
+            self.store.remove_bookmark(b.id)
+        } else if let Some(t) = self.tabs.active().filter(|t| t.state.is_web()) {
+            let title = if t.title.is_empty() { &t.url } else { &t.title };
+            self.store.add_bookmark(&t.url, title).map(|_| ())
+        } else {
+            return;
+        };
+        self.bookmarks_changed(done);
+    }
+
+    fn bookmarks_changed(&mut self, done: aero_store::Result<()>) {
+        if let Err(e) = done {
+            eprintln!("bookmarks: {e}");
+        }
+        self.bookmarks = self.store.bookmarks().unwrap_or_default();
+    }
+
+    fn leave_fullscreen(&mut self) -> Task<Message> {
+        let Some(tab) = self.fullscreen.take() else { return Task::none() };
+        self.engine.exit_fullscreen(tab);
+        self.sync_views();
+        let Some(id) = self.window else { return Task::none() };
+        let back = window::set_mode(id, window::Mode::Windowed);
+        match self.before_fullscreen.take() {
+            Some(rect) => back.chain(window::run(id, move |w| place_window(hwnd_of(w), rect)).discard()),
+            None => back,
+        }
+    }
+
+    /// Pages came or went: answers given for one visit may be over.
+    fn end_visits(&mut self) {
+        let open = self.tabs.iter().filter(|t| self.created.contains(&t.id)).map(|t| t.url.as_str());
+        self.permissions.end_visits(&self.store, &self.engine, open);
     }
 
     fn open_tab(&mut self, url: Option<String>, foreground: bool) -> Task<Message> {
@@ -445,8 +689,13 @@ impl Aero {
 
     fn remove_tab(&mut self, id: TabId) -> Task<Message> {
         self.views.remove(&id);
+        if self.shown == Some(id) {
+            self.close_find(id);
+        }
         let was_active = self.active_id() == Some(id);
-        if self.tabs.close(id).is_none() {
+        let last = self.tabs.close(id).is_none();
+        self.end_visits();
+        if last {
             // Closing the last tab leaves a fresh new-tab page, like the design.
             return self.open_tab(None, true);
         }
@@ -492,21 +741,27 @@ impl Aero {
         }
     }
 
-    fn reload(&mut self, fresh: bool) {
+    fn reload(&mut self, fresh: bool) -> Task<Message> {
         if self.active_view().error.is_some() {
-            self.retry();
+            return self.retry();
         } else if let Some(id) = self.active_id().filter(|id| self.created.contains(id)) {
             self.engine.reload(id, fresh);
         }
+        Task::none()
     }
 
-    fn retry(&mut self) {
-        if let Some(t) = self.tabs.active().cloned() {
-            self.navigate_active(t.url);
+    fn retry(&mut self) -> Task<Message> {
+        match self.tabs.active().cloned() {
+            Some(t) => self.navigate_active(t.url),
+            None => Task::none(),
         }
     }
 
     fn on_shortcut(&mut self, s: Shortcut) -> Task<Message> {
+        if self.fullscreen.is_some() && !matches!(s, Shortcut::Zoom(_) | Shortcut::Reload | Shortcut::Bookmark) {
+            let window = self.leave_fullscreen();
+            return if s == Shortcut::Escape { window } else { window.chain(self.on_shortcut(s)) };
+        }
         match s {
             Shortcut::NewTab => return self.open_tab(None, true),
             Shortcut::CloseTab => {
@@ -535,7 +790,12 @@ impl Aero {
                 self.sync_views();
                 return self.focus_address();
             }
-            Shortcut::Reload => self.reload(false),
+            Shortcut::Find => return self.open_find(),
+            Shortcut::FindStep { forward } => return self.step_find(forward),
+            Shortcut::Zoom(z) => self.zoom(z),
+            Shortcut::Bookmark => self.toggle_bookmark(),
+            Shortcut::Downloads => return self.update(Message::TogglePanel(Panel::Downloads)),
+            Shortcut::Reload => return self.reload(false),
             Shortcut::Back => return self.update(Message::Back),
             Shortcut::Forward => return self.update(Message::Forward),
             Shortcut::Escape => {
@@ -545,6 +805,8 @@ impl Aero {
                     self.reset_address();
                     // The field drops its own focus on Escape.
                     return self.focus_address();
+                } else if self.find.is_some() {
+                    return self.update(Message::FindClose);
                 } else if let Some(id) = self.active_id().filter(|_| self.active_view().loading) {
                     self.engine.stop(id);
                 }
@@ -644,25 +906,22 @@ impl Aero {
             }
             Message::OpenSuggestion(i) => {
                 if let Some(e) = self.suggestions.get(i) {
-                    self.navigate_active(e.url.clone());
+                    return self.navigate_active(e.url.clone());
                 }
             }
             Message::AddressSubmit => {
                 if let Some(i) = self.suggestion {
                     return self.handle(Message::OpenSuggestion(i));
                 }
-                if let Some(Resolved::Url(u) | Resolved::Search(u)) = resolve(&self.address, SEARCH) {
-                    self.navigate_active(u);
-                }
+                let typed = self.address.clone();
+                return self.go(&typed);
             }
             Message::NewTabInput(s) => self.newtab_query = s,
             Message::NewTabSubmit => {
                 let q = std::mem::take(&mut self.newtab_query);
-                if let Some(Resolved::Url(u) | Resolved::Search(u)) = resolve(&q, SEARCH) {
-                    self.navigate_active(u);
-                }
+                return self.go(&q);
             }
-            Message::Open(url) => self.navigate_active(url),
+            Message::Open(url) => return self.navigate_active(url),
             Message::Back => {
                 if let Some(id) = self.active_id() {
                     self.engine.go_back(id);
@@ -682,7 +941,7 @@ impl Aero {
                     }
                 }
             }
-            Message::Retry => self.retry(),
+            Message::Retry => return self.retry(),
             Message::NewTab => return self.open_tab(None, true),
             Message::CloseTab(id) => return self.close_tab(id),
             Message::TabPressed(id) => {
@@ -703,9 +962,14 @@ impl Aero {
             // keyboard away from the page's window.
             Message::ShellPressed => {
                 if self.page_focus {
-                    return operation::is_focused(ADDRESS_ID).map(Message::AddressFocused);
+                    return Task::batch([
+                        operation::is_focused(ADDRESS_ID).map(Message::AddressFocused),
+                        operation::is_focused(FIND_ID).map(Message::FindFocused),
+                    ]);
                 }
             }
+            Message::FindFocused(true) => return self.focus_find(),
+            Message::FindFocused(false) => {}
             Message::AddressFocused(true) => return self.focus_address(),
             Message::AddressFocused(false) => {}
             Message::WindowFocused => {
@@ -729,7 +993,7 @@ impl Aero {
                 }
                 self.panel = None;
                 self.sync_views();
-                self.reload(true);
+                return self.reload(true);
             }
             Message::SaveSession => {
                 self.session_save_pending = false;
@@ -740,10 +1004,16 @@ impl Aero {
                 if self.panel == Some(Panel::Menu) {
                     self.memory = process_tree_private_bytes(std::process::id());
                 }
+                if p == Panel::Downloads {
+                    self.downloads.unseen = false;
+                }
                 self.close_suggestions();
                 self.sync_views();
             }
             Message::ClosePanel => {
+                if self.panel == Some(Panel::Downloads) {
+                    self.downloads.unseen = false;
+                }
                 self.panel = None;
                 self.sync_views();
             }
@@ -761,30 +1031,85 @@ impl Aero {
                 self.settings.memory_mb = mb;
                 self.settings.save(&self.store);
             }
+            Message::SetSearch(e) => {
+                self.settings.search = e;
+                self.settings.save(&self.store);
+            }
+            Message::SetRestore(on) => {
+                self.settings.restore_session = on;
+                self.settings.save(&self.store);
+            }
+            Message::SetAdblock(on) => {
+                self.settings.adblock = on;
+                self.settings.save(&self.store);
+                self.filter.set_enabled(on);
+            }
+            Message::ClearHistory => {
+                if self.clear_asked
+                    && let Err(e) = self.store.clear_history()
+                {
+                    eprintln!("history: {e}");
+                }
+                self.clear_asked = !self.clear_asked;
+            }
+            Message::OpenSettings => return self.open_settings(),
+            Message::FindInput(text) => {
+                let Some(id) = self.active_id() else { return Task::none() };
+                if text.is_empty() {
+                    self.engine.stop_find(id);
+                } else {
+                    self.engine.find(id, &text, true, false);
+                }
+                self.find = Some(Find { text, ..Default::default() });
+            }
+            Message::FindSubmit => return self.step_find(!self.shift),
+            Message::FindStep(forward) => return self.step_find(forward),
+            Message::FindClose => {
+                if let Some(id) = self.active_id() {
+                    self.close_find(id);
+                    self.focus_page();
+                }
+            }
+            Message::Shift(on) => self.shift = on,
+            Message::ZoomReset => self.zoom(Zoom::Reset),
+            Message::ToggleBookmark => self.toggle_bookmark(),
+            Message::RemoveBookmark(id) => {
+                let done = self.store.remove_bookmark(id);
+                self.bookmarks_changed(done);
+                return self.handle(Message::ClosePanel);
+            }
+            Message::OpenInTab(url) => {
+                self.panel = None;
+                return self.open_tab(Some(url), false);
+            }
+            Message::CancelDownload(id) => self.engine.cancel_download(id),
+            Message::ShowDownload(path) => downloads::show_in_folder(&path),
+            Message::ClearDownloads => self.downloads.clear_finished(),
+            Message::Answer(id, choice) => {
+                self.permissions.choose(&self.store, &self.engine, id, choice);
+                self.sync_views();
+                self.focus_page();
+            }
+            Message::ForgetPermission(kind, origin) => {
+                self.permissions.forget(&self.store, &self.engine, kind, &origin);
+            }
+            Message::HideFullscreenHint => {
+                self.fullscreen_hint = false;
+                self.sync_views();
+            }
+            Message::QuitAnyway => {
+                self.panel = None;
+                return self.quit();
+            }
             Message::Tick => self.clock = clock_text(),
             Message::SleepTick => self.sleep_unused_tabs(),
             Message::CloseRequested => {
-                // Release every CEF browser before the window goes away. The
-                // event loop must keep running meanwhile: destroying a CEF
-                // child sends messages to this window's thread.
-                if self.closing {
+                if self.downloads.running() > 0 && !self.closing {
+                    self.panel = Some(Panel::Quit);
+                    self.sync_views();
                     return Task::none();
                 }
-                self.closing = true;
-                self.save_session();
-                if let Some(id) = self.window {
-                    let hide = window::set_mode::<Message>(id, window::Mode::Hidden);
-                    self.engine.close_all();
-                    if self.engine.live_count() == 0 {
-                        return hide.chain(Task::done(Message::FinishClose));
-                    }
-                    let timeout = Task::perform(
-                        async { tokio::time::sleep(Duration::from_secs(3)).await },
-                        |_| Message::FinishClose,
-                    );
-                    return Task::batch([hide, timeout]);
-                }
-                return Task::done(Message::FinishClose);
+                return self.quit();
             }
             Message::FinishClose => {
                 return match self.window.take() {
@@ -796,6 +1121,25 @@ impl Aero {
         Task::none()
     }
 
+    /// Releases every CEF browser before the window goes away. The event loop
+    /// must keep running meanwhile: destroying a CEF child sends messages to
+    /// this window's thread.
+    fn quit(&mut self) -> Task<Message> {
+        if self.closing {
+            return Task::none();
+        }
+        self.closing = true;
+        self.save_session();
+        let Some(id) = self.window else { return Task::done(Message::FinishClose) };
+        let hide = window::set_mode::<Message>(id, window::Mode::Hidden);
+        self.engine.close_all();
+        if self.engine.live_count() == 0 {
+            return hide.chain(Task::done(Message::FinishClose));
+        }
+        let timeout = Task::perform(tokio::time::sleep(Duration::from_secs(3)), |()| Message::FinishClose);
+        Task::batch([hide, timeout])
+    }
+
     fn finish_if_closed(&self) -> Task<Message> {
         if self.closing && self.engine.live_count() == 0 {
             return Task::done(Message::FinishClose);
@@ -804,12 +1148,68 @@ impl Aero {
     }
 
     fn on_engine(&mut self, ev: EngineEvent) -> Task<Message> {
+        let gone = ev.tab().is_some_and(|id| self.tabs.get(id).is_none());
+        if gone && !matches!(ev, EngineEvent::Closed { .. } | EngineEvent::Slept { .. }) {
+            // Reported while the tab was closing.
+            if let EngineEvent::PermissionAsked { id, .. } = ev {
+                self.engine.answer_permission(id, PermissionAnswer::Dismiss);
+            }
+            return Task::none();
+        }
         match ev {
+            EngineEvent::Download(d) => {
+                self.downloads.update(d);
+                if self.panel == Some(Panel::Downloads) {
+                    self.downloads.unseen = false;
+                }
+            }
+            EngineEvent::FindResult { tab, count, active, done } if Some(tab) == self.active_id() => {
+                if let Some(f) = self.find.as_mut().filter(|f| !f.text.is_empty()) {
+                    (f.count, f.active) = (count, active);
+                    if done && count > 0 && active == 0 && !std::mem::replace(&mut f.entered, true) {
+                        // A new search only marks the matches; go to the first.
+                        self.engine.find(tab, &f.text, true, true);
+                    }
+                }
+            }
+            EngineEvent::PermissionAsked { tab, id, origin, kinds } => {
+                let page = self.tabs.get(tab).map(|t| t.url.clone()).unwrap_or_default();
+                self.permissions.asked(&self.engine, id, tab, &origin, &page, kinds);
+                // The question must be seen, and full screen has no place for it.
+                let covered = self.fullscreen == Some(tab) && self.permissions.current(Some(tab)).is_some();
+                self.sync_views();
+                if covered {
+                    return self.leave_fullscreen();
+                }
+            }
+            EngineEvent::PermissionGone { id } => {
+                self.permissions.asks.retain(|a| a.id != id);
+                self.sync_views();
+            }
+            EngineEvent::Fullscreen { tab, on } => {
+                if !on {
+                    return if self.fullscreen == Some(tab) { self.leave_fullscreen() } else { Task::none() };
+                }
+                let Some(id) = self.window.filter(|_| Some(tab) == self.active_id() && !self.closing) else {
+                    self.engine.exit_fullscreen(tab);
+                    return Task::none();
+                };
+                self.close_find(tab);
+                self.panel = None;
+                self.fullscreen = Some(tab);
+                self.fullscreen_hint = true;
+                self.before_fullscreen = self.hwnd.and_then(normal_rect);
+                self.sync_views();
+                let hide = Task::perform(tokio::time::sleep(Duration::from_secs(3)), |()| Message::HideFullscreenHint);
+                return Task::batch([window::set_mode(id, window::Mode::Fullscreen), hide]);
+            }
             EngineEvent::AddressChanged { tab, url } => {
                 self.session_dirty = true;
                 if let Some(t) = self.tabs.get_mut(tab) {
                     t.url = url.clone();
                 }
+                self.apply_zoom(tab, &url);
+                self.end_visits();
                 let v = self.views.entry(tab).or_default();
                 v.titled = false;
                 v.visit_due = v.visited != url;
@@ -852,8 +1252,14 @@ impl Aero {
                 let url = self.tabs.get(tab).map(|t| t.url.clone()).unwrap_or_default();
                 self.views.entry(tab).or_default().error = Some((url, "Sayfa beklenmedik şekilde kapandı.".into()));
                 self.sync_views();
+                if self.fullscreen == Some(tab) {
+                    return self.leave_fullscreen();
+                }
             }
             EngineEvent::LoadStart { tab } => {
+                if Some(tab) == self.active_id() {
+                    self.close_find(tab);
+                }
                 let v = self.views.entry(tab).or_default();
                 if v.error.take().is_some() {
                     self.sync_views();
@@ -871,7 +1277,8 @@ impl Aero {
                     self.reset_address();
                 }
             }
-            EngineEvent::OpenRequested { url, kind: PopupKind::Tab { foreground }, .. } => {
+            // Aero's own pages are not for sites to open.
+            EngineEvent::OpenRequested { url, kind: PopupKind::Tab { foreground }, .. } if !url.starts_with("aero:") => {
                 return self.open_tab(Some(url), foreground);
             }
             EngineEvent::Closed { tab } => {
@@ -890,6 +1297,7 @@ impl Aero {
                 if let Some(t) = self.tabs.get_mut(tab) {
                     t.state = TabState::Sleeping;
                 }
+                self.end_visits();
                 if !self.closing && Some(tab) == self.active_id() {
                     // The user came back while it was closing.
                     return self.show_active();
@@ -901,6 +1309,11 @@ impl Aero {
         }
         Task::none()
     }
+}
+
+/// What a page's zoom is stored under: its site, or the kind of address.
+fn zoom_key(url: &str) -> String {
+    site_of(url).unwrap_or_else(|| url.split(':').next().unwrap_or_default().to_string())
 }
 
 /// Reopens the last session: only the tab that was active loads, the others
@@ -929,7 +1342,10 @@ fn shell_key(key: &keyboard::Key, m: keyboard::Modifiers) -> Option<Message> {
         keyboard::Key::Named(Named::Escape) => vk::ESCAPE,
         keyboard::Key::Named(Named::ArrowLeft) => vk::LEFT,
         keyboard::Key::Named(Named::ArrowRight) => vk::RIGHT,
+        keyboard::Key::Named(Named::F3) => vk::F3,
         keyboard::Key::Named(Named::F5) => vk::F5,
+        keyboard::Key::Character("+" | "=") => vk::PLUS,
+        keyboard::Key::Character("-") => vk::MINUS,
         // Letters and digits: the virtual-key code is the upper-case character.
         keyboard::Key::Character(c) => c.chars().next().filter(char::is_ascii_alphanumeric)?.to_ascii_uppercase() as u32,
         _ => return None,
@@ -947,6 +1363,24 @@ fn allow_child_views(hwnd: isize) {
         let style = GetWindowLongPtrW(hwnd as _, GWL_STYLE);
         SetWindowLongPtrW(hwnd as _, GWL_STYLE, style & !(WS_CLIPCHILDREN as isize));
     }
+}
+
+/// The window's place on the screen; `None` while it is maximized.
+fn normal_rect(hwnd: isize) -> Option<[i32; 4]> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsZoomed};
+    let mut r = RECT::default();
+    // SAFETY: Win32 calls on our own window with a valid out pointer.
+    let ok = unsafe { IsZoomed(hwnd as _) == 0 && GetWindowRect(hwnd as _, &mut r) != 0 };
+    ok.then_some([r.left, r.top, r.right - r.left, r.bottom - r.top])
+}
+
+/// winit puts the window back itself, but too high by the height of a bar
+/// docked at the top of the screen, a little more after every full screen.
+fn place_window(hwnd: isize, [x, y, w, h]: [i32; 4]) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+    // SAFETY: Win32 call on our own window.
+    unsafe { SetWindowPos(hwnd as _, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
 }
 
 fn hwnd_of(w: &dyn window::Window) -> isize {

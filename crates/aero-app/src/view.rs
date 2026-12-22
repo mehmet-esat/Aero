@@ -1,28 +1,33 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
-use crate::app::{ADDRESS_ID, Aero, Message, NEWTAB_SEARCH_ID, Panel};
-use crate::settings::{MEMORY_CHOICES, SLEEP_CHOICES, TabLayout, next_choice};
-use crate::{icons, theme};
+use crate::app::{ADDRESS_ID, Aero, FIND_ID, Message, NEWTAB_SEARCH_ID, Panel};
+use crate::permissions::{self, Choice};
+use crate::settings::TabLayout;
+use crate::{downloads, icons, settings_page, theme};
+use aero_core::engine::{Download, DownloadState};
+use aero_core::shortcuts::Shortcut;
 use aero_core::tabs::{Tab, TabState};
 use iced::widget::svg::Handle;
 use iced::widget::{
-    Space, button, column, container, hover, image, mouse_area, opaque, row, scrollable, space, stack, svg, text, text_input,
+    Space, button, column, container, hover, image, mouse_area, opaque, progress_bar, row, scrollable, space, stack, svg, text, text_input,
 };
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Font, Length, Padding, Shadow, font};
 
-type El<'a> = Element<'a, Message>;
+pub type El<'a> = Element<'a, Message>;
 
-const SEMIBOLD: Font = Font { weight: font::Weight::Semibold, ..Font::with_name("Segoe UI") };
+pub const SEMIBOLD: Font = Font { weight: font::Weight::Semibold, ..Font::with_name("Segoe UI") };
 
 pub fn view(s: &Aero) -> El<'_> {
     let page = page_area(s);
     let body: El = match s.settings.tab_layout {
-        TabLayout::Top => column![tab_strip(s), nav_bar(s), page].into(),
-        TabLayout::Left => row![rail(s), column![nav_bar(s), page]].into(),
+        // The page's own window covers everything.
+        _ if s.fullscreen.is_some() => Space::new().width(Length::Fill).height(Length::Fill).into(),
+        TabLayout::Top => column![tab_strip(s), nav_bar(s), bars(s), page].into(),
+        TabLayout::Left => row![rail(s), column![nav_bar(s), bars(s), page]].into(),
     };
     let over = match s.panel {
         Some(p) => Some(modal(panel(s, p))),
-        None => suggestions(s),
+        None => fullscreen_hint(s).or_else(|| suggestions(s)),
     };
     // Always a stack: a different root widget would reset the state of every
     // widget below it, and the address field would lose the keyboard mid-word.
@@ -39,7 +44,7 @@ fn icon<'a>(h: Handle, size: f32, color: Color) -> El<'a> {
         .into()
 }
 
-fn btn_style(active_bg: Option<Color>) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+pub fn btn_style(active_bg: Option<Color>) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |_, status| {
         let bg = match status {
             button::Status::Hovered | button::Status::Pressed => Some(theme::HOVER),
@@ -61,9 +66,22 @@ fn icon_btn<'a>(h: Handle, on: Option<Message>) -> El<'a> {
     button(icon(h, theme::ICON, color)).padding(8).on_press_maybe(on).style(btn_style(None)).into()
 }
 
+fn icon_btn_color<'a>(h: Handle, on: Message, color: Color) -> El<'a> {
+    button(icon(h, theme::ICON, color)).padding(8).on_press(on).style(btn_style(None)).into()
+}
+
+/// The accented button of a question, and next to it the plain ones.
+fn action<'a>(label: &'a str, main: bool, on: Message) -> El<'a> {
+    let color = if main { theme::GO_TEXT } else { Color::WHITE };
+    let bg = if main { theme::GO_BG } else { theme::HOVER };
+    button(text(label).size(13).color(color)).padding([7, 12]).on_press(on).style(btn_style(Some(bg))).into()
+}
+
 fn tab_title(t: &Tab) -> String {
     if t.state == TabState::NewTab {
         "Yeni sekme".into()
+    } else if t.state == TabState::Settings {
+        "Ayarlar".into()
     } else if !t.title.is_empty() {
         t.title.clone()
     } else {
@@ -82,6 +100,7 @@ fn tab_color(t: &Tab, active: bool) -> Color {
 fn tab_icon(t: &Tab) -> Handle {
     match t.state {
         TabState::NewTab => icons::home(),
+        TabState::Settings => icons::gear(),
         TabState::Sleeping => icons::moon(),
         TabState::Live => icons::globe(),
     }
@@ -210,7 +229,15 @@ fn rail(s: &Aero) -> El<'_> {
 
 fn nav_bar(s: &Aero) -> El<'_> {
     let v = s.active_view();
-    let live = s.tabs.active().is_some_and(|t| t.state != TabState::NewTab);
+    let live = s.tabs.active().is_some_and(|t| t.state.is_web());
+    let star = if s.active_bookmark().is_some() {
+        icon_btn_color(icons::star_full(), Message::ToggleBookmark, theme::ACCENT)
+    } else {
+        icon_btn(icons::star(), live.then_some(Message::ToggleBookmark))
+    };
+    let zoom = (s.active_zoom() != 100).then(|| {
+        button(text(format!("%{}", s.active_zoom())).size(12)).padding([5, 8]).on_press(Message::ZoomReset).style(btn_style(None))
+    });
     let address = container(
         row![
             icon(icons::search(), theme::ICON, theme::NAV_TEXT),
@@ -228,7 +255,8 @@ fn nav_bar(s: &Aero) -> El<'_> {
                     value: Color::WHITE,
                     selection: Color { a: 0.35, ..theme::ACCENT },
                 }),
-            icon_btn(icons::star(), None),
+            zoom,
+            star,
         ]
         .spacing(9)
         .align_y(Alignment::Center),
@@ -257,7 +285,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
             container(address).padding([0, 9]).width(Length::Fill),
             shield(s),
             icon_btn(icons::dots(), Some(Message::TogglePanel(Panel::Menu))),
-            icon_btn(icons::down(), None),
+            download_button(s),
             container(avatar).padding([0, 7]),
         ]
         .spacing(2)
@@ -277,6 +305,24 @@ fn shield(s: &Aero) -> El<'_> {
     if !s.filter.is_on(&site) || count == 0 {
         return btn;
     }
+    badged(btn, count as usize)
+}
+
+/// Downloads: a count while some run, coloured when one has ended unseen.
+fn download_button(s: &Aero) -> El<'_> {
+    let open = Message::TogglePanel(Panel::Downloads);
+    let running = s.downloads.running();
+    if running > 0 {
+        badged(icon_btn(icons::down(), Some(open)), running)
+    } else if s.downloads.unseen {
+        icon_btn_color(icons::down(), open, theme::ACCENT)
+    } else {
+        icon_btn(icons::down(), Some(open))
+    }
+}
+
+/// A toolbar button with a small number on its corner.
+fn badged<'a>(btn: El<'a>, count: usize) -> El<'a> {
     let label = if count > 99 { "99+".to_string() } else { count.to_string() };
     let badge = container(text(label).size(9).font(SEMIBOLD).color(theme::GO_TEXT)).padding([0, 4]).style(|_| {
         container::Style {
@@ -323,6 +369,90 @@ fn suggestions(s: &Aero) -> Option<El<'_>> {
     Some(container(opaque(list)).padding(Padding { top: y, left: x, ..Padding::ZERO }).into())
 }
 
+// ---------- bars between toolbar and page ----------
+
+/// Each is `theme::BAR_H` high, see `Aero::page_rect`.
+fn bars(s: &Aero) -> El<'_> {
+    column![].push(find_bar(s)).push(permission_bar(s)).into()
+}
+
+fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
+    container(content)
+        .width(Length::Fill)
+        .center_y(theme::BAR_H)
+        .padding(Padding { right: theme::PAGE_PAD + 4.0, left: theme::PAGE_PAD + 10.0, ..Padding::ZERO })
+        .into()
+}
+
+fn find_bar(s: &Aero) -> Option<El<'_>> {
+    let f = s.find.as_ref()?;
+    let result = match (f.text.is_empty(), f.count) {
+        (true, _) => String::new(),
+        (_, 0) => "Bulunamadı".into(),
+        (_, n) => format!("{} / {n}", f.active),
+    };
+    let field = container(
+        text_input("Sayfada bul", &f.text)
+            .id(FIND_ID)
+            .on_input(Message::FindInput)
+            .on_submit(Message::FindSubmit)
+            .size(13)
+            .padding([7, 14])
+            .style(|_, _| text_input::Style {
+                background: Background::Color(theme::ADDR_BG),
+                border: Border { radius: 16.0.into(), width: 1.0, color: theme::PANEL_BORDER },
+                icon: theme::NAV_TEXT,
+                placeholder: theme::PLACEHOLDER,
+                value: Color::WHITE,
+                selection: Color { a: 0.35, ..theme::ACCENT },
+            }),
+    )
+    .width(theme::FIND_W);
+    let step = |forward| (f.count > 0).then_some(Message::FindStep(forward));
+    Some(bar(
+        row![
+            field,
+            container(text(result).size(12).color(theme::PLACEHOLDER)).width(80),
+            icon_btn(icons::up(), step(false)),
+            icon_btn(icons::below(), step(true)),
+            icon_btn(icons::x(), Some(Message::FindClose)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    ))
+}
+
+fn permission_bar(s: &Aero) -> Option<El<'_>> {
+    let ask = s.permissions.current(s.active_id())?;
+    let choose = |c| Message::Answer(ask.id, c);
+    // A frame of another site is asked about every time.
+    let always = ask.own.then(|| action("İzin ver", true, choose(Choice::Always)));
+    Some(bar(
+        row![
+            icon(icons::shield(), theme::ICON, theme::ACCENT),
+            container(text(permissions::question(ask)).size(13).wrapping(text::Wrapping::None)).clip(true).width(Length::Fill),
+            always,
+            action("Bu sefer", !ask.own, choose(Choice::Once)),
+            action("Engelle", false, choose(Choice::Block)),
+            icon_btn(icons::x(), Some(choose(Choice::Dismiss))),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    ))
+}
+
+/// Shows through a gap in the full-screen page, so a site imitating a desktop
+/// gives itself away.
+fn fullscreen_hint(s: &Aero) -> Option<El<'_>> {
+    let (x, y, w, h) = s.hint_rect()?;
+    let hint = container(text("Tam ekrandan çıkmak için Esc").size(14)).center_x(w).center_y(h).style(|_| container::Style {
+        background: Some(Background::Color(theme::SUGGEST_BG)),
+        border: Border { radius: theme::HINT_RADIUS.into(), width: 1.0, color: theme::PANEL_BORDER },
+        ..Default::default()
+    });
+    Some(container(hint).padding(Padding { top: y, left: x, ..Padding::ZERO }).into())
+}
+
 // ---------- page area ----------
 
 fn page_area(s: &Aero) -> El<'_> {
@@ -330,6 +460,7 @@ fn page_area(s: &Aero) -> El<'_> {
     let error = s.active_id().and_then(|id| s.views.get(&id)).and_then(|v| v.error.clone());
     let inner: El = match (tab.map(|t| t.state), error) {
         (Some(TabState::NewTab), _) | (None, _) => new_tab_page(s),
+        (Some(TabState::Settings), _) => settings_page::view(s),
         (_, Some((url, why))) => error_page(url, why),
         _ => Space::new().width(Length::Fill).height(Length::Fill).into(),
     };
@@ -433,7 +564,7 @@ fn new_tab_page(s: &Aero) -> El<'_> {
     }))
     .spacing(18);
 
-    let article = column![word, Space::new().height(32), search, Space::new().height(24), links]
+    let article = column![word, Space::new().height(32), search, Space::new().height(24), links, bookmark_grid(s)]
         .align_x(Alignment::Center)
         .width(Length::Fill)
         .padding([0, 30]);
@@ -483,6 +614,41 @@ fn new_tab_page(s: &Aero) -> El<'_> {
     stack![bg, centered, caption, corner].into()
 }
 
+/// Bookmarks under the shortcuts, as many rows as the window has room for;
+/// the rest scrolls.
+fn bookmark_grid(s: &Aero) -> Option<El<'_>> {
+    const PER_ROW: usize = 6;
+    const ROW_H: f32 = 92.0;
+    let room = ((s.size.height - 540.0) / ROW_H).floor().clamp(0.0, 3.0);
+    if s.bookmarks.is_empty() || room == 0.0 {
+        return None;
+    }
+    let tile = |b: &aero_store::Bookmark| -> El<'_> {
+        let site = aero_core::filter::site_of(&b.url).unwrap_or_else(|| b.url.clone());
+        let letter: String = site.chars().take(1).flat_map(char::to_uppercase).collect();
+        let face = container(text(letter).size(18).font(SEMIBOLD).color(theme::ACCENT)).center(44).style(|_| container::Style {
+            background: Some(Background::Color(theme::TILE_BG)),
+            border: Border { radius: 15.0.into(), width: 1.0, color: theme::TILE_BORDER },
+            ..Default::default()
+        });
+        let label = container(text(b.title.clone()).size(12).color(theme::TILE_LABEL).wrapping(text::Wrapping::None)).clip(true);
+        let open = button(column![face, label].spacing(8).align_x(Alignment::Center).width(Length::Fill))
+            .width(86)
+            .height(ROW_H - 6.0)
+            .padding(8)
+            .on_press(Message::Open(b.url.clone()))
+            .style(btn_style(None));
+        mouse_area(open)
+            .on_right_press(Message::TogglePanel(Panel::Bookmark(b.id)))
+            .on_middle_press(Message::OpenInTab(b.url.clone()))
+            .into()
+    };
+    let rows = s.bookmarks.chunks(PER_ROW).map(|c| row(c.iter().map(tile)).spacing(8).into());
+    let list = scrollable(container(column(rows).spacing(6)).center_x(Length::Fill))
+        .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::hidden()));
+    Some(column![Space::new().height(16), container(list).max_height(room * ROW_H)].into())
+}
+
 fn error_page<'a>(url: String, why: String) -> El<'a> {
     container(
         column![
@@ -528,7 +694,7 @@ fn option<'a>(label: String, on: Message) -> El<'a> {
         .into()
 }
 
-fn note<'a>(label: impl text::IntoFragment<'a>) -> El<'a> {
+pub fn note<'a>(label: impl text::IntoFragment<'a>) -> El<'a> {
     text(label).size(12).color(theme::PLACEHOLDER).into()
 }
 
@@ -541,21 +707,62 @@ fn layout_options<'a>(s: &Aero) -> [El<'a>; 3] {
     ]
 }
 
+fn download_row(d: &Download) -> El<'_> {
+    let running = d.state == DownloadState::Running;
+    let act = match d.state {
+        DownloadState::Running => Some(action("İptal", false, Message::CancelDownload(d.id))),
+        DownloadState::Done => Some(action("Klasörde göster", false, Message::ShowDownload(d.path.clone()))),
+        _ => None,
+    };
+    let bar = d.total.filter(|_| running).map(|total| {
+        progress_bar(0.0..=1.0, (d.received as f64 / total as f64) as f32).girth(4).style(|_| progress_bar::Style {
+            background: Background::Color(theme::HOVER),
+            bar: Background::Color(theme::ACCENT),
+            border: Border { radius: 2.0.into(), ..Border::default() },
+        })
+    });
+    let name = text(downloads::file_name(d)).size(14).wrapping(text::Wrapping::None);
+    let left = column![container(name).clip(true), note(downloads::status_text(d))].spacing(4).push(bar);
+    container(row![container(left).width(Length::Fill), act].spacing(12).align_y(Alignment::Center)).padding([8, 0]).into()
+}
+
 fn panel(s: &Aero, p: Panel) -> El<'_> {
     let mut items: Vec<El> = Vec::new();
     let title = match p {
         Panel::Menu => {
-            items.extend(layout_options(s));
             items.push(option("Yeni sekme   (Ctrl+T)".into(), Message::NewTab));
             items.push(option("Kapatılan sekmeyi aç   (Ctrl+Shift+T)".into(), Message::ReopenTab));
+            items.push(option("Sayfada bul   (Ctrl+F)".into(), Message::Shortcut(Shortcut::Find)));
+            items.push(option("İndirilenler   (Ctrl+J)".into(), Message::TogglePanel(Panel::Downloads)));
+            items.push(option("Ayarlar".into(), Message::OpenSettings));
             let asleep = s.tabs.iter().filter(|t| t.state == TabState::Sleeping).count();
             items.push(note(format!("Bellek: {} MB, uyuyan sekme: {asleep}", s.memory / (1024 * 1024))));
-            let (min, mb) = (s.settings.sleep_minutes, s.settings.memory_mb);
-            let sleep = if min == 0 { "kapalı".into() } else { format!("{min} dk sonra") };
-            let limit = if mb == 0 { "yok".into() } else { format!("{mb} MB") };
-            items.push(option(format!("Kullanılmayan sekmeyi uyut: {sleep}"), Message::SetSleepMinutes(next_choice(&SLEEP_CHOICES, min))));
-            items.push(option(format!("Bellek sınırı: {limit}"), Message::SetMemoryLimit(next_choice(&MEMORY_CHOICES, mb))));
             "Menü"
+        }
+        Panel::Downloads => {
+            if s.downloads.list.is_empty() {
+                items.push(note("Bu oturumda indirme yok."));
+            }
+            let rows = column(s.downloads.list.iter().map(download_row)).width(Length::Fill);
+            items.push(container(scrollable(rows).spacing(8)).max_height(340).into());
+            if s.downloads.list.len() > s.downloads.running() {
+                items.push(option("Bitenleri listeden kaldır".into(), Message::ClearDownloads));
+            }
+            "İndirilenler"
+        }
+        Panel::Bookmark(id) => {
+            if let Some(b) = s.bookmarks.iter().find(|b| b.id == id) {
+                items.push(note(b.title.as_str()));
+                items.push(option("Yeni sekmede aç".into(), Message::OpenInTab(b.url.clone())));
+                items.push(option("Yer imini sil".into(), Message::RemoveBookmark(id)));
+            }
+            "Yer imi"
+        }
+        Panel::Quit => {
+            items.push(note(format!("{} indirme sürüyor. Aero kapanırsa yarım kalır.", s.downloads.running())));
+            items.push(option("Yine de kapat".into(), Message::QuitAnyway));
+            items.push(option("Vazgeç".into(), Message::ClosePanel));
+            "İndirme bitmedi"
         }
         Panel::Personalize => {
             items.push(option("✓  Yörünge".into(), Message::ClosePanel));
@@ -574,13 +781,19 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
         Panel::Site => {
             let site = s.active_site().unwrap_or_default();
             let on = s.filter.is_on(&site);
-            items.push(note(if on {
+            items.push(note(if !s.settings.adblock {
+                "Engelleme ayarlardan kapatılmış.".to_string()
+            } else if on {
                 format!("{site}: bu sayfada {} istek engellendi.", s.active_view().blocked)
             } else {
                 format!("{site}: engelleme bu sitede kapalı.")
             }));
-            let label = if on { "Bu sitede kapat" } else { "Bu sitede aç" };
-            items.push(option(label.into(), Message::SetBlocking(site, !on)));
+            if s.settings.adblock {
+                let label = if on { "Bu sitede kapat" } else { "Bu sitede aç" };
+                items.push(option(label.into(), Message::SetBlocking(site, !on)));
+            } else {
+                items.push(option("Ayarları aç".into(), Message::OpenSettings));
+            }
             "Reklam ve izleyici engelleme"
         }
     };

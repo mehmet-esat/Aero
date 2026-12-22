@@ -14,11 +14,47 @@ pub enum TabLayout {
     Left,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SearchEngine {
+    #[default]
+    Google,
+    DuckDuckGo,
+    Bing,
+    Yandex,
+}
+
+impl SearchEngine {
+    pub const ALL: [SearchEngine; 4] =
+        [SearchEngine::Google, SearchEngine::DuckDuckGo, SearchEngine::Bing, SearchEngine::Yandex];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SearchEngine::Google => "Google",
+            SearchEngine::DuckDuckGo => "DuckDuckGo",
+            SearchEngine::Bing => "Bing",
+            SearchEngine::Yandex => "Yandex",
+        }
+    }
+
+    /// Address of a search; `{q}` stands for the query.
+    pub fn template(self) -> &'static str {
+        match self {
+            SearchEngine::Google => "https://www.google.com/search?q={q}",
+            SearchEngine::DuckDuckGo => "https://duckduckgo.com/?q={q}",
+            SearchEngine::Bing => "https://www.bing.com/search?q={q}",
+            SearchEngine::Yandex => "https://yandex.com.tr/search/?text={q}",
+        }
+    }
+}
+
+const SEARCH: &str = "search.engine";
+const RESTORE: &str = "session.restore";
+const ADBLOCK: &str = "adblock.enabled";
 const TAB_LAYOUT: &str = "tabs.layout";
 const SLEEP_MINUTES: &str = "sleep.minutes";
 const MEMORY_MB: &str = "sleep.memory_mb";
 
-/// What the menu offers; 0 switches the limit off.
+/// What the settings page offers; 0 switches the limit off.
 pub const SLEEP_CHOICES: [u32; 4] = [5, 10, 30, 0];
 pub const MEMORY_CHOICES: [u32; 4] = [300, 500, 1000, 0];
 
@@ -29,18 +65,23 @@ pub struct Settings {
     pub sleep_minutes: u32,
     /// Above this the longest unused tab sleeps early.
     pub memory_mb: u32,
+    pub search: SearchEngine,
+    /// Reopen the last tabs on start.
+    pub restore_session: bool,
+    pub adblock: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { tab_layout: TabLayout::default(), sleep_minutes: 10, memory_mb: 300 }
+        Settings {
+            tab_layout: TabLayout::default(),
+            sleep_minutes: 10,
+            memory_mb: 300,
+            search: SearchEngine::default(),
+            restore_session: true,
+            adblock: true,
+        }
     }
-}
-
-/// The choice after `current`, going round.
-pub fn next_choice(choices: &[u32], current: u32) -> u32 {
-    let at = choices.iter().position(|c| *c == current).map_or(0, |i| i + 1);
-    choices[at % choices.len()]
 }
 
 impl Settings {
@@ -49,11 +90,16 @@ impl Settings {
         let number = |key, default| {
             store.get_setting(key).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(default)
         };
+        let flag = |key, default: bool| store.get_setting(key).ok().flatten().map_or(default, |v| v == "1");
+        let search = store.get_setting(SEARCH).ok().flatten();
         let d = Settings::default();
         Settings {
             tab_layout: if layout.as_deref() == Some("left") { TabLayout::Left } else { TabLayout::Top },
             sleep_minutes: number(SLEEP_MINUTES, d.sleep_minutes),
             memory_mb: number(MEMORY_MB, d.memory_mb),
+            search: SearchEngine::ALL.into_iter().find(|e| search.as_deref() == Some(e.name())).unwrap_or(d.search),
+            restore_session: flag(RESTORE, d.restore_session),
+            adblock: flag(ADBLOCK, d.adblock),
         }
     }
 
@@ -63,7 +109,16 @@ impl Settings {
             TabLayout::Left => "left",
         };
         let (sleep, memory) = (self.sleep_minutes.to_string(), self.memory_mb.to_string());
-        for (key, value) in [(TAB_LAYOUT, layout), (SLEEP_MINUTES, &sleep), (MEMORY_MB, &memory)] {
+        let flag = |on| if on { "1" } else { "0" };
+        let all = [
+            (TAB_LAYOUT, layout),
+            (SLEEP_MINUTES, &sleep),
+            (MEMORY_MB, &memory),
+            (SEARCH, self.search.name()),
+            (RESTORE, flag(self.restore_session)),
+            (ADBLOCK, flag(self.adblock)),
+        ];
+        for (key, value) in all {
             if let Err(e) = store.set_setting(key, value) {
                 eprintln!("settings: {e}");
             }
@@ -100,7 +155,14 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let nowhere = Path::new("no-such-profile");
         assert_eq!(Settings::load(&store, nowhere), Settings::default());
-        let s = Settings { tab_layout: TabLayout::Left, sleep_minutes: 0, memory_mb: 500 };
+        let s = Settings {
+            tab_layout: TabLayout::Left,
+            sleep_minutes: 0,
+            memory_mb: 500,
+            search: SearchEngine::Yandex,
+            restore_session: false,
+            adblock: false,
+        };
         s.save(&store);
         assert_eq!(Settings::load(&store, nowhere), s);
         store.set_setting(TAB_LAYOUT, "sideways").unwrap();
@@ -111,12 +173,5 @@ mod tests {
     fn zero_switches_sleeping_off() {
         let p = Settings { sleep_minutes: 0, memory_mb: 0, ..Default::default() }.sleep_policy();
         assert_eq!((p.idle_after, p.budget_bytes), (Duration::MAX, u64::MAX));
-    }
-
-    #[test]
-    fn choices_go_round() {
-        assert_eq!(next_choice(&SLEEP_CHOICES, 10), 30);
-        assert_eq!(next_choice(&SLEEP_CHOICES, 0), 5);
-        assert_eq!(next_choice(&SLEEP_CHOICES, 7), 5);
     }
 }

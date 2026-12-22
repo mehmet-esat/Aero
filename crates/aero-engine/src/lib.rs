@@ -5,9 +5,11 @@
 //! thread; every callback is turned into an [`EngineEvent`] on one channel.
 
 mod client;
+mod download;
 mod input;
 mod memory;
 mod page_use;
+mod permission;
 mod request;
 mod runtime;
 mod ui_task;

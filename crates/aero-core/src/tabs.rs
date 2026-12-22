@@ -6,10 +6,30 @@ use crate::ids::TabId;
 pub enum TabState {
     /// Shows Aero's own new-tab page; no engine view exists.
     NewTab,
+    /// Shows Aero's settings; no engine view exists.
+    Settings,
     /// Has an engine view.
     Live,
     /// Engine view released to save memory; reopens at `url`.
     Sleeping,
+}
+
+/// Address of the settings page.
+pub const SETTINGS_URL: &str = "aero://settings";
+
+impl TabState {
+    /// Shows a web page, now or once it wakes up.
+    pub fn is_web(self) -> bool {
+        matches!(self, TabState::Live | TabState::Sleeping)
+    }
+
+    fn for_url(url: &str, web: TabState) -> TabState {
+        match url {
+            "" => TabState::NewTab,
+            SETTINGS_URL => TabState::Settings,
+            _ => web,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -36,8 +56,9 @@ impl Tabs {
     pub fn open(&mut self, url: Option<String>, foreground: bool) -> TabId {
         self.next_id += 1;
         let id = TabId(self.next_id);
-        let state = if url.is_some() { TabState::Live } else { TabState::NewTab };
-        let tab = Tab { id, url: url.unwrap_or_default(), title: String::new(), pinned: false, state };
+        let url = url.unwrap_or_default();
+        let state = TabState::for_url(&url, TabState::Live);
+        let tab = Tab { id, url, title: String::new(), pinned: false, state };
         let at = self.active_index().map_or(self.list.len(), |i| i + 1).max(self.pinned_count());
         self.list.insert(at, tab);
         if foreground || self.active.is_none() {
@@ -67,7 +88,7 @@ impl Tabs {
         let (i, mut tab) = self.closed.pop()?;
         self.next_id += 1;
         tab.id = TabId(self.next_id);
-        tab.state = TabState::Live;
+        tab.state = TabState::for_url(&tab.url, TabState::Live);
         let id = tab.id;
         let at = self.clamp_index(i, tab.pinned, self.list.len());
         self.list.insert(at, tab);
@@ -80,7 +101,8 @@ impl Tabs {
         self.next_id += 1;
         let id = TabId(self.next_id);
         let at = self.clamp_index(self.list.len(), pinned, self.list.len());
-        self.list.insert(at, Tab { id, url, title, pinned, state: TabState::Sleeping });
+        let state = TabState::for_url(&url, TabState::Sleeping);
+        self.list.insert(at, Tab { id, url, title, pinned, state });
         id
     }
 

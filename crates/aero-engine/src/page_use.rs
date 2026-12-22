@@ -8,6 +8,7 @@ use crate::client::{Shared, is_popup, uf};
 use crate::ui_task::post_ui_after;
 use aero_core::ids::TabId;
 use cef::*;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -40,6 +41,12 @@ pub struct PageUse {
     pub sleeping: bool,
     /// The user closed the tab and the page has not reacted yet.
     pub closing: bool,
+    /// Running downloads that this tab started.
+    pub downloads: HashSet<u32>,
+    /// A page has been shown since the view was created.
+    pub committed: bool,
+    /// Gone for the user; the view only lives on for its downloads.
+    pub retired: bool,
 }
 
 #[derive(Default)]
@@ -67,7 +74,7 @@ impl PageUse {
         // Sound without a visible player may still be playing (Web Audio), or be
         // a chat's notification; those tabs stay.
         let unknown_sound = self.sounded && a.bits & SILENT == 0;
-        !self.capturing && !unknown_sound && a.bits & (PLAYING | TYPED) == 0
+        !self.capturing && self.downloads.is_empty() && !unknown_sound && a.bits & (PLAYING | TYPED) == 0
     }
 }
 

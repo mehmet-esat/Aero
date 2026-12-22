@@ -5,10 +5,13 @@ use aero_adblock::Blocker;
 use aero_core::filter::{RequestFilter, ResourceKind, site_of};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 #[derive(Default)]
 pub struct AdFilter {
+    /// Blocking is switched off everywhere.
+    paused: AtomicBool,
     /// `None` until the lists are loaded (or downloaded, on the first start).
     blocker: RwLock<Option<Blocker>>,
     off: RwLock<HashSet<String>>,
@@ -41,8 +44,19 @@ impl AdFilter {
         }
     }
 
+    pub fn set_enabled(&self, on: bool) {
+        self.paused.store(!on, Ordering::Relaxed);
+    }
+
+    /// Sites where the user switched blocking off, in order.
+    pub fn off_sites(&self) -> Vec<String> {
+        let mut sites: Vec<_> = self.off.read().map(|o| o.iter().cloned().collect()).unwrap_or_default();
+        sites.sort();
+        sites
+    }
+
     fn page_is_on(&self, page_url: &str) -> bool {
-        site_of(page_url).is_none_or(|s| self.is_on(&s))
+        !self.paused.load(Ordering::Relaxed) && site_of(page_url).is_none_or(|s| self.is_on(&s))
     }
 }
 
@@ -77,5 +91,7 @@ mod tests {
         assert!(f.should_block("https://ads.test/a.js", "https://other.test/", ResourceKind::Script));
         f.set_on("news.test", true);
         assert!(blocked());
+        f.set_enabled(false);
+        assert!(!blocked() && f.off_sites().is_empty());
     }
 }
