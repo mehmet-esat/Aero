@@ -1,5 +1,6 @@
 //! The page's right-click menu, on top of Chromium's own entries.
 
+use crate::chrome::VIEW_SOURCE;
 use crate::client::{Shared, uf};
 use aero_core::engine::{EngineEvent, PopupKind};
 use aero_core::ids::TabId;
@@ -33,6 +34,7 @@ wrap_context_menu_handler! {
             model: Option<&mut MenuModel>,
         ) {
             let (Some(p), Some(m)) = (params, model) else { return };
+            crate::chrome::trim_menu(m);
             let mut ours: Vec<(i32, String)> = Vec::new();
             if !uf(&p.link_url()).is_empty() {
                 ours.push((OPEN_LINK, "Bağlantıyı yeni sekmede aç".into()));
@@ -85,6 +87,7 @@ wrap_context_menu_handler! {
                     let text = uf(&p.selection_text());
                     self.shared.send(EngineEvent::SearchRequested { opener: self.tab, text });
                 }
+                VIEW_SOURCE => view_source(&self.shared, self.tab, b),
                 INSPECT => dev_tools(b, Some(Point { x: p.xcoord(), y: p.ycoord() })),
                 _ => return 0,
             }
@@ -103,6 +106,13 @@ fn search_label(selected: &str) -> Option<String> {
     let short: String = text.chars().take(MAX).collect();
     let more = if text.chars().count() > MAX { "…" } else { "" };
     Some(format!("“{}{more}” için ara", short.replace('&', "&&")))
+}
+
+pub fn view_source(shared: &Shared, tab: TabId, browser: &Browser) {
+    let Some(frame) = browser.main_frame() else { return };
+    let kind = PopupKind::Tab { foreground: true };
+    let url = format!("view-source:{}", uf(&frame.url()));
+    shared.send(EngineEvent::OpenRequested { opener: tab, url, kind });
 }
 
 pub fn dev_tools(browser: &Browser, inspect: Option<Point>) {

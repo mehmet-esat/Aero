@@ -125,6 +125,10 @@ wrap_render_process_handler! {
         ) {
             if let (Some(frame), Some(context)) = (frame, context) {
                 crate::rules::apply(context);
+                if frame.is_main() != 0 {
+                    let code = CefString::from(include_str!("canvas.js"));
+                    context.eval(Some(&code), None, 0, Some(&mut None), Some(&mut None));
+                }
                 crate::input::watch_wheel(frame, context);
             }
         }

@@ -1,4 +1,4 @@
-use aero_core::shortcuts::{Mods, Shortcut, shortcut};
+use aero_core::shortcuts::{AfterPage, Mods, Shortcut, after_page, shortcut};
 use aero_core::zoom::Zoom;
 
 const NONE: Mods = Mods { ctrl: false, shift: false, alt: false };
@@ -69,4 +69,19 @@ fn history_print_full_screen_dev_tools() {
     assert_eq!(shortcut(0x7A, NONE), Some(Shortcut::FullScreen));
     assert_eq!(shortcut(0x7B, NONE), Some(Shortcut::DevTools));
     assert_eq!(shortcut('I' as u32, CTRL_SHIFT), Some(Shortcut::DevTools));
+}
+
+#[test]
+fn chromium_opens_nothing_of_its_own() {
+    let alt_gr = Mods { ctrl: true, shift: false, alt: true };
+    assert_eq!(shortcut('N' as u32, CTRL), Some(Shortcut::NewTab));
+    // Bookmark manager, clear history, open a file, menu, help, caret browsing.
+    for (key, mods) in [(0x4F, CTRL_SHIFT), (0x2E, CTRL_SHIFT), (0x4F, CTRL), (0x46, ALT), (0x70, NONE), (0x76, NONE)] {
+        assert_eq!(after_page(key, mods), AfterPage::Nothing, "{key:#x}");
+    }
+    assert_eq!(after_page('U' as u32, CTRL), AfterPage::ViewSource);
+    // Save, Alt+F4, "@" on a Turkish keyboard, a letter, Escape, Enter.
+    for (key, mods) in [('S' as u32, CTRL), (0x73, ALT), ('Q' as u32, alt_gr), (0x41, NONE), (0x1B, NONE), (0x0D, NONE)] {
+        assert_eq!(after_page(key, mods), AfterPage::Chromium, "{key:#x}");
+    }
 }

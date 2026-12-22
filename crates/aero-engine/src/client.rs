@@ -14,7 +14,7 @@ use aero_core::translate::Translator;
 use aero_core::popup::{Disposition, PopupRequest, classify_popup};
 use cef::*;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant};
@@ -38,6 +38,8 @@ pub struct Tabs {
     pub hwnds: HashMap<TabId, isize>,
     /// Real popup windows (sign-in and the like), closed along with the app.
     pub popups: Vec<Browser>,
+    /// The size asked for by the popup being created.
+    popup_size: Option<(i32, i32)>,
 }
 
 /// Blocked requests on a tab's current page, and when that was last reported.
@@ -212,7 +214,7 @@ wrap_client! {
         }
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
-            Some(AeroKeyboard::new(self.shared.clone()))
+            Some(AeroKeyboard::new(self.shared.clone(), self.tab))
         }
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
@@ -419,7 +421,10 @@ wrap_load_handler! {
             _transition_type: TransitionType,
         ) {
             let Some(frame) = frame else { return };
-            if frame.is_main() != 0 && !is_popup(browser) {
+            if frame.is_main() != 0
+                && let Some(browser) = browser.filter(|b| b.is_popup() == 0)
+            {
+                crate::runtime::whiten(browser);
                 self.shared.reset_blocked(self.tab);
                 self.shared.drop_asks(self.tab);
                 self.shared.set_translator(self.tab, None);
@@ -484,7 +489,7 @@ wrap_life_span_handler! {
             target_disposition: WindowOpenDisposition,
             user_gesture: i32,
             popup_features: Option<&PopupFeatures>,
-            window_info: Option<&mut WindowInfo>,
+            _window_info: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
@@ -501,9 +506,8 @@ wrap_life_span_handler! {
                 blank: url.is_empty() || url == "about:blank",
             });
             if let PopupKind::Window { w, h } = kind {
-                if let Some(info) = window_info {
-                    info.bounds.width = w;
-                    info.bounds.height = h;
+                if let Ok(mut tabs) = self.shared.tabs.lock() {
+                    tabs.popup_size = Some((w, h));
                 }
                 return 0;
             }
@@ -513,12 +517,17 @@ wrap_life_span_handler! {
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser.cloned() else { return };
+            crate::runtime::whiten(&browser);
+            crate::chrome::set_preferences(&browser);
             let hwnd = browser.host().map(|h| h.window_handle().0 as isize);
             let pending = {
                 let Ok(mut tabs) = self.shared.tabs.lock() else { return };
                 // Popups we allowed have their own top-level window.
                 if browser.is_popup() != 0 {
-                    tabs.popups.push(browser);
+                    let size = tabs.popup_size.take();
+                    tabs.popups.push(browser.clone());
+                    // Its window comes after this callback.
+                    crate::ui_task::post_ui(move || crate::runtime::dress_popup(&browser, size));
                     return;
                 }
                 if let Some(h) = hwnd {
@@ -552,31 +561,6 @@ wrap_life_span_handler! {
             {
                 host.set_focus(1);
             }
-        }
-
-        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
-            // A popup owns its top-level window, so CEF's default is right for it.
-            if browser.as_ref().is_some_and(|b| b.is_popup() != 0) {
-                return 0;
-            }
-            let downloading = self.shared.page_use(self.tab, |u| !u.downloads.is_empty());
-            if downloading && !self.shared.quitting.load(Ordering::Relaxed) {
-                // Not yet: the page goes, its browser stays for the downloads.
-                if let Some(b) = browser.cloned() {
-                    let (shared, tab) = (self.shared.clone(), self.tab);
-                    crate::ui_task::post_ui(move || shared.retire(tab, &b));
-                }
-                return 1;
-            }
-            // Returning 1 stops CEF from sending WM_CLOSE to our top-level
-            // window (closing a tab must not close the whole browser). We then
-            // destroy the tab's own window, which lets CEF finish the close.
-            if let Some(hwnd) = browser.and_then(|b| b.host()).map(|h| h.window_handle().0 as isize) {
-                crate::ui_task::post_ui(move || unsafe {
-                    windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd as _);
-                });
-            }
-            1
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {

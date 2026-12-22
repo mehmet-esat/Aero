@@ -4,6 +4,7 @@
 //! shell's thread stays free for iced. Every command is posted to the CEF UI
 //! thread; every callback is turned into an [`EngineEvent`] on one channel.
 
+mod chrome;
 mod client;
 mod download;
 mod input;

@@ -18,7 +18,7 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRoundRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, SetWindowTextW, ShowWindow, WS_CLIPCHILDREN,
+    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow, WS_CLIPCHILDREN,
     WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
 };
 
@@ -164,6 +164,13 @@ pub fn init(profile_dir: &Path, sandbox: &Sandbox) -> Result<(CefEngine, Receive
         return Err("sandbox is missing; start aero.exe made by scripts/build.ps1".to_string().into());
     }
 
+    // Aero keeps the open tabs itself. Because session cookies are kept too,
+    // Chromium would open its own windows for them after a crash. A running
+    // Aero has these files locked, so this does it no harm.
+    for dir in ["Sessions", "Sessions_Encrypted"] {
+        let _ = std::fs::remove_dir_all(root.join("Default").join(dir));
+    }
+
     let (ready_tx, ready_rx) = mpsc::channel();
     let (tx, rx) = mpsc::channel();
     let mut app = AeroApp::new(Arc::new(Mutex::new(Some(ready_tx))), Arc::new(Mutex::new(Some(tx.clone()))));
@@ -180,6 +187,8 @@ pub fn init(profile_dir: &Path, sandbox: &Sandbox) -> Result<(CefEngine, Receive
         log_severity: LogSeverity::WARNING,
         // Also the canvas of every page that sets no background, so it must be white.
         background_color: 0xFFFF_FFFF,
+        // A plain window; otherwise popups are whole Chromium windows with tabs.
+        use_views_default_popup: 1,
         ..Default::default()
     };
     if initialize(Some(&main_args), Some(&settings), Some(&mut app), sandbox.0) != 1 {
@@ -201,6 +210,28 @@ pub(crate) fn apply_bounds(browser: &Browser, r: PhysRect) {
     if let Some(host) = browser.host() {
         let hwnd = host.window_handle().0 as HWND;
         unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), r.x, r.y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+}
+
+/// Pages of a Chrome style tab are see-through where they set no colour, and
+/// `background_color` does not reach what is behind them. That is painted in
+/// the theme's colour, again after every change of theme.
+pub(crate) fn whiten(browser: &Browser) {
+    if let Some(view) = browser_view_get_for_browser(Some(&mut browser.clone())) {
+        view.set_background_color(0xFFFF_FFFF);
+        if let Some(window) = view.window() {
+            window.set_background_color(0xFFFF_FFFF);
+        }
+    }
+}
+
+/// Hides a tab's window and takes it out of ours.
+fn detach(hwnd: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SetParent, ShowWindow};
+    // SAFETY: a stale handle only makes the calls fail.
+    unsafe {
+        ShowWindow(hwnd as _, SW_HIDE);
+        SetParent(hwnd as _, std::ptr::null_mut());
     }
 }
 
@@ -230,10 +261,29 @@ pub(crate) fn apply_shape(browser: &Browser, s: ViewShape) {
     }
 }
 
+/// Popups have no address bar, so the title also says whose page it is.
 pub(crate) fn set_window_title(browser: &Browser, title: &str) {
-    if let Some(host) = browser.host() {
-        let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
-        unsafe { SetWindowTextW(host.window_handle().0 as HWND, wide.as_ptr()) };
+    let url = browser.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
+    let host = url.split_once("://").and_then(|(_, rest)| rest.split(['/', '?', '#']).next()).unwrap_or_default();
+    let title = if host.is_empty() { title.to_string() } else { format!("{title} - {host}") };
+    if let Some(w) = browser_view_get_for_browser(Some(&mut browser.clone())).and_then(|v| v.window()) {
+        w.set_title(Some(&CefString::from(title.as_str())));
+    }
+}
+
+/// Our icon, and the size the page asked for, which CEF leaves out.
+pub(crate) fn dress_popup(browser: &Browser, size: Option<(i32, i32)>) {
+    whiten(browser);
+    let Some(w) = browser_view_get_for_browser(Some(&mut browser.clone())).and_then(|v| v.window()) else { return };
+    if let Some(mut icon) = image_create() {
+        icon.add_png(1.0, Some(include_bytes!("../../aero-app/assets/logo/aero-64.png")));
+        w.set_window_icon(Some(&mut icon));
+        w.set_window_app_icon(Some(&mut icon));
+    }
+    if let Some((width, height)) = size {
+        let (all, page) = (w.bounds(), w.client_area_bounds_in_screen());
+        let frame = (all.width - page.width, all.height - page.height);
+        w.center_window(Some(&Size { width: width + frame.0, height: height + frame.1 }));
     }
 }
 
@@ -246,7 +296,8 @@ enum Placement {
 
 impl Placement {
     fn window_info(&self) -> WindowInfo {
-        let base = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() };
+        // Chrome style: extensions see tabs only in browsers of this kind.
+        let base = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() };
         match *self {
             Placement::Child { parent, rect } => base.set_as_child(
                 sys::HWND(parent as *mut _),
@@ -285,7 +336,11 @@ impl CefEngine {
                 Some(&window_info),
                 Some(&mut client),
                 Some(&target),
-                Some(&BrowserSettings::default()),
+                Some(&BrowserSettings {
+                    chrome_status_bubble: State::DISABLED,
+                    chrome_zoom_bubble: State::DISABLED,
+                    ..Default::default()
+                }),
                 None,
                 None,
             );
@@ -305,6 +360,12 @@ impl CefEngine {
         on_ui(move || {
             for b in shared.all_browsers() {
                 if let Some(h) = b.host() {
+                    // CEF destroys a tab's window only after reporting it
+                    // closed. Ours is gone by then and its thread waits in
+                    // `shutdown`, so a window still attached to it would hang.
+                    if b.is_popup() == 0 {
+                        detach(h.window_handle().0 as isize);
+                    }
                     h.close_browser(1);
                 }
             }
@@ -410,8 +471,12 @@ impl Engine for CefEngine {
             return;
         }
         let again = self.shared.page_use(tab, |u| std::mem::replace(&mut u.closing, true));
+        let shared = self.shared.clone();
         self.with_browser(tab, move |b| {
-            if let Some(h) = b.host() {
+            if shared.page_use(tab, |u| !u.downloads.is_empty()) {
+                // The page goes, its browser stays: closing it ends its downloads.
+                shared.retire(tab, &b);
+            } else if let Some(h) = b.host() {
                 h.close_browser(again as i32);
             }
         });
