@@ -320,7 +320,12 @@ fn nav_bar(s: &Aero) -> El<'_> {
     let zoom = (s.active_zoom() != 100).then(|| {
         button(text(format!("%{}", s.active_zoom())).size(12)).padding([5, 8]).on_press(Message::ZoomReset).style(btn_style(None))
     });
-    let right = if zoom.is_some() { 105.0 } else { 51.0 };
+    let translated = live && s.is_translated();
+    let translate = (translated || live && s.is_foreign()).then(|| {
+        let color = if translated { theme::accent() } else { theme::NAV_TEXT };
+        icon_btn_color(icons::translate(), Message::Translate, color)
+    });
+    let right = 51.0 + if zoom.is_some() { 54.0 } else { 0.0 } + if translate.is_some() { 42.0 } else { 0.0 };
     let address = field(
         s,
         text_input("Ara veya adres gir", &s.address)
@@ -329,7 +334,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
             .on_submit(Message::AddressSubmit)
             .size(13)
             .padding(Padding { top: 9.0, right, bottom: 9.0, left: 41.0 }),
-        row![icon(icons::search(), theme::ICON, theme::NAV_TEXT), space::horizontal(), zoom, star]
+        row![icon(icons::search(), theme::ICON, theme::NAV_TEXT), space::horizontal(), zoom, translate, star]
             .spacing(9)
             .align_y(Alignment::Center)
             .padding(Padding { right: 9.0, left: 15.0, ..Padding::ZERO }),
@@ -456,7 +461,7 @@ fn suggestions(s: &Aero) -> Option<El<'_>> {
 
 /// Each is `theme::BAR_H` high, see `Aero::page_rect`.
 fn bars(s: &Aero) -> El<'_> {
-    column![].push(find_bar(s)).push(permission_bar(s)).into()
+    column![].push(notice_bar(s)).push(find_bar(s)).push(permission_bar(s)).into()
 }
 
 fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
@@ -465,6 +470,12 @@ fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
         .center_y(theme::BAR_H)
         .padding(Padding { right: theme::PAGE_PAD + 4.0, left: theme::PAGE_PAD + 10.0, ..Padding::ZERO })
         .into()
+}
+
+fn notice_bar(s: &Aero) -> Option<El<'_>> {
+    let what = text(s.notice.as_ref()?).size(13).color(theme::DENIED_TEXT).wrapping(text::Wrapping::None);
+    let line = row![container(what).clip(true).width(Length::Fill), icon_btn(icons::x(), Some(Message::CloseNotice))];
+    Some(bar(line.spacing(8).align_y(Alignment::Center)))
 }
 
 fn find_bar(s: &Aero) -> Option<El<'_>> {
@@ -663,6 +674,10 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(option("Yeni sekme   (Ctrl+T)".into(), Message::NewTab));
             items.push(option("Kapatılan sekmeyi aç   (Ctrl+Shift+T)".into(), Message::ReopenTab));
             items.push(option("Sayfada bul   (Ctrl+F)".into(), Message::Shortcut(Shortcut::Find)));
+            if s.tabs.active().is_some_and(|t| t.state.is_web()) {
+                let label = if s.is_translated() { "Çeviriyi geri al" } else { "Sayfayı çevir" };
+                items.push(option(label.into(), Message::Translate));
+            }
             items.push(option("Yer imleri".into(), Message::TogglePanel(Panel::Bookmarks)));
             items.push(option("Geçmiş   (Ctrl+H)".into(), Message::TogglePanel(Panel::History)));
             items.push(option("İndirilenler   (Ctrl+J)".into(), Message::TogglePanel(Panel::Downloads)));

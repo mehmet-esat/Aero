@@ -1,6 +1,7 @@
 //! UI settings, kept in the profile database.
 
 use crate::theme;
+use crate::translate::{Service, TARGETS};
 use aero_core::sleep::SleepPolicy;
 use aero_store::Store;
 use std::path::Path;
@@ -90,6 +91,8 @@ const ACCENT: &str = "look.accent";
 const DIM: &str = "look.dim";
 const HOME_SITES: &str = "home.sites";
 const HOME_RECENT: &str = "home.recent";
+const TRANSLATOR: &str = "translate.service";
+const TRANSLATE_TO: &str = "translate.to";
 const CLOCK: &str = "look.clock";
 const SEARCH: &str = "search.engine";
 const RESTORE: &str = "session.restore";
@@ -119,6 +122,9 @@ pub struct Settings {
     /// One of `theme::ACCENTS`; `None` takes the colour from the picture.
     pub accent: Option<String>,
     pub clock: bool,
+    pub translator: Service,
+    /// Code of the language pages are translated into.
+    pub translate_to: &'static str,
     /// What the new-tab page lists.
     pub home_sites: bool,
     pub home_recent: bool,
@@ -137,6 +143,8 @@ impl Default for Settings {
             dim: 0,
             accent: None,
             clock: true,
+            translator: Service::default(),
+            translate_to: "tr",
             home_sites: true,
             home_recent: true,
         }
@@ -152,6 +160,8 @@ impl Settings {
         let flag = |key, default: bool| store.get_setting(key).ok().flatten().map_or(default, |v| v == "1");
         let search = store.get_setting(SEARCH).ok().flatten();
         let backdrop = store.get_setting(BACKDROP).ok().flatten();
+        let translator = store.get_setting(TRANSLATOR).ok().flatten();
+        let to = store.get_setting(TRANSLATE_TO).ok().flatten();
         let d = Settings::default();
         Settings {
             tab_layout: if layout.as_deref() == Some("left") { TabLayout::Left } else { TabLayout::Top },
@@ -166,6 +176,8 @@ impl Settings {
             home_sites: flag(HOME_SITES, d.home_sites),
             home_recent: flag(HOME_RECENT, d.home_recent),
             clock: flag(CLOCK, d.clock),
+            translator: Service::ALL.into_iter().find(|t| translator.as_deref() == Some(t.name())).unwrap_or(d.translator),
+            translate_to: TARGETS.iter().find(|t| to.as_deref() == Some(t.0)).map_or(d.translate_to, |t| t.0),
         }
     }
 
@@ -188,6 +200,8 @@ impl Settings {
             (ACCENT, self.accent.as_deref().unwrap_or("")),
             (HOME_SITES, flag(self.home_sites)),
             (HOME_RECENT, flag(self.home_recent)),
+            (TRANSLATOR, self.translator.name()),
+            (TRANSLATE_TO, self.translate_to),
             (CLOCK, flag(self.clock)),
         ];
         for (key, value) in all {
@@ -238,6 +252,8 @@ mod tests {
             dim: 40,
             accent: Some("Nane".into()),
             clock: false,
+            translator: Service::DeepL,
+            translate_to: "en",
             home_sites: false,
             home_recent: false,
         };

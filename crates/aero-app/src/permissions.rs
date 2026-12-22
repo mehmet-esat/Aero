@@ -214,6 +214,8 @@ mod tests {
         fn find(&self, _: TabId, _: &str, _: bool, _: bool) {}
         fn stop_find(&self, _: TabId) {}
         fn set_zoom(&self, _: TabId, _: f64) {}
+        fn translate(&self, _: TabId, _: std::sync::Arc<dyn aero_core::translate::Translator>) {}
+        fn undo_translation(&self, _: TabId) {}
         fn exit_fullscreen(&self, _: TabId) {}
         fn print(&self, _: TabId) {}
         fn open_dev_tools(&self, _: TabId) {}

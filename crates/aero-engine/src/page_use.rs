@@ -129,6 +129,17 @@ wrap_render_process_handler! {
             }
         }
 
+        fn on_context_released(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _context: Option<&mut V8Context>,
+        ) {
+            if let Some(f) = frame {
+                crate::translate::forget(f);
+            }
+        }
+
         fn on_process_message_received(
             &self,
             _browser: Option<&mut Browser>,
@@ -137,6 +148,9 @@ wrap_render_process_handler! {
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
             let (Some(frame), Some(message)) = (frame, message) else { return 0 };
+            if crate::translate::on_renderer_message(frame, message) {
+                return 1;
+            }
             if uf(&message.name()) != MESSAGE {
                 return 0;
             }

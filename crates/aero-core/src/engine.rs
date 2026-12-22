@@ -6,6 +6,7 @@ use crate::filter::RequestFilter;
 use crate::ids::TabId;
 use crate::permission::Permission;
 use crate::shortcuts::Shortcut;
+use crate::translate::Translator;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -87,6 +88,10 @@ pub enum EngineEvent {
     Closed { tab: TabId },
     /// The view is gone after [`Engine::sleep_tab`]; the tab itself stays.
     Slept { tab: TabId },
+    /// The language of a loaded page as two letters; empty if it cannot be told.
+    Language { tab: TabId, code: String },
+    /// Everything asked for so far is translated, or `error` says why not.
+    Translated { tab: TabId, error: Option<String> },
     PopupClosed,
     /// Matches of the current search. `active` counts from 1; 0 means that none
     /// is selected yet. `done` once the whole page has been searched.
@@ -119,6 +124,8 @@ impl EngineEvent {
             | Blocked { tab, .. }
             | Closed { tab }
             | Slept { tab }
+            | Language { tab, .. }
+            | Translated { tab, .. }
             | FindResult { tab, .. }
             | PermissionAsked { tab, .. } => Some(*tab),
             Shortcut(_) | Relaunched { .. } | PopupClosed | Download(_) | PermissionGone { .. } => None,
@@ -149,6 +156,9 @@ pub trait Engine: Send + Sync {
     fn find(&self, tab: TabId, text: &str, forward: bool, next: bool);
     fn stop_find(&self, tab: TabId);
     fn set_zoom(&self, tab: TabId, level: f64);
+    /// Translates the page's texts in place, and what it adds later.
+    fn translate(&self, tab: TabId, by: Arc<dyn Translator>);
+    fn undo_translation(&self, tab: TabId);
     fn exit_fullscreen(&self, tab: TabId);
     fn print(&self, tab: TabId);
     /// Opens Chromium's developer tools in a window of their own.

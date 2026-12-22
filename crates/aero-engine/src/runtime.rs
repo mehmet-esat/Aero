@@ -447,6 +447,16 @@ impl Engine for CefEngine {
         });
     }
 
+    fn translate(&self, tab: TabId, by: Arc<dyn aero_core::translate::Translator>) {
+        let shared = self.shared.clone();
+        self.with_browser(tab, move |b| crate::translate::start(&shared, tab, &b, by));
+    }
+
+    fn undo_translation(&self, tab: TabId) {
+        let shared = self.shared.clone();
+        self.with_browser(tab, move |b| crate::translate::undo(&shared, tab, &b));
+    }
+
     fn exit_fullscreen(&self, tab: TabId) {
         self.with_browser(tab, |b| {
             if let Some(h) = b.host().filter(|h| h.is_fullscreen() != 0) {

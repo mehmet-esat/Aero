@@ -11,4 +11,5 @@ pub mod popup;
 pub mod shortcuts;
 pub mod sleep;
 pub mod tabs;
+pub mod translate;
 pub mod zoom;

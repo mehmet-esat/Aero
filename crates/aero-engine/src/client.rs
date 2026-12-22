@@ -10,6 +10,7 @@ use aero_core::engine::{EngineEvent, PopupKind, ViewShape};
 use aero_core::filter::RequestFilter;
 use aero_core::geometry::PhysRect;
 use aero_core::ids::TabId;
+use aero_core::translate::Translator;
 use aero_core::popup::{Disposition, PopupRequest, classify_popup};
 use cef::*;
 use std::collections::HashMap;
@@ -53,6 +54,8 @@ pub struct Shared {
     uses: Mutex<HashMap<TabId, PageUse>>,
     downloads: Mutex<Downloads>,
     asks: Mutex<Asks>,
+    /// Who translates a tab's current page.
+    translators: Mutex<HashMap<TabId, Arc<dyn Translator>>>,
     /// Aero is closing: no page may hold it up.
     pub quitting: AtomicBool,
 }
@@ -67,8 +70,21 @@ impl Shared {
             uses: Mutex::default(),
             downloads: Mutex::default(),
             asks: Mutex::default(),
+            translators: Mutex::default(),
             quitting: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_translator(&self, tab: TabId, by: Option<Arc<dyn Translator>>) {
+        let mut all = self.translators.lock().unwrap_or_else(|e| e.into_inner());
+        match by {
+            Some(t) => all.insert(tab, t),
+            None => all.remove(&tab),
+        };
+    }
+
+    pub fn translator(&self, tab: TabId) -> Option<Arc<dyn Translator>> {
+        self.translators.lock().unwrap_or_else(|e| e.into_inner()).get(&tab).cloned()
     }
 
     pub fn downloads(&self) -> MutexGuard<'_, Downloads> {
@@ -242,7 +258,11 @@ wrap_client! {
                 return 0;
             }
             let Some(message) = message else { return 0 };
-            (on_wheel(&self.shared, message) || on_answer(&self.shared, self.tab, frame, message)) as i32
+            let (shared, tab) = (&self.shared, self.tab);
+            let mut frame = frame;
+            (on_wheel(shared, message)
+                || crate::translate::on_message(shared, tab, frame.as_deref_mut(), message)
+                || on_answer(shared, tab, frame, message)) as i32
         }
     }
 }
@@ -402,6 +422,7 @@ wrap_load_handler! {
             if frame.is_main() != 0 && !is_popup(browser) {
                 self.shared.reset_blocked(self.tab);
                 self.shared.drop_asks(self.tab);
+                self.shared.set_translator(self.tab, None);
                 self.shared.page_use(self.tab, |u| u.sounded = false);
                 self.shared.send(EngineEvent::LoadStart { tab: self.tab });
             }
@@ -416,8 +437,10 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             http_status_code: i32,
         ) {
-            if !is_popup(browser) && frame.is_some_and(|f| f.is_main() != 0) {
+            let Some(frame) = frame.filter(|f| f.is_main() != 0) else { return };
+            if !is_popup(browser) {
                 self.shared.send(EngineEvent::LoadEnd { tab: self.tab, http_status: http_status_code });
+                crate::translate::ask_language(frame);
             }
         }
 

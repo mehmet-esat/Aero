@@ -5,8 +5,9 @@ use crate::downloads::{self, Downloads};
 use crate::home::{self, Home};
 use crate::permissions::{Choice, Permissions};
 use crate::settings::{Backdrop, SearchEngine, Settings, TabLayout};
+use crate::translate::{Keyed, Service};
 use crate::wallpaper::{self, Picture};
-use crate::{theme, view};
+use crate::{secret, theme, view};
 use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, ViewShape};
 use aero_core::filter::site_of;
 use aero_core::geometry::{PhysRect, logical_to_physical};
@@ -16,6 +17,7 @@ use aero_core::permission::Permission;
 use aero_core::shortcuts::{Mods, Shortcut, shortcut, vk};
 use aero_core::sleep::{TabActivity, tabs_to_sleep};
 use aero_core::tabs::{SETTINGS_URL, TabState, Tabs};
+use aero_core::translate::{google_original, google_page};
 use aero_core::zoom::{Zoom, zoom_level, zoom_step};
 use aero_engine::{CefEngine, process_tree_private_bytes};
 use aero_store::{Bookmark, HistoryEntry, SessionTab, Store};
@@ -41,6 +43,8 @@ const MAX_HISTORY: usize = 100;
 /// Settings key prefix; the rest of the key is the site.
 const ADBLOCK_OFF: &str = "adblock.disabled.";
 const ZOOM: &str = "zoom.";
+/// Settings key prefix; the rest is the service, the value its locked key.
+const TRANSLATE_KEY: &str = "translate.key.";
 
 /// Per-tab UI state that the tab list itself does not hold.
 #[derive(Default, Clone)]
@@ -54,6 +58,10 @@ pub struct TabView {
     pub icon: Option<iced::widget::image::Handle>,
     /// Requests blocked on the current page.
     pub blocked: u32,
+    /// The page's language, if it could be told.
+    pub lang: String,
+    /// The page has been translated in place.
+    pub translated: bool,
     /// The current page still has to be written to the history. Waits for the
     /// load to finish, so addresses that fail never get there.
     visit_due: bool,
@@ -157,6 +165,12 @@ pub struct Aero {
     fullscreen_hint: bool,
     /// "Clear history" was pressed once and waits for the second press.
     pub clear_asked: bool,
+    /// Something the user asked for did not work; shown above the page.
+    pub notice: Option<String>,
+    /// The key being typed for a translation service.
+    pub key_input: String,
+    /// The chosen translation service has its key.
+    pub has_key: bool,
     /// The page, not the shell, has the keyboard.
     pub page_focus: bool,
     /// `false` with `--open-urls`: such a run leaves the saved session alone.
@@ -242,6 +256,14 @@ pub enum Message {
     ClearDownloads,
     Answer(u64, Choice),
     ForgetPermission(Permission, String),
+    /// Translates the page, or puts the original back.
+    Translate,
+    SetTranslator(Service),
+    SetTranslateTo(&'static str),
+    KeyInput(String),
+    KeySave,
+    KeyForget,
+    CloseNotice,
     HideFullscreenHint,
     QuitAnyway,
     Tick,
@@ -368,12 +390,16 @@ impl Aero {
             before_fullscreen: None,
             fullscreen_hint: false,
             clear_asked: false,
+            notice: None,
+            key_input: String::new(),
+            has_key: false,
             page_focus: false,
             keep_session,
             profile,
             session_dirty: false,
             session_save_pending: false,
         };
+        me.has_key = me.translate_key().is_some();
         me.apply_theme();
         me.load_home();
         let open = window::oldest().and_then(|id| Task::done(Message::WindowOpened(id)));
@@ -443,7 +469,7 @@ impl Aero {
             return (0.0, 0.0, self.size.width, self.size.height);
         }
         let (left, top) = self.page_origin();
-        let bars = self.find.is_some() as u32 + self.permissions.current(self.active_id()).is_some() as u32;
+        let bars = self.notice.is_some() as u32 + self.find.is_some() as u32 + self.permissions.current(self.active_id()).is_some() as u32;
         let top = top + bars as f32 * theme::BAR_H;
         // +1: inside the section's 1 px border.
         let x = left + 1.0;
@@ -755,6 +781,51 @@ impl Aero {
             raise(h);
         }
         Task::batch(tasks)
+    }
+
+    fn translate_key(&self) -> Option<String> {
+        let kept = self.store.get_setting(&format!("{TRANSLATE_KEY}{}", self.settings.translator.name())).ok()??;
+        secret::unlock(&kept)
+    }
+
+    /// The page is a translation: in place, or Google's copy of it.
+    pub fn is_translated(&self) -> bool {
+        self.active_view().translated || self.tabs.active().is_some_and(|t| google_original(&t.url).is_some())
+    }
+
+    /// Whether to offer a translation in the address bar.
+    pub fn is_foreign(&self) -> bool {
+        let v = self.active_view();
+        !v.lang.is_empty() && v.lang != self.settings.translate_to
+    }
+
+    fn translate(&mut self) -> Task<Message> {
+        self.panel = None;
+        let Some(id) = self.active_page() else {
+            self.sync_views();
+            return Task::none();
+        };
+        self.notice = None;
+        self.sync_views();
+        let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
+        if let Some(original) = google_original(&url) {
+            return self.navigate_active(original);
+        }
+        let v = self.views.entry(id).or_default();
+        if std::mem::take(&mut v.translated) {
+            self.engine.undo_translation(id);
+            return Task::none();
+        }
+        let (service, target) = (self.settings.translator, self.settings.translate_to);
+        if service == Service::Google {
+            return google_page(&url, target).map_or(Task::none(), |u| self.navigate_active(u));
+        }
+        let Some(key) = self.translate_key() else {
+            return self.open_settings();
+        };
+        self.views.entry(id).or_default().translated = true;
+        self.engine.translate(id, Arc::new(Keyed { service, key, target: target.into() }));
+        Task::none()
     }
 
     fn apply_theme(&self) {
@@ -1373,6 +1444,33 @@ impl Aero {
             Message::ForgetPermission(kind, origin) => {
                 self.permissions.forget(&self.store, &self.engine, kind, &origin);
             }
+            Message::Translate => return self.translate(),
+            Message::SetTranslator(t) => {
+                self.settings.translator = t;
+                self.settings.save(&self.store);
+                self.key_input.clear();
+                self.has_key = self.translate_key().is_some();
+            }
+            Message::SetTranslateTo(code) => {
+                self.settings.translate_to = code;
+                self.settings.save(&self.store);
+            }
+            Message::KeyInput(k) => self.key_input = k,
+            Message::KeySave => {
+                let typed = std::mem::take(&mut self.key_input);
+                if let Some(locked) = Some(typed.trim()).filter(|k| !k.is_empty()).and_then(secret::lock) {
+                    self.keep(&format!("{TRANSLATE_KEY}{}", self.settings.translator.name()), Some(&locked));
+                }
+                self.has_key = self.translate_key().is_some();
+            }
+            Message::KeyForget => {
+                self.keep(&format!("{TRANSLATE_KEY}{}", self.settings.translator.name()), None);
+                self.has_key = false;
+            }
+            Message::CloseNotice => {
+                self.notice = None;
+                self.sync_views();
+            }
             Message::HideFullscreenHint => {
                 self.fullscreen_hint = false;
                 self.sync_views();
@@ -1547,7 +1645,10 @@ impl Aero {
                     self.close_find(tab);
                 }
                 let v = self.views.entry(tab).or_default();
-                if v.error.take().is_some() {
+                v.lang.clear();
+                v.translated = false;
+                let failed = v.error.take().is_some();
+                if failed || self.notice.take().is_some() {
                     self.sync_views();
                 }
             }
@@ -1603,6 +1704,19 @@ impl Aero {
                     return self.show_active();
                 }
                 return self.finish_if_closed();
+            }
+            EngineEvent::Language { tab, code } => {
+                if let Some(v) = self.views.get_mut(&tab) {
+                    v.lang = code;
+                }
+            }
+            EngineEvent::Translated { tab, error: Some(e) } => {
+                if let Some(v) = self.views.get_mut(&tab) {
+                    v.translated = false;
+                }
+                self.engine.undo_translation(tab);
+                self.notice = Some(e);
+                self.sync_views();
             }
             EngineEvent::PopupClosed => return self.finish_if_closed(),
             _ => {}

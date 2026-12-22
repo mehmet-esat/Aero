@@ -14,6 +14,7 @@ mod permission;
 mod request;
 mod rules;
 mod runtime;
+mod translate;
 mod ui_task;
 
 pub use memory::process_tree_private_bytes;

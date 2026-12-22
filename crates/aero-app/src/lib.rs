@@ -9,10 +9,12 @@ mod downloads;
 mod home;
 mod icons;
 mod permissions;
+mod secret;
 mod settings;
 mod settings_page;
 mod smoke;
 mod theme;
+mod translate;
 mod view;
 mod wallpaper;
 

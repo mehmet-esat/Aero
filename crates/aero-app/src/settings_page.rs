@@ -4,8 +4,9 @@ use crate::app::{Aero, Message, Panel};
 use crate::permissions;
 use crate::settings::{MEMORY_CHOICES, SLEEP_CHOICES, SearchEngine, TabLayout};
 use crate::theme;
-use crate::view::{El, SEMIBOLD, btn_style, note};
-use iced::widget::{button, column, container, row, scrollable, text};
+use crate::translate::{Service, TARGETS};
+use crate::view::{El, SEMIBOLD, btn_style, note, small_field};
+use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
 pub fn view(s: &Aero) -> El<'_> {
@@ -70,6 +71,7 @@ pub fn view(s: &Aero) -> El<'_> {
             item("Sekme çubuğu", "", chips(layout)),
             item("Saat", "Sekmeler üstteyken sağ köşede durur.", on_off(st.clock, Message::SetClock)),
         ].spacing(18)),
+        section("Çeviri", translation(s)),
         section("Bellek", column![
             item("Kullanılmayan sekmeyi uyut", "Uyuyan sekme bellek harcamaz, tıklayınca yeniden yüklenir.", chips(sleep)),
             item("Bellek sınırı", "Aşılınca en uzun süredir bakılmayan sekme daha erken uyur.", chips(memory)),
@@ -90,6 +92,31 @@ pub fn view(s: &Aero) -> El<'_> {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+fn translation(s: &Aero) -> El<'_> {
+    let st = &s.settings;
+    let services = Service::ALL.map(|t| (t.name(), st.translator == t, Message::SetTranslator(t)));
+    let targets = TARGETS.map(|(code, name, _)| (name, st.translate_to == code, Message::SetTranslateTo(code)));
+    let mut all = column![
+        item("Çeviren", st.translator.about(), chips(services)),
+        item("Çevrilecek dil", "Başka dildeki sayfalarda adres çubuğunda çeviri düğmesi çıkar.", chips(targets)),
+    ]
+    .spacing(18);
+    if st.translator != Service::Google {
+        all = all.push(if s.has_key {
+            entry(format!("{} anahtarı kayıtlı", st.translator.name()), None, "Sil", Message::KeyForget)
+        } else {
+            let input = text_input("Anahtarı yapıştır, Enter’a bas", &s.key_input)
+                .secure(true)
+                .on_input(Message::KeyInput)
+                .on_submit(Message::KeySave)
+                .size(13)
+                .padding([8, 14]);
+            small_field(s, input)
+        });
+    }
+    all.into()
 }
 
 fn section<'a>(title: &'a str, content: impl Into<El<'a>>) -> El<'a> {
