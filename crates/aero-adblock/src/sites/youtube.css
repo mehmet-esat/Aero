@@ -1,0 +1,15 @@
+ytd-ad-slot-renderer
+ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer)
+ytd-in-feed-ad-layout-renderer
+ytd-companion-slot-renderer
+ytd-action-companion-ad-renderer
+ytd-display-ad-renderer
+ytd-promoted-sparkles-web-renderer
+ytd-search-pyv-renderer
+ytd-merch-shelf-renderer
+ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]
+#masthead-ad
+#player-ads
+.ytp-ad-overlay-container
+.ytp-featured-product
+ytmusic-mealbar-promo-renderer

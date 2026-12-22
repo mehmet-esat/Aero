@@ -51,6 +51,7 @@ dependencies = [
  "adblock",
  "aero-core",
  "ureq",
+ "url",
 ]
 
 [[package]]
@@ -83,6 +84,7 @@ version = "0.1.0"
 dependencies = [
  "aero-core",
  "cef",
+ "url",
  "windows-sys 0.61.2",
 ]
 

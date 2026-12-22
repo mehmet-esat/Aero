@@ -12,6 +12,7 @@ mod menu;
 mod page_use;
 mod permission;
 mod request;
+mod rules;
 mod runtime;
 mod ui_task;
 

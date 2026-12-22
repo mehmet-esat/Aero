@@ -85,6 +85,12 @@ wrap_app! {
             );
         }
 
+        fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
+            if let Some(r) = registrar {
+                crate::rules::register_scheme(r);
+            }
+        }
+
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(AeroBrowserProcess::new(self.ready.clone(), self.events.clone()))
         }
@@ -187,6 +193,7 @@ pub fn init(profile_dir: &Path, sandbox: &Sandbox) -> Result<(CefEngine, Receive
         .map_err(|_| "CEF context did not initialize in 15 s".to_string())?;
 
     let shared = Arc::new(Shared::new(tx));
+    crate::rules::serve(shared.clone());
     Ok((CefEngine { shared }, rx))
 }
 

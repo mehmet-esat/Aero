@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 aero-core.workspace = true
+url = "2"
 # Without `single-thread`: the engine is called from CEF's I/O threads.
 adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
 # Windows' own TLS and certificate store; no second TLS stack in the exe.

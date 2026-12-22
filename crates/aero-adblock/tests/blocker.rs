@@ -35,12 +35,32 @@ fn third_party_rule_spares_the_site_itself() {
 }
 
 #[test]
-fn cosmetic_css_contains_selector() {
+fn page_rules_hide_the_sites_selectors() {
     let b = mini();
-    let css = b.cosmetic_css(PAGE);
+    let css = b.page_rules(PAGE, PAGE).css;
     assert!(css.contains(".ad-banner{display:none!important}"), "{css}");
-    assert!(!b.cosmetic_css("https://other.test/").contains(".ad-banner"));
-    assert!(b.cosmetic_css("about:blank").is_empty());
+    assert!(!b.page_rules("https://other.test/", PAGE).css.contains(".ad-banner"));
+    assert_eq!(b.page_rules("about:blank", PAGE), Default::default());
+}
+
+#[test]
+fn generic_rules_are_found_by_class_and_id() {
+    let b = Blocker::from_lists(["##.sponsored-box\n###ad-top\nshop.test#@#.sponsored-box"]);
+    assert!(b.page_rules(PAGE, PAGE).generic);
+    let mut found = b.hide(PAGE, PAGE, &["menu", "sponsored-box"], &["ad-top"]);
+    found.sort();
+    assert_eq!(found, ["#ad-top", ".sponsored-box"]);
+    assert!(b.hide("https://shop.test/", PAGE, &["sponsored-box"], &[]).is_empty());
+}
+
+#[test]
+fn youtube_gets_its_script() {
+    let script = |u: &str| mini().page_rules(u, u).script;
+    assert!(script("https://www.youtube.com/watch?v=x").contains("adPlacements"));
+    assert!(script("https://www.youtube-nocookie.com/embed/x").contains("adPlacements"));
+    for other in ["https://notyoutube.com/", "https://studio.youtube.com/", "https://news.test/?youtube.com"] {
+        assert!(script(other).is_empty(), "{other}");
+    }
 }
 
 #[test]

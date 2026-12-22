@@ -26,6 +26,19 @@ pub enum ResourceKind {
 pub trait RequestFilter: Send + Sync {
     /// `page_url` is the page the request belongs to.
     fn should_block(&self, url: &str, page_url: &str, kind: ResourceKind) -> bool;
-    /// CSS that hides ad elements on `page_url`; empty for none.
-    fn cosmetic_css(&self, page_url: &str) -> String;
+    /// What a page or frame at `url` gets before its own code runs. `page_url` is
+    /// the page in the tab.
+    fn page_rules(&self, url: &str, page_url: &str) -> PageRules;
+    /// Selectors to hide among elements with these classes and ids.
+    fn hide(&self, url: &str, page_url: &str, classes: &[&str], ids: &[&str]) -> Vec<String>;
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct PageRules {
+    /// Hides ad elements.
+    pub css: String,
+    /// Runs in the page, ahead of its own scripts.
+    pub script: String,
+    /// The page may ask [`RequestFilter::hide`] about its classes and ids.
+    pub generic: bool,
 }

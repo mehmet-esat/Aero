@@ -2,7 +2,7 @@
 //! user switched blocking off for.
 
 use aero_adblock::Blocker;
-use aero_core::filter::{RequestFilter, ResourceKind, site_of};
+use aero_core::filter::{PageRules, RequestFilter, ResourceKind, site_of};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,11 +67,18 @@ impl RequestFilter for AdFilter {
         })
     }
 
-    fn cosmetic_css(&self, page_url: &str) -> String {
+    fn page_rules(&self, url: &str, page_url: &str) -> PageRules {
         if !self.page_is_on(page_url) {
-            return String::new();
+            return PageRules::default();
         }
-        self.blocker.read().ok().and_then(|b| Some(b.as_ref()?.cosmetic_css(page_url))).unwrap_or_default()
+        self.blocker.read().ok().and_then(|b| Some(b.as_ref()?.page_rules(url, page_url))).unwrap_or_default()
+    }
+
+    fn hide(&self, url: &str, page_url: &str, classes: &[&str], ids: &[&str]) -> Vec<String> {
+        if !self.page_is_on(page_url) {
+            return Vec::new();
+        }
+        self.blocker.read().ok().and_then(|b| Some(b.as_ref()?.hide(url, page_url, classes, ids))).unwrap_or_default()
     }
 }
 
@@ -87,7 +94,10 @@ mod tests {
         assert!(blocked());
         f.set_on("news.test", false);
         assert!(!blocked());
-        assert!(f.cosmetic_css("https://news.test/").is_empty());
+        let news = "https://news.test/";
+        assert_eq!(f.page_rules(news, news), PageRules::default());
+        // A frame counts as part of the page around it.
+        assert_eq!(f.page_rules("https://www.youtube.com/embed/x", news), PageRules::default());
         assert!(f.should_block("https://ads.test/a.js", "https://other.test/", ResourceKind::Script));
         f.set_on("news.test", true);
         assert!(blocked());

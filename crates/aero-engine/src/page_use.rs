@@ -124,6 +124,7 @@ wrap_render_process_handler! {
             context: Option<&mut V8Context>,
         ) {
             if let (Some(frame), Some(context)) = (frame, context) {
+                crate::rules::apply(context);
                 crate::input::watch_wheel(frame, context);
             }
         }

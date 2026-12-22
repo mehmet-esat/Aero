@@ -118,34 +118,3 @@ fn kind(t: ResourceType) -> Option<ResourceKind> {
         _ => ResourceKind::Other,
     })
 }
-
-/// Script that adds `css` to the document. A constructed style sheet is used
-/// because pages with a strict CSP (GitHub, for one) refuse `<style>` elements.
-pub fn style_script(css: &str) -> String {
-    let mut lit = String::with_capacity(css.len() + css.len() / 8);
-    for c in css.chars() {
-        match c {
-            '"' | '\\' => {
-                lit.push('\\');
-                lit.push(c);
-            }
-            '\n' | '\r' | '\u{2028}' | '\u{2029}' => lit.push(' '),
-            _ => lit.push(c),
-        }
-    }
-    format!(
-        "(()=>{{const s=new CSSStyleSheet();s.replaceSync(\"{lit}\");\
-         document.adoptedStyleSheets=[...document.adoptedStyleSheets,s]}})()"
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::style_script;
-
-    #[test]
-    fn css_cannot_break_out_of_the_string() {
-        let js = style_script("a[href=\"x\"]{}\n.b\\:c{}");
-        assert!(js.contains(r#"replaceSync("a[href=\"x\"]{} .b\\:c{}")"#), "{js}");
-    }
-}

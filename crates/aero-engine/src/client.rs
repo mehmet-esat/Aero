@@ -5,7 +5,7 @@ use crate::input::{AeroFocus, AeroKeyboard, on_wheel};
 use crate::menu::AeroMenu;
 use crate::page_use::{AeroAudio, AeroDialogs, PageUse, on_answer};
 use crate::permission::{AeroPermissions, Asks};
-use crate::request::{AeroRequest, style_script};
+use crate::request::AeroRequest;
 use aero_core::engine::{EngineEvent, PopupKind, ViewShape};
 use aero_core::filter::RequestFilter;
 use aero_core::geometry::PhysRect;
@@ -398,17 +398,16 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
-            let Some(frame) = frame.filter(|f| f.is_main() != 0) else { return };
-            if !is_popup(browser) {
+            let Some(frame) = frame else { return };
+            if frame.is_main() != 0 && !is_popup(browser) {
                 self.shared.reset_blocked(self.tab);
                 self.shared.drop_asks(self.tab);
                 self.shared.page_use(self.tab, |u| u.sounded = false);
                 self.shared.send(EngineEvent::LoadStart { tab: self.tab });
             }
-            let css = self.shared.filter().map(|f| f.cosmetic_css(&uf(&frame.url()))).unwrap_or_default();
-            // Even an empty script creates the page's context, which Ctrl+wheel needs.
-            let script = if css.is_empty() { ";".to_string() } else { style_script(&css) };
-            frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
+            // Even an empty script creates the page's context: hiding ads and Ctrl+wheel
+            // start there, also in pages without scripts.
+            frame.execute_java_script(Some(&CefString::from(";")), None, 0);
         }
 
         fn on_load_end(
