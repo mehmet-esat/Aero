@@ -92,3 +92,67 @@ fn ids_are_unique() {
     let b = t.open(None, true);
     assert_ne!(a, b);
 }
+
+#[test]
+fn move_to_reorders() {
+    let mut t = Tabs::default();
+    let a = t.open(Some("a".into()), true);
+    t.open(Some("b".into()), true);
+    t.open(Some("c".into()), true);
+    t.move_to(a, 2);
+    assert_eq!(urls(&t), ["b", "c", "a"]);
+    t.move_to(a, 99);
+    assert_eq!(urls(&t), ["b", "c", "a"]);
+}
+
+#[test]
+fn pinned_tabs_stay_left_on_move() {
+    let mut t = Tabs::default();
+    let a = t.open(Some("a".into()), true);
+    t.open(Some("b".into()), true);
+    let c = t.open(Some("c".into()), true);
+    t.set_pinned(c, true);
+    assert_eq!(urls(&t), ["c", "a", "b"]);
+    // An unpinned tab cannot go left of a pinned one, nor a pinned one right.
+    t.move_to(a, 0);
+    assert_eq!(urls(&t), ["c", "a", "b"]);
+    t.move_to(c, 2);
+    assert_eq!(urls(&t), ["c", "a", "b"]);
+    t.set_pinned(c, false);
+    assert!(t.iter().all(|x| !x.pinned));
+}
+
+#[test]
+fn new_tab_opens_after_the_pinned_ones() {
+    let mut t = Tabs::default();
+    let a = t.open(Some("a".into()), true);
+    let b = t.open(Some("b".into()), true);
+    t.set_pinned(a, true);
+    t.set_pinned(b, true);
+    t.activate(a);
+    t.open(Some("c".into()), true);
+    assert_eq!(urls(&t), ["a", "b", "c"]);
+}
+
+#[test]
+fn step_wraps_around() {
+    let mut t = Tabs::default();
+    let a = t.open(Some("a".into()), true);
+    let b = t.open(Some("b".into()), true);
+    t.step(true);
+    assert_eq!(t.active().unwrap().id, a);
+    t.step(false);
+    assert_eq!(t.active().unwrap().id, b);
+}
+
+#[test]
+fn restored_tabs_sleep_and_do_not_steal_focus() {
+    let mut t = Tabs::default();
+    t.restore("a".into(), "A".into(), true);
+    let b = t.restore("b".into(), "B".into(), false);
+    assert_eq!(urls(&t), ["a", "b"]);
+    assert!(t.iter().all(|x| x.state == TabState::Sleeping));
+    assert!(t.active().is_none());
+    t.activate(b);
+    assert_eq!(t.active().unwrap().title, "B");
+}

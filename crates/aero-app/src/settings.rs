@@ -1,7 +1,7 @@
-//! Small UI settings kept in `<profile>\settings.ini` (`key=value` lines).
-//! History, bookmarks and the rest move to SQLite in `aero-store` (Task 6).
+//! UI settings, kept in the profile database.
 
-use std::path::{Path, PathBuf};
+use aero_store::Store;
+use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TabLayout {
@@ -12,44 +12,35 @@ pub enum TabLayout {
     Left,
 }
 
+const TAB_LAYOUT: &str = "tabs.layout";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub tab_layout: TabLayout,
 }
 
 impl Settings {
-    pub fn path(profile: &Path) -> PathBuf {
-        profile.join("settings.ini")
+    pub fn load(store: &Store, profile: &Path) -> Settings {
+        let layout = store.get_setting(TAB_LAYOUT).ok().flatten().or_else(|| from_ini(profile));
+        Settings { tab_layout: if layout.as_deref() == Some("left") { TabLayout::Left } else { TabLayout::Top } }
     }
 
-    pub fn parse(text: &str) -> Settings {
-        let mut s = Settings::default();
-        for line in text.lines() {
-            if let Some((k, v)) = line.split_once('=')
-                && k.trim() == "tabs.layout"
-            {
-                s.tab_layout = if v.trim() == "left" { TabLayout::Left } else { TabLayout::Top };
-            }
-        }
-        s
-    }
-
-    pub fn to_text(&self) -> String {
+    pub fn save(&self, store: &Store) {
         let layout = match self.tab_layout {
             TabLayout::Top => "top",
             TabLayout::Left => "left",
         };
-        format!("tabs.layout={layout}\n")
+        if let Err(e) = store.set_setting(TAB_LAYOUT, layout) {
+            eprintln!("settings: {e}");
+        }
     }
+}
 
-    pub fn load(profile: &Path) -> Settings {
-        std::fs::read_to_string(Self::path(profile)).map(|t| Self::parse(&t)).unwrap_or_default()
-    }
-
-    pub fn save(&self, profile: &Path) {
-        let _ = std::fs::create_dir_all(profile);
-        let _ = std::fs::write(Self::path(profile), self.to_text());
-    }
+/// The first Aero builds kept this one setting in `settings.ini`.
+fn from_ini(profile: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(profile.join("settings.ini")).ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix("tabs.layout="))?;
+    Some(line.trim().to_string())
 }
 
 #[cfg(test)]
@@ -57,14 +48,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn roundtrip_left() {
+    fn roundtrip_and_default() {
+        let store = Store::open_in_memory().unwrap();
+        let nowhere = Path::new("no-such-profile");
+        assert_eq!(Settings::load(&store, nowhere).tab_layout, TabLayout::Top);
         let s = Settings { tab_layout: TabLayout::Left };
-        assert_eq!(Settings::parse(&s.to_text()), s);
-    }
-
-    #[test]
-    fn unknown_or_missing_is_top() {
-        assert_eq!(Settings::parse("tabs.layout=sideways\nfoo=bar").tab_layout, TabLayout::Top);
-        assert_eq!(Settings::parse("").tab_layout, TabLayout::Top);
+        s.save(&store);
+        assert_eq!(Settings::load(&store, nowhere), s);
+        store.set_setting(TAB_LAYOUT, "sideways").unwrap();
+        assert_eq!(Settings::load(&store, nowhere).tab_layout, TabLayout::Top);
     }
 }

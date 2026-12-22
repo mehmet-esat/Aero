@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adfilter;
 mod app;
 mod cli;
 mod icons;

@@ -2,13 +2,28 @@
 //! everything else talks through these types.
 
 use crate::geometry::PhysRect;
+use crate::filter::RequestFilter;
 use crate::ids::TabId;
+use crate::shortcuts::Shortcut;
+use std::sync::Arc;
 
 /// How a page-initiated open should be shown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PopupKind {
     Tab { foreground: bool },
     Window { w: i32, h: i32 },
+}
+
+/// Which part of a page view is shown, in physical pixels: a rounded rectangle
+/// the size of the view, minus an optional rounded hole where shell UI drawn
+/// beneath the view shows through.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ViewShape {
+    pub w: i32,
+    pub h: i32,
+    pub radius: i32,
+    /// Relative to the view's own origin, with its corner radius.
+    pub hole: Option<(PhysRect, i32)>,
 }
 
 /// Events the engine reports to the shell, in order, on one channel.
@@ -21,10 +36,20 @@ pub enum EngineEvent {
     OpenRequested { opener: TabId, url: String, kind: PopupKind },
     AudioState { tab: TabId, playing: bool },
     LoadError { tab: TabId, url: String, code: i32, text: String },
+    /// A page, not an error page, starts to show.
+    LoadStart { tab: TabId },
+    /// Also comes after `LoadError`, for the engine's own error page.
     LoadEnd { tab: TabId, http_status: i32 },
     Fullscreen { tab: TabId, on: bool },
     Crashed { tab: TabId },
+    /// A browser shortcut was pressed while a page had the keyboard.
+    Shortcut(Shortcut),
+    /// The user moved the keyboard focus into the page.
+    PageFocused { tab: TabId },
+    /// Requests the filter has blocked on the tab's current page so far.
+    Blocked { tab: TabId, count: u32 },
     Closed { tab: TabId },
+    PopupClosed,
 }
 
 /// Commands the shell sends to the engine. Every call is non-blocking; results
@@ -35,7 +60,8 @@ pub trait Engine: Send + Sync {
     fn navigate(&self, tab: TabId, url: &str);
     fn go_back(&self, tab: TabId);
     fn go_forward(&self, tab: TabId);
-    fn reload(&self, tab: TabId);
+    /// `fresh` skips the cache, whose files never pass the request filter.
+    fn reload(&self, tab: TabId, fresh: bool);
     fn stop(&self, tab: TabId);
     fn set_bounds(&self, tab: TabId, rect: PhysRect);
     fn set_visible(&self, tab: TabId, visible: bool);
@@ -43,4 +69,9 @@ pub trait Engine: Send + Sync {
     fn find(&self, tab: TabId, text: &str, forward: bool);
     fn stop_find(&self, tab: TabId);
     fn set_zoom(&self, tab: TabId, level: f64);
+    /// Gives the page the keyboard. Call on the thread that owns the parent window.
+    fn focus(&self, tab: TabId);
+    fn set_shape(&self, tab: TabId, shape: ViewShape);
+    /// Installs the content blocker for all tabs.
+    fn set_filter(&self, filter: Arc<dyn RequestFilter>);
 }

@@ -21,6 +21,12 @@ pub const STRIP_H: f32 = 46.0;
 pub const STRIP_PAD: f32 = 7.0;
 pub const TAB_H: f32 = 36.0;
 pub const TAB_MIN_W: f32 = 110.0;
+/// Below this there is no room for a title or a close button.
+pub const TAB_ICON_ONLY_W: f32 = 62.0;
+pub const TAB_PINNED_W: f32 = 38.0;
+pub const TAB_GAP: f32 = 3.0;
+/// Strip width taken by everything but the tabs (logo, +, clock, layout button).
+pub const STRIP_OTHER_W: f32 = 220.0;
 pub const TAB_MAX_W: f32 = 230.0;
 pub const TAB_RADIUS: f32 = 10.0;
 pub const TAB_ACTIVE_BG: Color = rgb(0x343436);
@@ -40,9 +46,19 @@ pub const BTN_RADIUS: f32 = 9.0;
 pub const ADDR_BG: Color = rgb(0x242426);
 pub const ADDR_BORDER: Color = rgba(0xffffff, 0.035); // #ffffff09
 pub const ADDR_RADIUS: f32 = 20.0;
+// What `view::nav_bar` puts left and right of the address field: buttons are
+// ICON + 16 wide, 2 px apart, inside 5 px padding, with 9 px around the field.
+pub const ADDR_LEFT: f32 = 5.0 + 3.0 * (ICON + 16.0 + 2.0) + 9.0;
+pub const ADDR_RIGHT: f32 = 9.0 + 3.0 * (ICON + 16.0 + 2.0) + 2.0 + 42.0 + 5.0;
 pub const PLACEHOLDER: Color = rgb(0xa4a3aa);
 pub const AVATAR_BG: Color = rgb(0xffd3b3);
 pub const AVATAR_TEXT: Color = rgb(0x452416);
+
+// Address suggestions
+pub const SUGGEST_ROW_H: f32 = 38.0;
+pub const SUGGEST_PAD: f32 = 6.0;
+pub const SUGGEST_RADIUS: f32 = 14.0;
+pub const SUGGEST_BG: Color = rgb(0x1e1e20);
 
 // Page area (section)
 pub const PAGE_PAD: f32 = 7.0;

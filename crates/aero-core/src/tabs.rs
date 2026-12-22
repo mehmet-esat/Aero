@@ -38,7 +38,7 @@ impl Tabs {
         let id = TabId(self.next_id);
         let state = if url.is_some() { TabState::Live } else { TabState::NewTab };
         let tab = Tab { id, url: url.unwrap_or_default(), title: String::new(), pinned: false, state };
-        let at = self.active_index().map_or(self.list.len(), |i| i + 1);
+        let at = self.active_index().map_or(self.list.len(), |i| i + 1).max(self.pinned_count());
         self.list.insert(at, tab);
         if foreground || self.active.is_none() {
             self.active = Some(id);
@@ -69,9 +69,44 @@ impl Tabs {
         tab.id = TabId(self.next_id);
         tab.state = TabState::Live;
         let id = tab.id;
-        self.list.insert(i.min(self.list.len()), tab);
+        let at = self.clamp_index(i, tab.pinned, self.list.len());
+        self.list.insert(at, tab);
         self.active = Some(id);
         Some(id)
+    }
+
+    /// Adds a tab from a saved session at the end, asleep and not activated.
+    pub fn restore(&mut self, url: String, title: String, pinned: bool) -> TabId {
+        self.next_id += 1;
+        let id = TabId(self.next_id);
+        let at = self.clamp_index(self.list.len(), pinned, self.list.len());
+        self.list.insert(at, Tab { id, url, title, pinned, state: TabState::Sleeping });
+        id
+    }
+
+    /// Moves a tab to `index`; pinned tabs always stay left of the others.
+    pub fn move_to(&mut self, id: TabId, index: usize) {
+        let Some(from) = self.index(id) else { return };
+        let tab = self.list.remove(from);
+        let at = self.clamp_index(index, tab.pinned, self.list.len());
+        self.list.insert(at, tab);
+    }
+
+    /// Pins (to the end of the pinned group) or unpins (right after it).
+    pub fn set_pinned(&mut self, id: TabId, pinned: bool) {
+        let Some(from) = self.index(id).filter(|i| self.list[*i].pinned != pinned) else { return };
+        let mut tab = self.list.remove(from);
+        tab.pinned = pinned;
+        self.list.insert(self.pinned_count(), tab);
+    }
+
+    /// Activates the next or previous tab, wrapping around (Ctrl+Tab).
+    pub fn step(&mut self, forward: bool) {
+        let n = self.list.len();
+        if let Some(i) = self.active_index() {
+            let j = if forward { i + 1 } else { i + n - 1 } % n;
+            self.active = Some(self.list[j].id);
+        }
     }
 
     pub fn activate(&mut self, id: TabId) {
@@ -104,8 +139,18 @@ impl Tabs {
         self.list.is_empty()
     }
 
-    fn index(&self, id: TabId) -> Option<usize> {
+    pub fn index(&self, id: TabId) -> Option<usize> {
         self.list.iter().position(|t| t.id == id)
+    }
+
+    fn pinned_count(&self) -> usize {
+        self.list.iter().take_while(|t| t.pinned).count()
+    }
+
+    /// Where a tab may go in a list of `len` others: pinned ones first.
+    fn clamp_index(&self, index: usize, pinned: bool, len: usize) -> usize {
+        let p = self.pinned_count();
+        if pinned { index.min(p) } else { index.clamp(p, len) }
     }
 
     fn active_index(&self) -> Option<usize> {

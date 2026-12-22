@@ -5,6 +5,8 @@
 //! thread; every callback is turned into an [`EngineEvent`] on one channel.
 
 mod client;
+mod input;
+mod request;
 mod runtime;
 mod ui_task;
 

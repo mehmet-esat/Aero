@@ -1,12 +1,17 @@
 //! Per-tab CEF client: turns CEF callbacks into `EngineEvent`s.
 
-use aero_core::engine::{EngineEvent, PopupKind};
+use crate::input::{AeroFocus, AeroKeyboard};
+use crate::request::{AeroRequest, style_script};
+use aero_core::engine::{EngineEvent, PopupKind, ViewShape};
+use aero_core::filter::RequestFilter;
 use aero_core::geometry::PhysRect;
 use aero_core::ids::TabId;
+use aero_core::popup::{Disposition, PopupRequest, classify_popup};
 use cef::*;
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 /// What the shell asked for before CEF finished creating the browser.
 #[derive(Default)]
@@ -14,20 +19,74 @@ pub struct Pending {
     pub url: Option<String>,
     pub bounds: Option<PhysRect>,
     pub visible: Option<bool>,
+    pub focus: bool,
+    pub shape: Option<ViewShape>,
 }
 
 #[derive(Default)]
 pub struct Tabs {
     pub live: HashMap<TabId, Browser>,
     pub pending: HashMap<TabId, Pending>,
+    /// Each tab's native window, readable from any thread.
+    pub hwnds: HashMap<TabId, isize>,
+    /// Real popup windows (sign-in and the like), closed along with the app.
+    pub popups: Vec<Browser>,
+}
+
+/// Blocked requests on a tab's current page, and when that was last reported.
+struct BlockedCount {
+    count: u32,
+    reported: Option<Instant>,
 }
 
 pub struct Shared {
-    pub tx: Sender<EngineEvent>,
+    tx: Sender<EngineEvent>,
     pub tabs: Mutex<Tabs>,
+    pub filter: RwLock<Option<Arc<dyn RequestFilter>>>,
+    blocked: Mutex<HashMap<TabId, BlockedCount>>,
 }
 
 impl Shared {
+    pub fn new(tx: Sender<EngineEvent>) -> Shared {
+        Shared { tx, tabs: Mutex::default(), filter: RwLock::default(), blocked: Mutex::default() }
+    }
+
+    pub fn filter(&self) -> Option<Arc<dyn RequestFilter>> {
+        self.filter.read().ok()?.clone()
+    }
+
+    /// Counts one blocked request. Pages block hundreds in a burst, so the shell
+    /// hears at most four times a second, plus once when loading ends.
+    pub fn count_blocked(&self, tab: TabId) {
+        let Ok(mut all) = self.blocked.lock() else { return };
+        let b = all.entry(tab).or_insert(BlockedCount { count: 0, reported: None });
+        b.count += 1;
+        if b.reported.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) {
+            b.reported = Some(Instant::now());
+            self.send(EngineEvent::Blocked { tab, count: b.count });
+        }
+    }
+
+    fn report_blocked(&self, tab: TabId) {
+        let count = self.blocked.lock().ok().and_then(|b| b.get(&tab).map(|x| x.count)).unwrap_or(0);
+        self.send(EngineEvent::Blocked { tab, count });
+    }
+
+    fn reset_blocked(&self, tab: TabId) {
+        if let Ok(mut b) = self.blocked.lock() {
+            b.remove(&tab);
+        }
+    }
+
+    pub fn hwnd(&self, tab: TabId) -> Option<isize> {
+        self.tabs.lock().ok()?.hwnds.get(&tab).copied()
+    }
+
+    /// Every browser CEF still holds: tabs and popups.
+    pub fn all_browsers(&self) -> Vec<Browser> {
+        self.tabs.lock().map(|t| t.live.values().chain(&t.popups).cloned().collect()).unwrap_or_default()
+    }
+
     pub fn send(&self, ev: EngineEvent) {
         let _ = self.tx.send(ev);
     }
@@ -37,12 +96,32 @@ impl Shared {
     }
 
     pub fn live_count(&self) -> usize {
-        self.tabs.lock().map(|t| t.live.len()).unwrap_or(0)
+        self.tabs.lock().map(|t| t.live.len() + t.popups.len()).unwrap_or(0)
     }
 }
 
-fn s(v: Option<&CefString>) -> String {
+pub fn s(v: Option<&CefString>) -> String {
     v.map(CefString::to_string).unwrap_or_default()
+}
+
+/// Text of a string CEF returned.
+pub fn uf(v: &CefStringUserfree) -> String {
+    CefString::from(v).to_string()
+}
+
+/// Popups we allow share their opener's client, so tab events must skip them.
+pub fn is_popup(browser: Option<&mut Browser>) -> bool {
+    browser.is_some_and(|b| b.is_popup() != 0)
+}
+
+pub fn disposition(d: WindowOpenDisposition) -> Disposition {
+    match d {
+        WindowOpenDisposition::NEW_FOREGROUND_TAB => Disposition::NewForegroundTab,
+        WindowOpenDisposition::NEW_BACKGROUND_TAB => Disposition::NewBackgroundTab,
+        WindowOpenDisposition::NEW_POPUP => Disposition::NewPopup,
+        WindowOpenDisposition::NEW_WINDOW | WindowOpenDisposition::OFF_THE_RECORD => Disposition::NewWindow,
+        _ => Disposition::CurrentTab,
+    }
 }
 
 wrap_client! {
@@ -63,6 +142,18 @@ wrap_client! {
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(AeroLoad::new(self.shared.clone(), self.tab))
         }
+
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+            Some(AeroKeyboard::new(self.shared.clone()))
+        }
+
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(AeroFocus::new(self.shared.clone(), self.tab))
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(AeroRequest::new(self.shared.clone(), self.tab))
+        }
     }
 }
 
@@ -75,20 +166,29 @@ wrap_display_handler! {
     impl DisplayHandler {
         fn on_address_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
-            if frame.is_some_and(|f| f.is_main() != 0) {
+            if !is_popup(browser) && frame.is_some_and(|f| f.is_main() != 0) {
                 self.shared.send(EngineEvent::AddressChanged { tab: self.tab, url: s(url) });
             }
         }
 
-        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if let Some(b) = browser
+                && b.is_popup() != 0
+            {
+                crate::runtime::set_window_title(b, &s(title));
+                return;
+            }
             self.shared.send(EngineEvent::TitleChanged { tab: self.tab, title: s(title) });
         }
 
-        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
+        fn on_fullscreen_mode_change(&self, browser: Option<&mut Browser>, fullscreen: i32) {
+            if is_popup(browser) {
+                return;
+            }
             self.shared.send(EngineEvent::Fullscreen { tab: self.tab, on: fullscreen != 0 });
         }
     }
@@ -103,11 +203,17 @@ wrap_load_handler! {
     impl LoadHandler {
         fn on_loading_state_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             is_loading: i32,
             can_go_back: i32,
             can_go_forward: i32,
         ) {
+            if is_popup(browser) {
+                return;
+            }
+            if is_loading == 0 {
+                self.shared.report_blocked(self.tab);
+            }
             self.shared.send(EngineEvent::LoadingState {
                 tab: self.tab,
                 loading: is_loading != 0,
@@ -116,20 +222,37 @@ wrap_load_handler! {
             });
         }
 
+        fn on_load_start(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            let Some(frame) = frame.filter(|f| f.is_main() != 0) else { return };
+            if !is_popup(browser) {
+                self.shared.reset_blocked(self.tab);
+                self.shared.send(EngineEvent::LoadStart { tab: self.tab });
+            }
+            let css = self.shared.filter().map(|f| f.cosmetic_css(&uf(&frame.url()))).unwrap_or_default();
+            if !css.is_empty() {
+                frame.execute_java_script(Some(&CefString::from(style_script(&css).as_str())), None, 0);
+            }
+        }
+
         fn on_load_end(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             http_status_code: i32,
         ) {
-            if frame.is_some_and(|f| f.is_main() != 0) {
+            if !is_popup(browser) && frame.is_some_and(|f| f.is_main() != 0) {
                 self.shared.send(EngineEvent::LoadEnd { tab: self.tab, http_status: http_status_code });
             }
         }
 
         fn on_load_error(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             error_code: Errorcode,
             error_text: Option<&CefString>,
@@ -137,7 +260,7 @@ wrap_load_handler! {
         ) {
             let code = sys::cef_errorcode_t::from(error_code);
             // Aborted loads (a new navigation, a download) are not errors.
-            if code == sys::cef_errorcode_t::ERR_ABORTED || !frame.is_some_and(|f| f.is_main() != 0) {
+            if code == sys::cef_errorcode_t::ERR_ABORTED || is_popup(browser) || !frame.is_some_and(|f| f.is_main() != 0) {
                 return;
             }
             self.shared.send(EngineEvent::LoadError {
@@ -165,44 +288,56 @@ wrap_life_span_handler! {
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
-            _user_gesture: i32,
+            user_gesture: i32,
             popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
+            window_info: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
-            // A sized window.open (OAuth sign-in and the like) stays a real popup
-            // so `window.opener` keeps working; everything else becomes a tab.
-            if let Some(f) = popup_features
-                && f.is_popup != 0
-                && f.width_set != 0
-            {
+            let url = s(target_url);
+            let size = popup_features
+                .filter(|f| f.width_set != 0 && f.height_set != 0)
+                .map(|f| (f.width, f.height));
+            let kind = classify_popup(PopupRequest {
+                user_gesture: user_gesture != 0,
+                disposition: disposition(target_disposition),
+                size,
+                blank: url.is_empty() || url == "about:blank",
+            });
+            if let PopupKind::Window { w, h } = kind {
+                if let Some(info) = window_info {
+                    info.bounds.width = w;
+                    info.bounds.height = h;
+                }
                 return 0;
             }
-            let foreground = target_disposition != WindowOpenDisposition::NEW_BACKGROUND_TAB;
-            self.shared.send(EngineEvent::OpenRequested {
-                opener: self.tab,
-                url: s(target_url),
-                kind: PopupKind::Tab { foreground },
-            });
+            self.shared.send(EngineEvent::OpenRequested { opener: self.tab, url, kind });
             1
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser.cloned() else { return };
-            // Popups we allowed get their own top-level window; only track our tabs.
-            if browser.is_popup() != 0 {
-                return;
-            }
+            let hwnd = browser.host().map(|h| h.window_handle().0 as isize);
             let pending = {
                 let Ok(mut tabs) = self.shared.tabs.lock() else { return };
+                // Popups we allowed have their own top-level window.
+                if browser.is_popup() != 0 {
+                    tabs.popups.push(browser);
+                    return;
+                }
+                if let Some(h) = hwnd {
+                    tabs.hwnds.insert(self.tab, h);
+                }
                 tabs.live.insert(self.tab, browser.clone());
                 tabs.pending.remove(&self.tab).unwrap_or_default()
             };
             if let Some(r) = pending.bounds {
                 crate::runtime::apply_bounds(&browser, r);
+            }
+            if let Some(s) = pending.shape {
+                crate::runtime::apply_shape(&browser, s);
             }
             if let Some(v) = pending.visible {
                 crate::runtime::apply_visible(&browser, v);
@@ -212,9 +347,18 @@ wrap_life_span_handler! {
             {
                 frame.load_url(Some(&CefString::from(url.as_str())));
             }
+            if pending.focus
+                && let Some(host) = browser.host()
+            {
+                host.set_focus(1);
+            }
         }
 
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            // A popup owns its top-level window, so CEF's default is right for it.
+            if browser.as_ref().is_some_and(|b| b.is_popup() != 0) {
+                return 0;
+            }
             // Returning 1 stops CEF from sending WM_CLOSE to our top-level
             // window (closing a tab must not close the whole browser). We then
             // destroy the tab's own window, which lets CEF finish the close.
@@ -227,12 +371,19 @@ wrap_life_span_handler! {
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
-            if browser.is_some_and(|b| b.is_popup() != 0) {
+            if let Some(b) = browser.filter(|b| b.is_popup() != 0) {
+                let id = b.identifier();
+                if let Ok(mut tabs) = self.shared.tabs.lock() {
+                    tabs.popups.retain(|p| p.identifier() != id);
+                }
+                self.shared.send(EngineEvent::PopupClosed);
                 return;
             }
             if let Ok(mut tabs) = self.shared.tabs.lock() {
                 tabs.live.remove(&self.tab);
+                tabs.hwnds.remove(&self.tab);
             }
+            self.shared.reset_blocked(self.tab);
             self.shared.send(EngineEvent::Closed { tab: self.tab });
         }
     }

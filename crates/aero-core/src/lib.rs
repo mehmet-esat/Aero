@@ -5,4 +5,6 @@ pub mod filter;
 pub mod geometry;
 pub mod ids;
 pub mod omnibox;
+pub mod popup;
+pub mod shortcuts;
 pub mod tabs;

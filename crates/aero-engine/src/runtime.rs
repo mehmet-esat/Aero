@@ -1,8 +1,9 @@
 //! CEF process bootstrap, initialization, shutdown and the `Engine` commands.
 
-use crate::client::{AeroClient, Pending, Shared, Tabs};
+use crate::client::{AeroClient, Pending, Shared};
 use crate::ui_task::on_ui;
-use aero_core::engine::{Engine, EngineEvent};
+use aero_core::engine::{Engine, EngineEvent, ViewShape};
+use aero_core::filter::RequestFilter;
 use aero_core::geometry::PhysRect;
 use aero_core::ids::TabId;
 use cef::*;
@@ -11,8 +12,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRoundRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow, WS_CLIPCHILDREN,
+    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, SetWindowTextW, ShowWindow, WS_CLIPCHILDREN,
     WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
 };
 
@@ -96,8 +99,8 @@ pub fn init(profile_dir: &Path) -> Result<(CefEngine, Receiver<EngineEvent>), St
         cache_path: CefString::from(root.join("Default").to_string_lossy().as_ref()),
         log_file: CefString::from(profile_dir.join("cef.log").to_string_lossy().as_ref()),
         log_severity: LogSeverity::WARNING,
-        // #151517: the design's window colour, so a loading tab never flashes white.
-        background_color: 0xFF15_1517,
+        // Also the canvas of every page that sets no background, so it must be white.
+        background_color: 0xFFFF_FFFF,
         ..Default::default()
     };
     if initialize(Some(&main_args), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
@@ -108,7 +111,7 @@ pub fn init(profile_dir: &Path) -> Result<(CefEngine, Receiver<EngineEvent>), St
         .map_err(|_| "CEF context did not initialize in 15 s".to_string())?;
 
     let (tx, rx) = mpsc::channel();
-    let shared = Arc::new(Shared { tx, tabs: Mutex::new(Tabs::default()) });
+    let shared = Arc::new(Shared::new(tx));
     Ok((CefEngine { shared }, rx))
 }
 
@@ -124,6 +127,31 @@ pub(crate) fn apply_visible(browser: &Browser, visible: bool) {
         let hwnd = host.window_handle().0 as HWND;
         unsafe { ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE }) };
         host.was_hidden(!visible as i32);
+    }
+}
+
+pub(crate) fn apply_shape(browser: &Browser, s: ViewShape) {
+    let Some(host) = browser.host() else { return };
+    let hwnd = host.window_handle().0 as HWND;
+    // Region edges are exclusive, hence the + 1.
+    unsafe {
+        let region = CreateRoundRectRgn(0, 0, s.w + 1, s.h + 1, 2 * s.radius, 2 * s.radius);
+        if let Some((r, radius)) = s.hole {
+            let cut = CreateRoundRectRgn(r.x, r.y, r.x + r.w + 1, r.y + r.h + 1, 2 * radius, 2 * radius);
+            CombineRgn(region, region, cut, RGN_DIFF);
+            DeleteObject(cut);
+        }
+        // Windows owns the region after a successful SetWindowRgn.
+        if SetWindowRgn(hwnd, region, 1) == 0 {
+            DeleteObject(region);
+        }
+    }
+}
+
+pub(crate) fn set_window_title(browser: &Browser, title: &str) {
+    if let Some(host) = browser.host() {
+        let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        unsafe { SetWindowTextW(host.window_handle().0 as HWND, wide.as_ptr()) };
     }
 }
 
@@ -151,10 +179,6 @@ impl Placement {
     }
 }
 
-fn browser_settings() -> BrowserSettings {
-    BrowserSettings { background_color: 0xFF15_1517, ..Default::default() }
-}
-
 impl CefEngine {
     fn with_browser(&self, tab: TabId, f: impl FnOnce(Browser) + Send + 'static) {
         let shared = self.shared.clone();
@@ -179,7 +203,7 @@ impl CefEngine {
                 Some(&window_info),
                 Some(&mut client),
                 Some(&target),
-                Some(&browser_settings()),
+                Some(&BrowserSettings::default()),
                 None,
                 None,
             );
@@ -196,12 +220,7 @@ impl CefEngine {
     pub fn close_all(&self) {
         let shared = self.shared.clone();
         on_ui(move || {
-            let browsers: Vec<Browser> = shared
-                .tabs
-                .lock()
-                .map(|t| t.live.values().cloned().collect())
-                .unwrap_or_default();
-            for b in browsers {
+            for b in shared.all_browsers() {
                 if let Some(h) = b.host() {
                     h.close_browser(1);
                 }
@@ -209,7 +228,7 @@ impl CefEngine {
         });
     }
 
-    /// Number of tabs CEF still holds.
+    /// Number of tabs and popups CEF still holds.
     pub fn live_count(&self) -> usize {
         self.shared.live_count()
     }
@@ -219,19 +238,7 @@ impl CefEngine {
     /// is blocked here would deadlock while being destroyed.
     /// Returns `false` if some were still open after `timeout`.
     pub fn close_all_and_wait(&self, timeout: Duration) -> bool {
-        let shared = self.shared.clone();
-        on_ui(move || {
-            let browsers: Vec<Browser> = shared
-                .tabs
-                .lock()
-                .map(|t| t.live.values().cloned().collect())
-                .unwrap_or_default();
-            for b in browsers {
-                if let Some(h) = b.host() {
-                    h.close_browser(1);
-                }
-            }
-        });
+        self.close_all();
         let start = Instant::now();
         while self.shared.live_count() > 0 {
             if start.elapsed() > timeout {
@@ -278,8 +285,8 @@ impl Engine for CefEngine {
         self.with_browser(tab, |b| b.go_forward());
     }
 
-    fn reload(&self, tab: TabId) {
-        self.with_browser(tab, |b| b.reload());
+    fn reload(&self, tab: TabId, fresh: bool) {
+        self.with_browser(tab, move |b| if fresh { b.reload_ignore_cache() } else { b.reload() });
     }
 
     fn stop(&self, tab: TabId) {
@@ -339,5 +346,34 @@ impl Engine for CefEngine {
                 h.set_zoom_level(level);
             }
         });
+    }
+
+    fn focus(&self, tab: TabId) {
+        // Direct `SetFocus` (not posted to CEF's thread) keeps focus changes in
+        // the order the user made them.
+        if let Some(h) = self.shared.hwnd(tab) {
+            unsafe { SetFocus(h as HWND) };
+        } else if let Ok(mut t) = self.shared.tabs.lock()
+            && let Some(p) = t.pending.get_mut(&tab)
+        {
+            p.focus = true;
+        }
+    }
+
+    fn set_shape(&self, tab: TabId, shape: ViewShape) {
+        if self.shared.browser(tab).is_none()
+            && let Ok(mut t) = self.shared.tabs.lock()
+            && let Some(p) = t.pending.get_mut(&tab)
+        {
+            p.shape = Some(shape);
+            return;
+        }
+        self.with_browser(tab, move |b| apply_shape(&b, shape));
+    }
+
+    fn set_filter(&self, filter: Arc<dyn RequestFilter>) {
+        if let Ok(mut f) = self.shared.filter.write() {
+            *f = Some(filter);
+        }
     }
 }
