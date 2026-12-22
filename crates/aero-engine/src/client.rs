@@ -1,6 +1,7 @@
 //! Per-tab CEF client: turns CEF callbacks into `EngineEvent`s.
 
 use crate::input::{AeroFocus, AeroKeyboard};
+use crate::page_use::{AeroAudio, AeroDialogs, PageUse, on_answer};
 use crate::request::{AeroRequest, style_script};
 use aero_core::engine::{EngineEvent, PopupKind, ViewShape};
 use aero_core::filter::RequestFilter;
@@ -9,6 +10,7 @@ use aero_core::ids::TabId;
 use aero_core::popup::{Disposition, PopupRequest, classify_popup};
 use cef::*;
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -21,6 +23,7 @@ pub struct Pending {
     pub visible: Option<bool>,
     pub focus: bool,
     pub shape: Option<ViewShape>,
+    pub close: bool,
 }
 
 #[derive(Default)]
@@ -44,11 +47,19 @@ pub struct Shared {
     pub tabs: Mutex<Tabs>,
     pub filter: RwLock<Option<Arc<dyn RequestFilter>>>,
     blocked: Mutex<HashMap<TabId, BlockedCount>>,
+    uses: Mutex<HashMap<TabId, PageUse>>,
+    /// Aero is closing: no page may hold it up.
+    pub quitting: AtomicBool,
 }
 
 impl Shared {
     pub fn new(tx: Sender<EngineEvent>) -> Shared {
-        Shared { tx, tabs: Mutex::default(), filter: RwLock::default(), blocked: Mutex::default() }
+        Shared { tx, tabs: Mutex::default(), filter: RwLock::default(), blocked: Mutex::default(), uses: Mutex::default(), quitting: AtomicBool::new(false) }
+    }
+
+    /// Reads or changes what is known about a tab's page.
+    pub fn page_use<T>(&self, tab: TabId, f: impl FnOnce(&mut PageUse) -> T) -> T {
+        f(self.uses.lock().unwrap_or_else(|e| e.into_inner()).entry(tab).or_default())
     }
 
     pub fn filter(&self) -> Option<Arc<dyn RequestFilter>> {
@@ -154,6 +165,24 @@ wrap_client! {
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(AeroRequest::new(self.shared.clone(), self.tab))
         }
+
+        fn audio_handler(&self) -> Option<AudioHandler> {
+            Some(AeroAudio::new(self.shared.clone(), self.tab))
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(AeroDialogs::new(self.shared.clone(), self.tab))
+        }
+
+        fn on_process_message_received(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _source_process: ProcessId,
+            message: Option<&mut ProcessMessage>,
+        ) -> i32 {
+            (!is_popup(browser) && on_answer(&self.shared, self.tab, frame, message)) as i32
+        }
     }
 }
 
@@ -190,6 +219,12 @@ wrap_display_handler! {
                 return;
             }
             self.shared.send(EngineEvent::Fullscreen { tab: self.tab, on: fullscreen != 0 });
+        }
+
+        fn on_media_access_change(&self, browser: Option<&mut Browser>, has_video_access: i32, has_audio_access: i32) {
+            if !is_popup(browser) {
+                self.shared.page_use(self.tab, |u| u.capturing = has_video_access != 0 || has_audio_access != 0);
+            }
         }
     }
 }
@@ -231,6 +266,7 @@ wrap_load_handler! {
             let Some(frame) = frame.filter(|f| f.is_main() != 0) else { return };
             if !is_popup(browser) {
                 self.shared.reset_blocked(self.tab);
+                self.shared.page_use(self.tab, |u| u.sounded = false);
                 self.shared.send(EngineEvent::LoadStart { tab: self.tab });
             }
             let css = self.shared.filter().map(|f| f.cosmetic_css(&uf(&frame.url()))).unwrap_or_default();
@@ -333,6 +369,12 @@ wrap_life_span_handler! {
                 tabs.live.insert(self.tab, browser.clone());
                 tabs.pending.remove(&self.tab).unwrap_or_default()
             };
+            if pending.close
+                && let Some(host) = browser.host()
+            {
+                host.close_browser(1);
+                return;
+            }
             if let Some(r) = pending.bounds {
                 crate::runtime::apply_bounds(&browser, r);
             }
@@ -384,7 +426,9 @@ wrap_life_span_handler! {
                 tabs.hwnds.remove(&self.tab);
             }
             self.shared.reset_blocked(self.tab);
-            self.shared.send(EngineEvent::Closed { tab: self.tab });
+            let slept = self.shared.uses.lock().ok().and_then(|mut u| u.remove(&self.tab)).is_some_and(|u| u.sleeping);
+            let tab = self.tab;
+            self.shared.send(if slept { EngineEvent::Slept { tab } } else { EngineEvent::Closed { tab } });
         }
     }
 }

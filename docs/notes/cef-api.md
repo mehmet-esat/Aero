@@ -13,3 +13,8 @@
 - **Yükleme hatası sırası:** `OnLoadError` → `OnLoadEnd` (Chromium'un kendi hata sayfası için). `OnLoadStart` hata sayfasında gelmez; hatayı temizleyen odur.
 - `background_color`, zemini olmayan sayfaların rengidir; beyaz kalmalı.
 - Bellek önbelleğinden gelen dosyalar `OnBeforeResourceLoad`'a uğramaz; engelleme ayarı değişince `reload_ignore_cache` gerekir.
+- **Uyutma:** karar iki parçalı. `aero-core::sleep` adayları seçer, `aero-engine::page_use` son anda sayfaya sorar ve reddedebilir. Soru renderer sürecinde çerçevenin V8 bağlamında çalışır (iframe'ler dahil). Denendi: çalan `<audio>`, Web Audio, başka kökenli iframe'de ses, yazı yazılmış form ve `beforeunload` isteyen sayfa uyanık kalıyor; sesi durdurulmuş sayfa uyuyor. Bilinen sınırlar: geri/ileri geçmişi ve kaydırma konumu kaybolur, sessiz oynayan video sekmeyi uyanık tutmaz.
+- **`beforeunload`:** `OnBeforeUnloadDialog` `close_browser(1)` ile de gelir. Aero kapanırken yanıtlanmazsa `OnBeforeClose` hiç gelmez ve `CefShutdown` sonsuza kadar bekler; bu yüzden kapanışta soruya biz "çık" diyoruz. Yine de kapanmayan sayfa 3 sn sonra süreçle birlikte sonlandırılır.
+- Sekme şeritten ancak `OnBeforeClose` gelince silinir, çünkü kullanıcı "İptal" diyebilir. Tepki vermeyen sayfada ikinci kapatma isteği zorlar.
+- Soru penceresi açıkken Windows ana pencereyi kilitler; .NET `CloseMainWindow` o sırada hiçbir şey yollamaz.
+- `locale: "tr"` Chromium'un kendi pencerelerini Türkçe yapar; `accept_language_list` ayrıca verilir.

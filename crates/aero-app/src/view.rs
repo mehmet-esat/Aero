@@ -1,7 +1,7 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
 use crate::app::{ADDRESS_ID, Aero, Message, NEWTAB_SEARCH_ID, Panel};
-use crate::settings::TabLayout;
+use crate::settings::{MEMORY_CHOICES, SLEEP_CHOICES, TabLayout, next_choice};
 use crate::{icons, theme};
 use aero_core::tabs::{Tab, TabState};
 use iced::widget::svg::Handle;
@@ -71,6 +71,14 @@ fn tab_title(t: &Tab) -> String {
     }
 }
 
+fn tab_color(t: &Tab, active: bool) -> Color {
+    match t.state {
+        _ if active => theme::TAB_TEXT_ACTIVE,
+        TabState::Sleeping => Color { a: 0.55, ..theme::TAB_TEXT },
+        _ => theme::TAB_TEXT,
+    }
+}
+
 fn tab_icon(t: &Tab) -> Handle {
     match t.state {
         TabState::NewTab => icons::home(),
@@ -114,7 +122,7 @@ fn tab_strip(s: &Aero) -> El<'_> {
     let tab_w = tab_width(s);
     let tabs = s.tabs.iter().map(|t| {
         let on = Some(t.id) == active;
-        let color = if on { theme::TAB_TEXT_ACTIVE } else { theme::TAB_TEXT };
+        let color = tab_color(t, on);
         let bg = tab_bg(if on { theme::TAB_ACTIVE_BG } else { Color::TRANSPARENT });
         let hover_bg = tab_bg(if on { Color::TRANSPARENT } else { Color { a: 0.035, ..Color::WHITE } });
         if t.pinned || tab_w < theme::TAB_ICON_ONLY_W {
@@ -173,7 +181,7 @@ fn rail(s: &Aero) -> El<'_> {
     let active = s.active_id();
     let tabs = s.tabs.iter().map(|t| {
         let on = Some(t.id) == active;
-        let color = if on { theme::TAB_TEXT_ACTIVE } else { theme::TAB_TEXT };
+        let color = tab_color(t, on);
         let tile = |bg| container(icon(tab_icon(t), 16.0, color)).center(theme::RAIL_TAB).style(tab_bg(bg));
         let base = tab_mouse(t, tile(if on { theme::TAB_ACTIVE_BG } else { Color::TRANSPARENT }));
         if on { base } else { hover(base, tile(theme::HOVER)) }
@@ -540,6 +548,13 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.extend(layout_options(s));
             items.push(option("Yeni sekme   (Ctrl+T)".into(), Message::NewTab));
             items.push(option("Kapatılan sekmeyi aç   (Ctrl+Shift+T)".into(), Message::ReopenTab));
+            let asleep = s.tabs.iter().filter(|t| t.state == TabState::Sleeping).count();
+            items.push(note(format!("Bellek: {} MB, uyuyan sekme: {asleep}", s.memory / (1024 * 1024))));
+            let (min, mb) = (s.settings.sleep_minutes, s.settings.memory_mb);
+            let sleep = if min == 0 { "kapalı".into() } else { format!("{min} dk sonra") };
+            let limit = if mb == 0 { "yok".into() } else { format!("{mb} MB") };
+            items.push(option(format!("Kullanılmayan sekmeyi uyut: {sleep}"), Message::SetSleepMinutes(next_choice(&SLEEP_CHOICES, min))));
+            items.push(option(format!("Bellek sınırı: {limit}"), Message::SetMemoryLimit(next_choice(&MEMORY_CHOICES, mb))));
             "Menü"
         }
         Panel::Personalize => {

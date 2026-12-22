@@ -10,8 +10,33 @@
 | 2026-12-22 | release | Boş yeni sekme, filtre motoru yüklü | 68,6 MB |
 | 2026-12-22 | release | bbc.com/news, engelleme **açık** (3 tur: 179,2 / 198,1 / 186,3; 6–7 süreç) | ort. 187,9 MB |
 | 2026-12-22 | release | bbc.com/news, engelleme **kapalı** (3 tur: 654,3 / 525,4 / 465,2; 17–26 süreç) | ort. 548,3 MB |
+| 2026-12-22 | release | Boş yeni sekme, uyutma ve bayraklarla son derleme (40. sn) | 70,9 MB |
+| 2026-12-22 | release | **5 site senaryosu**, varsayılan ayarlar (10 dk / 300 MB), 125. sn | **215,0 MB** |
+| 2026-12-22 | release | 5 site senaryosu, uyutma **kapalı**, bayraksız, 120. sn | 345,1 MB |
+
+## 5 site senaryosu (hedef ≤ 300 MB)
+
+`scripts/measure.ps1 -ProfileDir <klasör>`; varsayılan ayarlarla zaman içinde:
+
+| 25. sn | 50. sn | 75. sn | 100. sn | 125. sn |
+|---|---|---|---|---|
+| 398,0 | 351,9 | 303,0 | 215,2 | 215,0 MB |
+
+- Hedef uyutma sayesinde tutuyor. İlk 75 saniyede toplam 300 MB'nin üstünde: bir sekme en az 60 sn kullanılmadan uyutulmaz (`MIN_IDLE`) ve sınır aşılınca her 30 sn'de bir tek sekme uyutulur.
+- Uyutma kapalıyken hedef **aşılıyor** (345 MB). En büyük süreçler sayfaların renderer'ları (80,6 ve 66,9 MB), sonra ana süreç (53 MB) ve GPU süreci (39,6 MB).
+
+## CEF bayrakları
+
+8 sekme (4'ü Vikipedi), uyutma kapalı, 45. sn, üç kopya yan yana, 3 tur:
+
+| Bayrak | Tur 1 | Tur 2 | Tur 3 | Ortalama | Renderer |
+|---|---|---|---|---|---|
+| yok | 566,1 | 553,2 | 538,9 | 552,7 MB | 9 |
+| `--renderer-process-limit=4` | 489,7 | 482,5 | 458,0 | 476,7 MB (−%14) | 5 |
+| `--process-per-site` | 488,8 | 471,0 | 466,2 | 475,3 MB (−%14) | 6 |
+
+**Tutulan:** `--renderer-process-limit=4`. İkisi aynı kazancı veriyor; `process-per-site` ise az sekmede bile aynı sitenin bütün sekmelerini tek sürece koyuyor, yani biri çökerse hepsi gider. Farklı siteler iki durumda da ayrı süreçte. 5 site senaryosunda her site zaten farklı olduğundan bayrağın etkisi küçük.
 
 Notlar:
 - Kabuk arayüzü iced'in **tiny-skia** (yazılım) çizicisiyle çalışıyor; wgpu yok. Bunun iki nedeni var: (1) wgpu'nun flip-model sunumu CEF alt pencerelerini örtüyordu, (2) kabuk için ayrı GPU cihazı açılmıyor.
 - bbc.com ölçümü: iki kopya ayrı profillerle aynı anda yan yana açıldı, yaklaşık 25 sn sonra her kopyanın süreç ağacı ayrı toplandı. Farkın çoğu reklam çerçevelerinin açtığı ek süreçlerden geliyor; kapalıyken sonuç gösterilen reklama göre çok oynuyor.
-- Uyuyan sekme ve CEF bayrak denemeleri henüz yok (Görev 8).

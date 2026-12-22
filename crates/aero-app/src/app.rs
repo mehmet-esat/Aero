@@ -9,8 +9,9 @@ use aero_core::geometry::{PhysRect, logical_to_physical};
 use aero_core::ids::TabId;
 use aero_core::omnibox::{Resolved, resolve};
 use aero_core::shortcuts::{Mods, Shortcut, shortcut, vk};
+use aero_core::sleep::{TabActivity, tabs_to_sleep};
 use aero_core::tabs::{TabState, Tabs};
-use aero_engine::CefEngine;
+use aero_engine::{CefEngine, process_tree_private_bytes};
 use aero_store::{HistoryEntry, SessionTab, Store};
 use iced::futures::SinkExt;
 use iced::widget::operation;
@@ -19,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const SEARCH: &str = "https://www.google.com/search?q={q}";
 pub const ADDRESS_ID: &str = "address";
@@ -44,6 +45,14 @@ pub struct TabView {
     visited: String,
     /// The title belongs to the current page, not the one before it.
     titled: bool,
+    /// When the user last left the tab, or it was opened in the background.
+    left: Option<Instant>,
+}
+
+impl TabView {
+    fn opened() -> TabView {
+        TabView { left: Some(Instant::now()), ..Default::default() }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,6 +87,10 @@ pub struct Aero {
     pub suggestion: Option<usize>,
     /// The tab being dragged along the strip.
     pub drag: Option<TabId>,
+    /// The tab shown last, to notice when the user leaves it.
+    shown: Option<TabId>,
+    /// Memory of all of Aero's processes, as of the last look.
+    pub memory: u64,
     /// The page, not the shell, has the keyboard.
     page_focus: bool,
     /// `false` with `--open-urls`: such a run leaves the saved session alone.
@@ -120,7 +133,10 @@ pub enum Message {
     TogglePanel(Panel),
     ClosePanel,
     SetLayout(TabLayout),
+    SetSleepMinutes(u32),
+    SetMemoryLimit(u32),
     Tick,
+    SleepTick,
     CloseRequested,
     FinishClose,
 }
@@ -182,7 +198,7 @@ impl Aero {
         if tabs.active().is_none() {
             tabs.open(None, true);
         }
-        let views = tabs.iter().map(|t| (t.id, TabView::default())).collect();
+        let views = tabs.iter().map(|t| (t.id, TabView::opened())).collect();
         let me = Aero {
             engine,
             store,
@@ -204,6 +220,8 @@ impl Aero {
             suggestions: Vec::new(),
             suggestion: None,
             drag: None,
+            shown: None,
+            memory: 0,
             page_focus: false,
             keep_session,
             session_dirty: false,
@@ -217,6 +235,7 @@ impl Aero {
         Subscription::batch([
             Subscription::run(engine_events),
             iced::time::every(Duration::from_secs(10)).map(|_| Message::Tick),
+            iced::time::every(Duration::from_secs(30)).map(|_| Message::SleepTick),
             window::close_requests().map(|_| Message::CloseRequested),
             event::listen_with(|e, _, _| match e {
                 iced::Event::Window(window::Event::Resized(s)) => Some(Message::Resized(s)),
@@ -371,6 +390,11 @@ impl Aero {
 
     fn show_active(&mut self) -> Task<Message> {
         let Some(tab) = self.tabs.active().cloned() else { return Task::none() };
+        if let Some(before) = self.shown.replace(tab.id).filter(|id| *id != tab.id)
+            && let Some(v) = self.views.get_mut(&before)
+        {
+            v.left = Some(Instant::now());
+        }
         self.address = tab.url.clone();
         self.editing = false;
         self.panel = None;
@@ -396,7 +420,7 @@ impl Aero {
     fn open_tab(&mut self, url: Option<String>, foreground: bool) -> Task<Message> {
         let id = self.tabs.open(url, foreground);
         self.session_dirty = true;
-        self.views.insert(id, TabView::default());
+        self.views.insert(id, TabView::opened());
         if foreground {
             self.show_active()
         } else {
@@ -410,22 +434,58 @@ impl Aero {
         }
     }
 
+    /// A loaded tab goes once its page has closed: the page may ask to stay.
     fn close_tab(&mut self, id: TabId) -> Task<Message> {
-        if self.created.remove(&id) {
+        if self.created.contains(&id) {
             self.engine.close_tab(id);
+            return if self.panel.is_some() { self.handle(Message::ClosePanel) } else { Task::none() };
         }
+        self.remove_tab(id)
+    }
+
+    fn remove_tab(&mut self, id: TabId) -> Task<Message> {
         self.views.remove(&id);
+        let was_active = self.active_id() == Some(id);
         if self.tabs.close(id).is_none() {
             // Closing the last tab leaves a fresh new-tab page, like the design.
             return self.open_tab(None, true);
         }
-        self.show_active()
+        if was_active {
+            return self.show_active();
+        }
+        // The page in front and a half-typed address stay as they are.
+        self.session_dirty = true;
+        self.handle(Message::ClosePanel)
+    }
+
+    /// Lets tabs the user has not looked at for a while give their memory back.
+    fn sleep_unused_tabs(&mut self) {
+        self.memory = process_tree_private_bytes(std::process::id());
+        let (now, active) = (Instant::now(), self.active_id());
+        let activity: Vec<TabActivity> = self
+            .tabs
+            .iter()
+            .map(|t| TabActivity {
+                id: t.id,
+                last_active: *self.views.entry(t.id).or_default().left.get_or_insert(now),
+                is_active: Some(t.id) == active,
+                pinned: t.pinned,
+                sleeping: !self.created.contains(&t.id),
+            })
+            .collect();
+        for id in tabs_to_sleep(&activity, now, self.memory, &self.settings.sleep_policy()) {
+            // A tab the engine finds in use goes to the back of the queue.
+            if let Some(v) = self.views.get_mut(&id) {
+                v.left = Some(now);
+            }
+            self.engine.sleep_tab(id);
+        }
     }
 
     fn reopen_tab(&mut self) -> Task<Message> {
         match self.tabs.reopen_closed() {
             Some(id) => {
-                self.views.insert(id, TabView::default());
+                self.views.insert(id, TabView::opened());
                 self.show_active()
             }
             None => Task::none(),
@@ -554,6 +614,10 @@ impl Aero {
             Message::GotHwnd(h) => {
                 self.hwnd = Some(h);
                 allow_child_views(h);
+                let live = self.tabs.iter().filter(|t| t.state == TabState::Live && Some(t.id) != self.active_id());
+                for t in live.cloned().collect::<Vec<_>>() {
+                    self.ensure_view(t.id, &t.url);
+                }
                 return self.show_active();
             }
             Message::Scale(s) => {
@@ -673,6 +737,9 @@ impl Aero {
             }
             Message::TogglePanel(p) => {
                 self.panel = if self.panel == Some(p) { None } else { Some(p) };
+                if self.panel == Some(Panel::Menu) {
+                    self.memory = process_tree_private_bytes(std::process::id());
+                }
                 self.close_suggestions();
                 self.sync_views();
             }
@@ -686,7 +753,16 @@ impl Aero {
                 self.panel = None;
                 self.sync_views();
             }
+            Message::SetSleepMinutes(m) => {
+                self.settings.sleep_minutes = m;
+                self.settings.save(&self.store);
+            }
+            Message::SetMemoryLimit(mb) => {
+                self.settings.memory_mb = mb;
+                self.settings.save(&self.store);
+            }
             Message::Tick => self.clock = clock_text(),
+            Message::SleepTick => self.sleep_unused_tabs(),
             Message::CloseRequested => {
                 // Release every CEF browser before the window goes away. The
                 // event loop must keep running meanwhile: destroying a CEF
@@ -799,7 +875,25 @@ impl Aero {
                 return self.open_tab(Some(url), foreground);
             }
             EngineEvent::Closed { tab } => {
+                let known = self.created.remove(&tab);
+                if known && !self.closing {
+                    return self.remove_tab(tab);
+                }
+                return self.finish_if_closed();
+            }
+            EngineEvent::Slept { tab } => {
                 self.created.remove(&tab);
+                if let Some(v) = self.views.get_mut(&tab) {
+                    let (visited, left) = (std::mem::take(&mut v.visited), v.left);
+                    *v = TabView { visited, left, ..Default::default() };
+                }
+                if let Some(t) = self.tabs.get_mut(tab) {
+                    t.state = TabState::Sleeping;
+                }
+                if !self.closing && Some(tab) == self.active_id() {
+                    // The user came back while it was closing.
+                    return self.show_active();
+                }
                 return self.finish_if_closed();
             }
             EngineEvent::PopupClosed => return self.finish_if_closed(),

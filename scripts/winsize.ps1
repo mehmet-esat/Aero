@@ -20,4 +20,5 @@ public static class Z {
 "@
 [Z]::SetProcessDPIAware() | Out-Null
 $h = (Get-Process -Id $ProcessId).MainWindowHandle
+if ($h -eq 0) { 'no window'; return }  # a null handle would list the whole desktop
 [Z]::D($h); [Z]::Kids($h)

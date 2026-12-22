@@ -30,7 +30,13 @@ fn main() {
         }
     };
     let result = app::run(engine.clone(), events, profile, cli.open_urls);
-    engine.shutdown();
+    if engine.live_count() == 0 {
+        engine.shutdown();
+    } else {
+        // CEF's shutdown would wait forever for a page that did not close.
+        eprintln!("Aero: bir sayfa kapanmadı, süreç sonlandırılıyor");
+        std::process::exit(0);
+    }
     if let Err(e) = result {
         eprintln!("Aero penceresi hata verdi: {e}");
         std::process::exit(1);

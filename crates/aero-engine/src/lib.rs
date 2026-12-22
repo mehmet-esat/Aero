@@ -6,8 +6,11 @@
 
 mod client;
 mod input;
+mod memory;
+mod page_use;
 mod request;
 mod runtime;
 mod ui_task;
 
+pub use memory::process_tree_private_bytes;
 pub use runtime::{CefEngine, init, run_subprocess_if_needed};

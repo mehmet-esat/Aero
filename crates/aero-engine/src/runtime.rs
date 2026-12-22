@@ -1,6 +1,7 @@
 //! CEF process bootstrap, initialization, shutdown and the `Engine` commands.
 
 use crate::client::{AeroClient, Pending, Shared};
+use crate::page_use::{AeroRenderer, sleep_if_unused};
 use crate::ui_task::on_ui;
 use aero_core::engine::{Engine, EngineEvent, ViewShape};
 use aero_core::filter::RequestFilter;
@@ -9,6 +10,7 @@ use aero_core::ids::TabId;
 use cef::*;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::HWND;
@@ -54,10 +56,20 @@ wrap_app! {
             let Some(cl) = command_line else { return };
             // Keeps Chromium from creating its own spare renderer ahead of time.
             cl.append_switch(Some(&CefString::from("disable-spare-renderer")));
+            // From the fifth on, tabs of the same site share a process; different
+            // sites never do. Saves about 14 % with eight tabs (docs/notes/memory.md).
+            cl.append_switch_with_value(
+                Some(&CefString::from("renderer-process-limit")),
+                Some(&CefString::from("4")),
+            );
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(AeroBrowserProcess::new(self.ready.clone()))
+        }
+
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(AeroRenderer::new())
         }
     }
 }
@@ -95,6 +107,9 @@ pub fn init(profile_dir: &Path) -> Result<(CefEngine, Receiver<EngineEvent>), St
         no_sandbox: 1,
         multi_threaded_message_loop: 1,
         persist_session_cookies: 1,
+        // Chromium's own dialogs and menus, and the language sites are asked for.
+        locale: CefString::from("tr"),
+        accept_language_list: CefString::from("tr-TR,tr,en-US,en"),
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
         cache_path: CefString::from(root.join("Default").to_string_lossy().as_ref()),
         log_file: CefString::from(profile_dir.join("cef.log").to_string_lossy().as_ref()),
@@ -218,6 +233,7 @@ impl CefEngine {
     /// Asks every tab to close (forced, no `beforeunload`), without waiting.
     /// Each tab reports `EngineEvent::Closed` when CEF has released it.
     pub fn close_all(&self) {
+        self.shared.quitting.store(true, Ordering::Relaxed);
         let shared = self.shared.clone();
         on_ui(move || {
             for b in shared.all_browsers() {
@@ -305,6 +321,9 @@ impl Engine for CefEngine {
     }
 
     fn set_visible(&self, tab: TabId, visible: bool) {
+        if visible {
+            self.shared.page_use(tab, |u| u.keep_awake());
+        }
         if self.shared.browser(tab).is_none()
             && let Ok(mut t) = self.shared.tabs.lock()
             && let Some(p) = t.pending.get_mut(&tab)
@@ -316,11 +335,24 @@ impl Engine for CefEngine {
     }
 
     fn close_tab(&self, tab: TabId) {
-        self.with_browser(tab, |b| {
+        if self.shared.browser(tab).is_none()
+            && let Ok(mut t) = self.shared.tabs.lock()
+            && let Some(p) = t.pending.get_mut(&tab)
+        {
+            p.close = true;
+            return;
+        }
+        let again = self.shared.page_use(tab, |u| std::mem::replace(&mut u.closing, true));
+        self.with_browser(tab, move |b| {
             if let Some(h) = b.host() {
-                h.close_browser(0);
+                h.close_browser(again as i32);
             }
         });
+    }
+
+    fn sleep_tab(&self, tab: TabId) {
+        let shared = self.shared.clone();
+        self.with_browser(tab, move |b| sleep_if_unused(shared, tab, b));
     }
 
     fn find(&self, tab: TabId, text: &str, forward: bool) {

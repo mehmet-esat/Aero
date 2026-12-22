@@ -48,7 +48,10 @@ pub enum EngineEvent {
     PageFocused { tab: TabId },
     /// Requests the filter has blocked on the tab's current page so far.
     Blocked { tab: TabId, count: u32 },
+    /// The view is gone: the tab was closed, by the user or by its page.
     Closed { tab: TabId },
+    /// The view is gone after [`Engine::sleep_tab`]; the tab itself stays.
+    Slept { tab: TabId },
     PopupClosed,
 }
 
@@ -65,7 +68,12 @@ pub trait Engine: Send + Sync {
     fn stop(&self, tab: TabId);
     fn set_bounds(&self, tab: TabId, rect: PhysRect);
     fn set_visible(&self, tab: TabId, visible: bool);
+    /// Closes the tab's view, then reports `Closed`. The page may first ask the
+    /// user to stay; a second call forces a page that does not react.
     fn close_tab(&self, tab: TabId);
+    /// Releases the tab's view to save memory, then reports `Slept`. Does
+    /// nothing if its page is in use: sound, camera, unsaved input.
+    fn sleep_tab(&self, tab: TabId);
     fn find(&self, tab: TabId, text: &str, forward: bool);
     fn stop_find(&self, tab: TabId);
     fn set_zoom(&self, tab: TabId, level: f64);

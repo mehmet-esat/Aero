@@ -7,4 +7,5 @@ pub mod ids;
 pub mod omnibox;
 pub mod popup;
 pub mod shortcuts;
+pub mod sleep;
 pub mod tabs;

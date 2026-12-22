@@ -23,8 +23,7 @@ pub fn on_ui(f: impl FnOnce() + Send + 'static) {
         f();
         return;
     }
-    let mut task = UiJob::new(Arc::new(Mutex::new(Some(Box::new(f)))));
-    post_task(ThreadId::UI, Some(&mut task));
+    post_ui(f);
 }
 
 /// Always posts `f` to the CEF UI thread, even when already on it, so it runs
@@ -32,4 +31,10 @@ pub fn on_ui(f: impl FnOnce() + Send + 'static) {
 pub fn post_ui(f: impl FnOnce() + Send + 'static) {
     let mut task = UiJob::new(Arc::new(Mutex::new(Some(Box::new(f)))));
     post_task(ThreadId::UI, Some(&mut task));
+}
+
+/// Posts `f` to the CEF UI thread to run after `ms` milliseconds.
+pub fn post_ui_after(ms: i64, f: impl FnOnce() + Send + 'static) {
+    let mut task = UiJob::new(Arc::new(Mutex::new(Some(Box::new(f)))));
+    post_delayed_task(ThreadId::UI, Some(&mut task), ms);
 }
