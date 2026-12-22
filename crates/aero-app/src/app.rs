@@ -2,8 +2,10 @@
 
 use crate::adfilter::AdFilter;
 use crate::downloads::{self, Downloads};
+use crate::home::{self, Home};
 use crate::permissions::{Choice, Permissions};
 use crate::settings::{Backdrop, SearchEngine, Settings, TabLayout};
+use crate::wallpaper::{self, Picture};
 use crate::{theme, view};
 use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, ViewShape};
 use aero_core::filter::site_of;
@@ -31,6 +33,10 @@ pub const NEWTAB_SEARCH_ID: &str = "newtab-search";
 pub const FIND_ID: &str = "find";
 pub const HISTORY_ID: &str = "history";
 const MAX_SUGGESTIONS: usize = 6;
+/// Settings key prefixes: sites the user put on the new-tab page (address and
+/// name) and took off it.
+const HOME_PIN: &str = "home.pin.";
+const HOME_HIDE: &str = "home.hide.";
 const MAX_HISTORY: usize = 100;
 /// Settings key prefix; the rest of the key is the site.
 const ADBLOCK_OFF: &str = "adblock.disabled.";
@@ -67,7 +73,7 @@ impl TabView {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Panel {
     Menu,
     Personalize,
@@ -80,6 +86,8 @@ pub enum Panel {
     History,
     /// Actions for one bookmark (right click).
     Bookmark(i64),
+    /// Actions for one site on the new-tab page, by address.
+    HomeSite(String),
     /// Closing would cut off downloads.
     Quit,
 }
@@ -109,8 +117,14 @@ pub struct Aero {
     pub address: String,
     pub editing: bool,
     pub newtab_query: String,
+    pub home: Home,
+    pub own_picture: Option<Picture>,
+    pub picture_error: Option<String>,
+    /// The address being typed for a new site on the new-tab page.
+    pub site_input: String,
     pub panel: Option<Panel>,
     pub clock: String,
+    pub date: String,
     closing: bool,
     pub suggestions: Vec<HistoryEntry>,
     pub suggestion: Option<usize>,
@@ -163,6 +177,8 @@ pub enum Message {
     AddressSubmit,
     NewTabInput(String),
     NewTabSubmit,
+    /// Opens the typed text, whatever is picked in the list below it.
+    NewTabTyped,
     Open(String),
     Back,
     Forward,
@@ -192,6 +208,17 @@ pub enum Message {
     SetRestore(bool),
     SetAdblock(bool),
     SetBackdrop(Backdrop),
+    SetDim(u8),
+    SetAccent(Option<String>),
+    PickPicture,
+    /// `None`: the dialog was closed without a choice.
+    PicturePicked(Option<Result<Picture, String>>),
+    SetHomeSites(bool),
+    SetHomeRecent(bool),
+    SiteInput(String),
+    SiteAdd,
+    PinSite(String, String),
+    HideSite(String),
     SetClock(bool),
     ChooseDefaultBrowser,
     HistoryInput(String),
@@ -239,7 +266,7 @@ pub fn run(
         .title(|_: &Aero| "Aero".to_string())
         .subscription(Aero::subscription)
         .theme(|_: &Aero| iced::Theme::Dark)
-        .style(|_, _| iced::theme::Style { background_color: theme::WINDOW_BG, text_color: iced::Color::WHITE })
+        .style(|_, _| iced::theme::Style { background_color: theme::window_bg(), text_color: iced::Color::WHITE })
         .default_font(iced::Font::with_name("Segoe UI"))
         .window(window::Settings {
             size: Size::new(1280.0, 820.0),
@@ -298,7 +325,8 @@ impl Aero {
             tabs.open(None, true);
         }
         let views = tabs.iter().map(|t| (t.id, TabView::opened())).collect();
-        let me = Aero {
+        let own_picture = wallpaper::load(&profile);
+        let mut me = Aero {
             engine,
             store,
             filter,
@@ -313,8 +341,13 @@ impl Aero {
             address: String::new(),
             editing: false,
             newtab_query: String::new(),
+            home: Home::default(),
+            own_picture,
+            picture_error: None,
+            site_input: String::new(),
             panel: None,
             clock: clock_text(),
+            date: date_text(),
             closing: false,
             suggestions: Vec::new(),
             suggestion: None,
@@ -341,6 +374,8 @@ impl Aero {
             session_dirty: false,
             session_save_pending: false,
         };
+        me.apply_theme();
+        me.load_home();
         let open = window::oldest().and_then(|id| Task::done(Message::WindowOpened(id)));
         (me, open)
     }
@@ -593,6 +628,10 @@ impl Aero {
             return window;
         }
         self.focus_shell();
+        if tab.state == TabState::NewTab {
+            self.newtab_query.clear();
+            self.load_home();
+        }
         if tab.state == TabState::NewTab { window.chain(operation::focus(NEWTAB_SEARCH_ID)) } else { window }
     }
 
@@ -716,6 +755,43 @@ impl Aero {
             raise(h);
         }
         Task::batch(tasks)
+    }
+
+    fn apply_theme(&self) {
+        let named = self.settings.accent.as_ref().and_then(|a| theme::ACCENTS.iter().find(|(n, _)| n == a));
+        theme::set_accent(match (named, self.settings.backdrop, &self.own_picture) {
+            (Some((_, hex)), ..) => *hex,
+            (None, Backdrop::Own, Some(p)) => p.accent,
+            (None, b, _) => b.accent(),
+        });
+    }
+
+    /// Reads what the new-tab page lists.
+    fn load_home(&mut self) {
+        let pins = self.store.settings_with_prefix(HOME_PIN).unwrap_or_default();
+        let hidden = self.store.settings_with_prefix(HOME_HIDE).unwrap_or_default();
+        let top = self.store.most_visited(300).unwrap_or_default();
+        let open: HashSet<&str> = self.tabs.iter().map(|t| t.url.as_str()).collect();
+        let mut recent = self.store.recent(40).unwrap_or_default();
+        let mut titles = HashSet::new();
+        recent.retain(|e| home::is_inner(&e.url) && !open.contains(e.url.as_str()) && titles.insert(e.title.clone()));
+        recent.truncate(home::MAX_PAGES);
+        self.home = Home {
+            sites: home::sites(&pins, &hidden.into_iter().map(|(site, _)| site).collect(), &top),
+            recent,
+            ..Default::default()
+        };
+    }
+
+    /// Keeps a setting that has no field in `Settings`.
+    fn keep(&self, key: &str, value: Option<&str>) {
+        let done = match value {
+            Some(v) => self.store.set_setting(key, v),
+            None => self.store.remove_setting(key),
+        };
+        if let Err(e) = done {
+            eprintln!("settings: {e}");
+        }
     }
 
     fn load_history(&mut self) {
@@ -993,10 +1069,16 @@ impl Aero {
                 self.sync_views();
             }
             Message::MoveSuggestion(step) => {
+                let on_home = !self.editing && self.tabs.active().is_some_and(|t| t.state == TabState::NewTab);
+                let (list, pick) = if on_home {
+                    (self.home.found.len(), &mut self.home.pick)
+                } else {
+                    (self.suggestions.len(), &mut self.suggestion)
+                };
                 // One extra stop, with nothing selected: the typed text itself.
-                let n = self.suggestions.len() as isize + 1;
-                let at = self.suggestion.map_or(0, |i| i as isize + 1);
-                self.suggestion = ((at + step).rem_euclid(n) as usize).checked_sub(1);
+                let n = list as isize + 1;
+                let at = pick.map_or(0, |i| i as isize + 1);
+                *pick = ((at + step).rem_euclid(n) as usize).checked_sub(1);
             }
             Message::OpenSuggestion(i) => {
                 if let Some(e) = self.suggestions.get(i) {
@@ -1010,8 +1092,18 @@ impl Aero {
                 let typed = self.address.clone();
                 return self.go(&typed);
             }
-            Message::NewTabInput(s) => self.newtab_query = s,
+            Message::NewTabInput(s) => {
+                self.home.found = self.store.suggest(&s, home::MAX_PAGES).unwrap_or_default();
+                self.home.pick = None;
+                self.newtab_query = s;
+            }
             Message::NewTabSubmit => {
+                if let Some(e) = self.home.pick.and_then(|i| self.home.found.get(i)) {
+                    return self.navigate_active(e.url.clone());
+                }
+                return self.handle(Message::NewTabTyped);
+            }
+            Message::NewTabTyped => {
                 let q = std::mem::take(&mut self.newtab_query);
                 return self.go(&q);
             }
@@ -1094,7 +1186,9 @@ impl Aero {
                 self.save_session();
             }
             Message::TogglePanel(p) => {
-                self.panel = if self.panel == Some(p) { None } else { Some(p) };
+                let downloads = p == Panel::Downloads;
+                self.panel = if self.panel.as_ref() == Some(&p) { None } else { Some(p) };
+                self.picture_error = None;
                 if self.panel == Some(Panel::Menu) {
                     self.memory = process_tree_private_bytes(std::process::id());
                 }
@@ -1103,7 +1197,7 @@ impl Aero {
                     self.load_history();
                     self.focus_shell();
                 }
-                if p == Panel::Downloads {
+                if downloads {
                     self.downloads.unseen = false;
                 }
                 self.close_suggestions();
@@ -1150,6 +1244,66 @@ impl Aero {
             Message::SetBackdrop(b) => {
                 self.settings.backdrop = b;
                 self.settings.save(&self.store);
+                self.apply_theme();
+            }
+            Message::SetDim(d) => {
+                self.settings.dim = d;
+                self.settings.save(&self.store);
+            }
+            Message::SetAccent(name) => {
+                self.settings.accent = name;
+                self.settings.save(&self.store);
+                self.apply_theme();
+            }
+            Message::PickPicture => {
+                let profile = self.profile.clone();
+                let (done, picked) = iced::futures::channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    let _ = done.send(wallpaper::choose().map(|f| wallpaper::import(&f, &profile)));
+                });
+                return Task::perform(picked, |r| Message::PicturePicked(r.ok().flatten()));
+            }
+            Message::PicturePicked(None) => {}
+            Message::PicturePicked(Some(Err(e))) => self.picture_error = Some(e),
+            Message::PicturePicked(Some(Ok(p))) => {
+                self.own_picture = Some(p);
+                self.picture_error = None;
+                return self.handle(Message::SetBackdrop(Backdrop::Own));
+            }
+            Message::SetHomeSites(on) => {
+                self.settings.home_sites = on;
+                self.settings.save(&self.store);
+            }
+            Message::SetHomeRecent(on) => {
+                self.settings.home_recent = on;
+                self.settings.save(&self.store);
+            }
+            Message::SiteInput(s) => self.site_input = s,
+            Message::SiteAdd => {
+                // A plain word is not a search here but a site: "eksisozluk" is not enough to know which.
+                if let Some(Resolved::Url(url)) = resolve(&self.site_input, self.settings.search.template()) {
+                    self.site_input.clear();
+                    let top = self.store.most_visited(300).unwrap_or_default();
+                    let site = site_of(&url).unwrap_or_default();
+                    let titles = top.iter().filter(|e| site_of(&e.url).as_deref() == Some(&site)).map(|e| e.title.as_str());
+                    let name = home::site_name(&site, titles);
+                    self.keep(&format!("{HOME_HIDE}{site}"), None);
+                    self.keep(&format!("{HOME_PIN}{url}"), Some(&name));
+                    self.load_home();
+                }
+            }
+            Message::PinSite(url, name) => {
+                self.keep(&format!("{HOME_PIN}{url}"), Some(&name));
+                self.load_home();
+                return self.handle(Message::ClosePanel);
+            }
+            Message::HideSite(url) => {
+                self.keep(&format!("{HOME_PIN}{url}"), None);
+                if let Some(site) = site_of(&url) {
+                    self.keep(&format!("{HOME_HIDE}{site}"), Some("1"));
+                }
+                self.load_home();
+                return self.handle(Message::ClosePanel);
             }
             Message::SetClock(on) => {
                 self.settings.clock = on;
@@ -1227,7 +1381,10 @@ impl Aero {
                 self.panel = None;
                 return self.quit();
             }
-            Message::Tick => self.clock = clock_text(),
+            Message::Tick => {
+                self.clock = clock_text();
+                self.date = date_text();
+            }
             Message::SleepTick => self.sleep_unused_tabs(),
             Message::CloseRequested => {
                 if self.downloads.running() > 0 && !self.closing {
@@ -1582,6 +1739,16 @@ fn engine_events() -> impl iced::futures::Stream<Item = Message> {
         }
         std::future::pending::<()>().await;
     })
+}
+
+fn date_text() -> String {
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    const DAYS: [&str; 7] = ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"];
+    const MONTHS: [&str; 12] =
+        ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+    let mut t = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut t) };
+    format!("{} {} {}", t.wDay, MONTHS[(t.wMonth as usize + 11) % 12], DAYS[t.wDayOfWeek as usize % 7])
 }
 
 fn clock_text() -> String {

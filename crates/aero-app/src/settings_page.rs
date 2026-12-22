@@ -1,8 +1,8 @@
 //! `aero://settings`, drawn by the shell so that it costs no renderer process.
 
-use crate::app::{Aero, Message};
+use crate::app::{Aero, Message, Panel};
 use crate::permissions;
-use crate::settings::{Backdrop, MEMORY_CHOICES, SLEEP_CHOICES, SearchEngine, TabLayout};
+use crate::settings::{MEMORY_CHOICES, SLEEP_CHOICES, SearchEngine, TabLayout};
 use crate::theme;
 use crate::view::{El, SEMIBOLD, btn_style, note};
 use iced::widget::{button, column, container, row, scrollable, text};
@@ -24,8 +24,6 @@ pub fn view(s: &Aero) -> El<'_> {
     let layout = [("Üstte", TabLayout::Top), ("Solda", TabLayout::Left)]
         .map(|(label, l)| (label, st.tab_layout == l, Message::SetLayout(l)));
 
-    let backdrop = Backdrop::ALL.map(|b| (b.name(), st.backdrop == b, Message::SetBackdrop(b)));
-
     let off_sites = s.filter.off_sites();
     let mut blocking = column![item(
         "Reklam ve izleyicileri engelle",
@@ -46,7 +44,7 @@ pub fn view(s: &Aero) -> El<'_> {
         asked = asked.push(note("Hiçbir site için kayıtlı karar yok. Siteler izin istediğinde sorulur."));
     }
     for (kind, origin, yes) in &s.permissions.saved {
-        let state = if *yes { ("İzin verildi", theme::ACCENT) } else { ("Engellendi", theme::DENIED_TEXT) };
+        let state = if *yes { ("İzin verildi", theme::accent()) } else { ("Engellendi", theme::DENIED_TEXT) };
         let label = format!("{origin}  ·  {}", permissions::label(*kind));
         asked = asked.push(entry(label, Some(state), "Sil", Message::ForgetPermission(*kind, origin.clone())));
     }
@@ -64,7 +62,11 @@ pub fn view(s: &Aero) -> El<'_> {
             ),
         ].spacing(18)),
         section("Görünüm", column![
-            item("Yeni sekme arka planı", "", chips(backdrop)),
+            item(
+                "Ana sayfa ve renkler",
+                "Duvar kâğıdı, renk teması ve ana sayfada görünenler.",
+                chips([("Kişiselleştir", false, Message::TogglePanel(Panel::Personalize))]),
+            ),
             item("Sekme çubuğu", "", chips(layout)),
             item("Saat", "Sekmeler üstteyken sağ köşede durur.", on_off(st.clock, Message::SetClock)),
         ].spacing(18)),
@@ -95,7 +97,7 @@ fn section<'a>(title: &'a str, content: impl Into<El<'a>>) -> El<'a> {
         .width(Length::Fill)
         .padding(20)
         .style(|_| container::Style {
-            background: Some(Background::Color(theme::SUGGEST_BG)),
+            background: Some(Background::Color(theme::suggest_bg())),
             border: Border { radius: 16.0.into(), width: 1.0, color: theme::HAIRLINE },
             ..Default::default()
         })
@@ -124,7 +126,7 @@ fn entry<'a>(label: String, state: Option<(&'a str, Color)>, action: &'a str, on
     .into()
 }
 
-fn chips<'a, T: text::IntoFragment<'a>>(all: impl IntoIterator<Item = (T, bool, Message)>) -> El<'a> {
+pub fn chips<'a, T: text::IntoFragment<'a>>(all: impl IntoIterator<Item = (T, bool, Message)>) -> El<'a> {
     row(all.into_iter().map(|(label, on, msg)| chip(label, on, msg))).spacing(6).into()
 }
 
@@ -139,5 +141,5 @@ fn chip<'a>(label: impl text::IntoFragment<'a>, on: bool, msg: Message) -> El<'a
             })
             .into();
     }
-    button(text(label).size(13).color(theme::GO_TEXT)).padding([7, 12]).on_press(msg).style(btn_style(Some(theme::GO_BG))).into()
+    button(text(label).size(13).color(theme::go_text())).padding([7, 12]).on_press(msg).style(btn_style(Some(theme::go_bg()))).into()
 }

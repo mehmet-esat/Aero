@@ -46,7 +46,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aero-adblock"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "adblock",
  "aero-core",
@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "aero-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aero-adblock",
  "aero-core",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "aero-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "psl",
  "url",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "aero-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aero-core",
  "cef",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "aero-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rusqlite",
 ]
@@ -1575,6 +1575,7 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png 0.18.1",

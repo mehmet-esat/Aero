@@ -12,11 +12,12 @@ $makensis = @((Get-Command makensis -ErrorAction SilentlyContinue).Source, "${en
   Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $makensis) { throw 'makensis.exe not found: install NSIS 3 (https://nsis.sourceforge.io)' }
 
-$stage = "$root\dist\Aero-$version"
+# Outside dist: there the installer is the only thing to start.
+$stage = "$target\package\Aero"
 $out = "$root\dist\Aero-Setup-$version.exe"
 if (Test-Path $out) { Remove-Item $out }  # fails while another run still writes it
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-New-Item -ItemType Directory "$stage\locales" -Force | Out-Null
+New-Item -ItemType Directory "$stage\locales", "$root\dist" -Force | Out-Null
 $files = 'aero.exe', 'aero.dll', 'libcef.dll', 'chrome_elf.dll', 'd3dcompiler_47.dll', 'dxcompiler.dll', 'vk_swiftshader.dll',
   'vk_swiftshader_icd.json', 'vulkan-1.dll', 'icudtl.dat', 'v8_context_snapshot.bin', 'resources.pak', 'chrome_100_percent.pak', 'chrome_200_percent.pak'
 foreach ($f in $files) { Copy-Item "$from\$f" $stage }

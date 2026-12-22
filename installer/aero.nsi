@@ -57,7 +57,9 @@ Section
   SetOutPath "$INSTDIR"
   File /r "${STAGE}\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  CreateShortcut "$SMPROGRAMS\Aero.lnk" "$INSTDIR\aero.exe"
+  ; The Start menu entry is what Windows search finds.
+  CreateShortcut "$SMPROGRAMS\Aero.lnk" "$INSTDIR\aero.exe" "" "$INSTDIR\aero.exe" 0 SW_SHOWNORMAL "" "Web tarayıcısı"
+  CreateShortcut "$DESKTOP\Aero.lnk" "$INSTDIR\aero.exe"
 
   ; What a page or a link opens with. See `Cli::from_env` for the switch.
   WriteRegStr HKCU "Software\Classes\${PROGID}" "" "Aero HTML Belgesi"
@@ -105,6 +107,7 @@ Section Uninstall
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Aero.lnk"
+  Delete "$DESKTOP\Aero.lnk"
   DeleteRegKey HKCU "Software\Classes\${PROGID}"
   DeleteRegValue HKCU "Software\Classes\.html\OpenWithProgids" "${PROGID}"
   DeleteRegValue HKCU "Software\Classes\.htm\OpenWithProgids" "${PROGID}"

@@ -1,9 +1,9 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
-use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, NEWTAB_SEARCH_ID, Panel};
+use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, Panel};
 use crate::permissions::{self, Choice};
-use crate::settings::{Backdrop, TabLayout};
-use crate::{downloads, icons, settings_page, theme};
+use crate::settings::TabLayout;
+use crate::{downloads, home, icons, settings_page, theme};
 use aero_core::engine::{Download, DownloadState};
 use aero_core::shortcuts::Shortcut;
 use aero_core::tabs::{Tab, TabState};
@@ -11,7 +11,7 @@ use iced::widget::svg::Handle;
 use iced::widget::{
     Space, button, column, container, hover, image, mouse_area, opaque, progress_bar, row, scrollable, space, stack, svg, text, text_input,
 };
-use iced::{Alignment, Background, Border, Color, ContentFit, Element, Font, Length, Padding, Shadow, font};
+use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Shadow, font};
 
 pub type El<'a> = Element<'a, Message>;
 
@@ -25,8 +25,10 @@ pub fn view(s: &Aero) -> El<'_> {
         TabLayout::Top => column![tab_strip(s), nav_bar(s), bars(s), page].into(),
         TabLayout::Left => row![rail(s), column![nav_bar(s), bars(s), page]].into(),
     };
-    let over = match s.panel {
-        Some(p) => Some(modal(panel(s, p))),
+    let over = match &s.panel {
+        // At the side, with the page left bright: it shows each choice at once.
+        Some(Panel::Personalize) => Some(beside(panel(s, Panel::Personalize))),
+        Some(p) => Some(modal(panel(s, p.clone()))),
         None => fullscreen_hint(s).or_else(|| suggestions(s)),
     };
     // Always a stack: a different root widget would reset the state of every
@@ -36,7 +38,7 @@ pub fn view(s: &Aero) -> El<'_> {
 
 // ---------- small building blocks ----------
 
-fn icon<'a>(h: Handle, size: f32, color: Color) -> El<'a> {
+pub fn icon<'a>(h: Handle, size: f32, color: Color) -> El<'a> {
     // The software renderer ignores the colour's own alpha.
     svg(h)
         .width(size)
@@ -75,8 +77,8 @@ fn icon_btn_color<'a>(h: Handle, on: Message, color: Color) -> El<'a> {
 
 /// The accented button of a question, and next to it the plain ones.
 fn action<'a>(label: &'a str, main: bool, on: Message) -> El<'a> {
-    let color = if main { theme::GO_TEXT } else { Color::WHITE };
-    let bg = if main { theme::GO_BG } else { theme::HOVER };
+    let color = if main { theme::go_text() } else { Color::WHITE };
+    let bg = if main { theme::go_bg() } else { theme::HOVER };
     button(text(label).size(13).color(color)).padding([7, 12]).on_press(on).style(btn_style(Some(bg))).into()
 }
 
@@ -120,14 +122,14 @@ fn field<'a>(s: &Aero, input: text_input::TextInput<'a, Message>, over: impl Int
     let page_focus = s.page_focus;
     let input = input.style(move |_, status| {
         let focused = !page_focus && matches!(status, text_input::Status::Focused { .. });
-        let (width, color) = if focused { (2.0, theme::ACCENT) } else { (1.0, look.border) };
+        let (width, color) = if focused { (2.0, theme::accent()) } else { (1.0, look.border) };
         text_input::Style {
             background: Background::Color(look.bg),
             border: Border { radius: look.radius.into(), width, color },
             icon: theme::NAV_TEXT,
             placeholder: look.placeholder,
             value: Color::WHITE,
-            selection: Color { a: 0.35, ..theme::ACCENT },
+            selection: Color { a: 0.35, ..theme::accent() },
         }
     });
     stack![input, container(over).width(Length::Fill).center_y(Length::Fill)].into()
@@ -141,8 +143,14 @@ struct Field {
     radius: f32,
 }
 
-const SMALL_FIELD: Field =
-    Field { bg: theme::ADDR_BG, border: theme::PANEL_BORDER, placeholder: theme::PLACEHOLDER, radius: 16.0 };
+/// A field inside a bar or panel.
+pub fn small_field<'a>(s: &Aero, input: text_input::TextInput<'a, Message>) -> El<'a> {
+    field(s, input, Space::new(), small_look())
+}
+
+fn small_look() -> Field {
+    Field { bg: theme::addr_bg(), border: theme::PANEL_BORDER, placeholder: theme::PLACEHOLDER, radius: 16.0 }
+}
 
 // ---------- tab strip (top layout) ----------
 
@@ -180,7 +188,7 @@ fn tab_bg(color: Color) -> impl Fn(&iced::Theme) -> container::Style {
     }
 }
 
-fn fill<'a>(w: impl Into<Length>, h: f32, color: Color) -> El<'a> {
+pub fn fill<'a>(w: impl Into<Length>, h: f32, color: Color) -> El<'a> {
     container(Space::new())
         .width(w)
         .height(h)
@@ -200,7 +208,7 @@ fn tab_strip(s: &Aero) -> El<'_> {
     let tab = |t: &Tab| -> El<'_> {
         let on = Some(t.id) == active;
         let color = tab_color(t, on);
-        let bg = tab_bg(if on { theme::TAB_ACTIVE_BG } else { Color::TRANSPARENT });
+        let bg = tab_bg(if on { theme::tab_active_bg() } else { Color::TRANSPARENT });
         let hover_bg = tab_bg(if on { Color::TRANSPARENT } else { Color { a: 0.035, ..Color::WHITE } });
         if t.pinned || tab_w < theme::TAB_ICON_ONLY_W {
             let w = if t.pinned { theme::TAB_PINNED_W } else { tab_w };
@@ -276,7 +284,7 @@ fn rail(s: &Aero) -> El<'_> {
         let on = Some(t.id) == active;
         let color = tab_color(t, on);
         let tile = |bg| container(tab_icon(s, t, color)).center(theme::RAIL_TAB).style(tab_bg(bg));
-        let base = tab_mouse(t, tile(if on { theme::TAB_ACTIVE_BG } else { Color::TRANSPARENT }));
+        let base = tab_mouse(t, tile(if on { theme::tab_active_bg() } else { Color::TRANSPARENT }));
         if on { base } else { hover(base, tile(theme::HOVER)) }
     });
     // More tabs than fit scroll with the wheel, without a scroll bar.
@@ -305,7 +313,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
     let v = s.active_view();
     let live = s.tabs.active().is_some_and(|t| t.state.is_web());
     let star = if s.active_bookmark().is_some() {
-        icon_btn_color(icons::star_full(), Message::ToggleBookmark, theme::ACCENT)
+        icon_btn_color(icons::star_full(), Message::ToggleBookmark, theme::accent())
     } else {
         icon_btn(icons::star(), live.then_some(Message::ToggleBookmark))
     };
@@ -325,14 +333,14 @@ fn nav_bar(s: &Aero) -> El<'_> {
             .spacing(9)
             .align_y(Alignment::Center)
             .padding(Padding { right: 9.0, left: 15.0, ..Padding::ZERO }),
-        Field { bg: theme::ADDR_BG, border: theme::ADDR_BORDER, placeholder: theme::PLACEHOLDER, radius: theme::ADDR_RADIUS },
+        Field { bg: theme::addr_bg(), border: theme::ADDR_BORDER, placeholder: theme::PLACEHOLDER, radius: theme::ADDR_RADIUS },
     );
 
     let reload = if v.loading { icons::x() } else { icons::refresh() };
     let avatar = (!s.is_narrow()).then(|| {
-        let face = container(text(&s.initials).size(11).font(SEMIBOLD).color(theme::AVATAR_TEXT)).center(28).style(|_| {
+        let face = container(text(&s.initials).size(11).font(SEMIBOLD).color(theme::go_text())).center(28).style(|_| {
             container::Style {
-                background: Some(Background::Color(theme::AVATAR_BG)),
+                background: Some(Background::Color(theme::go_bg())),
                 border: Border { radius: 14.0.into(), ..Border::default() },
                 ..Default::default()
             }
@@ -364,7 +372,7 @@ fn loading_bar<'a>(loading: bool, progress: f32) -> Option<El<'a>> {
     let done = (progress.clamp(0.03, 1.0) * 1000.0) as u16;
     loading.then(|| {
         let line = row![
-            fill(Length::FillPortion(done), theme::LOADING_H, theme::ACCENT),
+            fill(Length::FillPortion(done), theme::LOADING_H, theme::accent()),
             fill(Length::FillPortion(1001 - done), theme::LOADING_H, Color::TRANSPARENT),
         ];
         let inset = theme::PAGE_PAD + theme::PAGE_RADIUS;
@@ -390,7 +398,7 @@ fn download_button(s: &Aero) -> El<'_> {
     if running > 0 {
         badged(icon_btn(icons::down(), Some(open)), running)
     } else if s.downloads.unseen {
-        icon_btn_color(icons::down(), open, theme::ACCENT)
+        icon_btn_color(icons::down(), open, theme::accent())
     } else {
         icon_btn(icons::down(), Some(open))
     }
@@ -399,9 +407,9 @@ fn download_button(s: &Aero) -> El<'_> {
 /// A toolbar button with a small number on its corner.
 fn badged<'a>(btn: El<'a>, count: usize) -> El<'a> {
     let label = if count > 99 { "99+".to_string() } else { count.to_string() };
-    let badge = container(text(label).size(9).font(SEMIBOLD).color(theme::GO_TEXT)).padding([0, 4]).style(|_| {
+    let badge = container(text(label).size(9).font(SEMIBOLD).color(theme::go_text())).padding([0, 4]).style(|_| {
         container::Style {
-            background: Some(Background::Color(theme::ACCENT)),
+            background: Some(Background::Color(theme::accent())),
             border: Border { radius: 6.0.into(), ..Border::default() },
             ..Default::default()
         }
@@ -437,7 +445,7 @@ fn suggestions(s: &Aero) -> Option<El<'_>> {
             .into()
     });
     let list = container(column(rows)).width(w).height(h).padding(theme::SUGGEST_PAD).style(|_| container::Style {
-        background: Some(Background::Color(theme::SUGGEST_BG)),
+        background: Some(Background::Color(theme::suggest_bg())),
         border: Border { radius: theme::SUGGEST_RADIUS.into(), width: 1.0, color: theme::PANEL_BORDER },
         ..Default::default()
     });
@@ -472,7 +480,7 @@ fn find_bar(s: &Aero) -> Option<El<'_>> {
         .on_submit(Message::FindSubmit)
         .size(13)
         .padding([7, 14]);
-    let field = container(field(s, input, Space::new(), SMALL_FIELD)).width(theme::FIND_W);
+    let field = container(small_field(s, input)).width(theme::FIND_W);
     let step = |forward| (f.count > 0).then_some(Message::FindStep(forward));
     Some(bar(
         row![
@@ -494,7 +502,7 @@ fn permission_bar(s: &Aero) -> Option<El<'_>> {
     let always = ask.own.then(|| action("İzin ver", true, choose(Choice::Always)));
     Some(bar(
         row![
-            icon(icons::shield(), theme::ICON, theme::ACCENT),
+            icon(icons::shield(), theme::ICON, theme::accent()),
             container(text(permissions::question(ask)).size(13).wrapping(text::Wrapping::None)).clip(true).width(Length::Fill),
             always,
             action("Bu sefer", !ask.own, choose(Choice::Once)),
@@ -511,7 +519,7 @@ fn permission_bar(s: &Aero) -> Option<El<'_>> {
 fn fullscreen_hint(s: &Aero) -> Option<El<'_>> {
     let (x, y, w, h) = s.hint_rect()?;
     let hint = container(text("Tam ekrandan çıkmak için Esc").size(14)).center_x(w).center_y(h).style(|_| container::Style {
-        background: Some(Background::Color(theme::SUGGEST_BG)),
+        background: Some(Background::Color(theme::suggest_bg())),
         border: Border { radius: theme::HINT_RADIUS.into(), width: 1.0, color: theme::PANEL_BORDER },
         ..Default::default()
     });
@@ -524,7 +532,7 @@ fn page_area(s: &Aero) -> El<'_> {
     let tab = s.tabs.active();
     let error = s.active_id().and_then(|id| s.views.get(&id)).and_then(|v| v.error.clone());
     let inner: El = match (tab.map(|t| t.state), error) {
-        (Some(TabState::NewTab), _) | (None, _) => new_tab_page(s),
+        (Some(TabState::NewTab), _) | (None, _) => home::view(s),
         (Some(TabState::Settings), _) => settings_page::view(s),
         (_, Some((url, why))) => error_page(url, why),
         _ => Space::new().width(Length::Fill).height(Length::Fill).into(),
@@ -540,178 +548,13 @@ fn page_area(s: &Aero) -> El<'_> {
             .height(Length::Fill)
             .clip(true)
             .style(|_| container::Style {
-                background: Some(Background::Color(theme::PAGE_BG)),
+                background: Some(Background::Color(theme::page_bg())),
                 border: Border { radius: theme::PAGE_RADIUS.into(), width: 1.0, color: theme::PAGE_BORDER },
                 ..Default::default()
             }),
     )
     .padding(pad)
     .into()
-}
-
-/// One handle for the whole run: `from_bytes` gives every handle a new id, and
-/// a new id means the JPEG is decoded and the page repainted on each redraw.
-fn backdrop(b: Backdrop) -> image::Handle {
-    static ALL: std::sync::LazyLock<[image::Handle; 3]> = std::sync::LazyLock::new(|| {
-        [
-            image::Handle::from_bytes(&include_bytes!("../assets/newtab-orbit.jpg")[..]),
-            image::Handle::from_bytes(&include_bytes!("../assets/newtab-copper.jpg")[..]),
-            image::Handle::from_bytes(&include_bytes!("../assets/newtab-blue.jpg")[..]),
-        ]
-    });
-    match b {
-        Backdrop::Orbit => ALL[0].clone(),
-        Backdrop::Copper => ALL[1].clone(),
-        Backdrop::BlueHour => ALL[2].clone(),
-    }
-}
-
-fn new_tab_page(s: &Aero) -> El<'_> {
-    let bg = image(backdrop(s.settings.backdrop))
-        .content_fit(ContentFit::Fill)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .border_radius(theme::PAGE_RADIUS - 1.0);
-
-    let word = (s.size.height >= theme::LOW_H).then(|| {
-        let word = row![
-            svg(icons::logo()).width(61).height(61),
-            // Drawn lettering (assets/logo/aero-word.svg), viewBox 194.0 x 44.
-            svg(icons::wordmark()).width(203).height(46),
-        ]
-        .spacing(18)
-        .align_y(Alignment::Center);
-        container(word).padding(Padding { bottom: 32.0, ..Padding::ZERO })
-    });
-
-    let go = button(icon(icons::next(), 18.0, theme::GO_TEXT))
-        .padding(8)
-        .on_press(Message::NewTabSubmit)
-        .style(|_, status| button::Style {
-            background: Some(Background::Color(if matches!(status, button::Status::Hovered) {
-                Color::WHITE
-            } else {
-                theme::GO_BG
-            })),
-            text_color: theme::GO_TEXT,
-            border: Border { radius: 12.0.into(), ..Border::default() },
-            shadow: Shadow::default(),
-            snap: true,
-        });
-    // No shadow: the software renderer paints it outside the damaged area, so it piles up on every keystroke.
-    let search = container(field(
-        s,
-        text_input("Web’de ara veya adres gir", &s.newtab_query)
-            .id(NEWTAB_SEARCH_ID)
-            .on_input(Message::NewTabInput)
-            .on_submit(Message::NewTabSubmit)
-            .size(16)
-            .padding(Padding { top: 19.0, right: 62.0, bottom: 19.0, left: 54.0 }),
-        row![icon(icons::search(), 18.0, theme::NAV_TEXT), space::horizontal(), go]
-            .align_y(Alignment::Center)
-            .padding(Padding { right: 14.0, left: 22.0, ..Padding::ZERO }),
-        Field { bg: theme::SEARCH_BG, border: theme::SEARCH_BORDER, placeholder: theme::SEARCH_PLACEHOLDER, radius: 22.0 },
-    ))
-    .max_width(630);
-
-    let links = row(icons::shortcuts().into_iter().map(|(label, url, h)| {
-        let tile = container(svg(h).width(22).height(22)).center(48).style(|_| container::Style {
-            background: Some(Background::Color(theme::TILE_BG)),
-            border: Border { radius: 16.0.into(), width: 1.0, color: theme::TILE_BORDER },
-            ..Default::default()
-        });
-        button(column![tile, text(label).size(12).color(theme::TILE_LABEL)].spacing(11).align_x(Alignment::Center))
-            .width(68)
-            .padding(8)
-            .on_press(Message::Open(url.to_string()))
-            .style(btn_style(None))
-            .into()
-    }))
-    .spacing(18);
-
-    let article = column![word, search, Space::new().height(24), links, bookmark_grid(s)]
-        .align_x(Alignment::Center)
-        .width(Length::Fill)
-        .padding([0, 30]);
-    let centered = column![
-        Space::new().height(Length::FillPortion(4)),
-        article,
-        Space::new().height(Length::FillPortion(6)),
-    ];
-
-    let caption = (!s.is_narrow()).then(|| container(
-        row![icon(icons::moon(), 18.0, theme::CAPTION_TEXT), text(s.settings.backdrop.name()).size(13).color(theme::CAPTION_TEXT)]
-            .spacing(9)
-            .align_y(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .align_x(Alignment::Start)
-    .align_y(Alignment::End)
-    .padding(Padding { bottom: 26.0, left: 24.0, ..Padding::ZERO }));
-
-    let corner = container(
-        button(
-            row![icon(icons::edit(), 16.0, Color::WHITE), text("Kişiselleştir").size(13)]
-                .spacing(11)
-                .align_y(Alignment::Center),
-        )
-        .padding([10, 14])
-        .on_press(Message::TogglePanel(Panel::Personalize))
-        .style(|_, status| button::Style {
-            background: Some(Background::Color(if matches!(status, button::Status::Hovered) {
-                Color { a: 1.0, ..theme::PANEL_BG }
-            } else {
-                theme::PANEL_BG
-            })),
-            text_color: Color::WHITE,
-            border: Border { radius: theme::BTN_RADIUS.into(), width: 1.0, color: theme::PANEL_BORDER },
-            shadow: Shadow::default(),
-            snap: true,
-        }),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .align_x(Alignment::End)
-    .align_y(Alignment::End)
-    .padding(18);
-
-    stack![bg, centered].push(caption).push(corner).into()
-}
-
-/// Bookmarks under the shortcuts, as many rows as the window has room for;
-/// the rest scrolls.
-fn bookmark_grid(s: &Aero) -> Option<El<'_>> {
-    const PER_ROW: usize = 6;
-    const ROW_H: f32 = 92.0;
-    let room = ((s.size.height - 540.0) / ROW_H).floor().clamp(0.0, 3.0);
-    if s.bookmarks.is_empty() || room == 0.0 {
-        return None;
-    }
-    let tile = |b: &aero_store::Bookmark| -> El<'_> {
-        let site = aero_core::filter::site_of(&b.url).unwrap_or_else(|| b.url.clone());
-        let letter: String = site.chars().take(1).flat_map(char::to_uppercase).collect();
-        let face = container(text(letter).size(18).font(SEMIBOLD).color(theme::ACCENT)).center(44).style(|_| container::Style {
-            background: Some(Background::Color(theme::TILE_BG)),
-            border: Border { radius: 15.0.into(), width: 1.0, color: theme::TILE_BORDER },
-            ..Default::default()
-        });
-        let label = container(text(b.title.clone()).size(12).color(theme::TILE_LABEL).wrapping(text::Wrapping::None)).clip(true);
-        let open = button(column![face, label].spacing(8).align_x(Alignment::Center).width(Length::Fill))
-            .width(86)
-            .height(ROW_H - 6.0)
-            .padding(8)
-            .on_press(Message::Open(b.url.clone()))
-            .style(btn_style(None));
-        mouse_area(open)
-            .on_right_press(Message::TogglePanel(Panel::Bookmark(b.id)))
-            .on_middle_press(Message::OpenInTab(b.url.clone()))
-            .into()
-    };
-    let rows = s.bookmarks.chunks(PER_ROW).map(|c| row(c.iter().map(tile)).spacing(8).into());
-    let list = scrollable(container(column(rows).spacing(6)).center_x(Length::Fill))
-        .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::hidden()));
-    Some(column![Space::new().height(16), container(list).max_height(room * ROW_H)].into())
 }
 
 fn error_page<'a>(url: String, why: String) -> El<'a> {
@@ -722,12 +565,12 @@ fn error_page<'a>(url: String, why: String) -> El<'a> {
             text(url).size(13).color(theme::MUTED_TEXT),
             text(why).size(13).color(theme::PLACEHOLDER),
             Space::new().height(8),
-            button(text("Yeniden dene").size(13).color(theme::GO_TEXT))
+            button(text("Yeniden dene").size(13).color(theme::go_text()))
                 .padding([10, 18])
                 .on_press(Message::Retry)
                 .style(|_, _| button::Style {
-                    background: Some(Background::Color(theme::GO_BG)),
-                    text_color: theme::GO_TEXT,
+                    background: Some(Background::Color(theme::go_bg())),
+                    text_color: theme::go_text(),
                     border: Border { radius: 12.0.into(), ..Border::default() },
                     shadow: Shadow::default(),
                     snap: true,
@@ -750,6 +593,12 @@ fn modal<'a>(content: El<'a>) -> El<'a> {
     stack![opaque(backdrop), container(opaque(content)).center(Length::Fill)].into()
 }
 
+fn beside<'a>(content: El<'a>) -> El<'a> {
+    let away = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::ClosePanel);
+    let content = container(opaque(content)).width(Length::Fill).height(Length::Fill).align_x(Alignment::End).align_y(Alignment::Center);
+    stack![opaque(away), content.padding(Padding { right: 22.0, ..Padding::ZERO })].into()
+}
+
 fn option<'a>(label: String, on: Message) -> El<'a> {
     button(text(label).size(14).color(Color::WHITE))
         .width(Length::Fill)
@@ -761,15 +610,6 @@ fn option<'a>(label: String, on: Message) -> El<'a> {
 
 pub fn note<'a>(label: impl text::IntoFragment<'a>) -> El<'a> {
     text(label).size(12).color(theme::PLACEHOLDER).into()
-}
-
-fn layout_options<'a>(s: &Aero) -> [El<'a>; 3] {
-    let tick = |l: TabLayout| if s.settings.tab_layout == l { "✓  " } else { "" };
-    [
-        note("Sekme çubuğu"),
-        option(format!("{}Üstte", tick(TabLayout::Top)), Message::SetLayout(TabLayout::Top)),
-        option(format!("{}Solda", tick(TabLayout::Left)), Message::SetLayout(TabLayout::Left)),
-    ]
 }
 
 /// One page of the bookmarks or history panel. Middle click opens it behind.
@@ -807,7 +647,7 @@ fn download_row(d: &Download) -> El<'_> {
     let bar = d.total.filter(|_| running).map(|total| {
         progress_bar(0.0..=1.0, (d.received as f64 / total as f64) as f32).girth(4).style(|_| progress_bar::Style {
             background: Background::Color(theme::HOVER),
-            bar: Background::Color(theme::ACCENT),
+            bar: Background::Color(theme::accent()),
             border: Border { radius: 2.0.into(), ..Border::default() },
         })
     });
@@ -858,7 +698,7 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                 .on_input(Message::HistoryInput)
                 .size(13)
                 .padding([7, 14]);
-            items.push(field(s, input, Space::new(), SMALL_FIELD));
+            items.push(small_field(s, input));
             items.push(Space::new().height(6).into());
             if s.history.is_empty() {
                 items.push(note(if s.history_query.is_empty() { "Henüz kayıt yok." } else { "Bulunamadı." }));
@@ -866,6 +706,17 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             let rows = s.history.iter();
             items.push(page_list(s, rows.map(|h| page_row(&h.title, &h.url, Message::ForgetVisit(h.url.clone())))));
             "Geçmiş"
+        }
+        Panel::HomeSite(url) => {
+            if let Some(site) = s.home.sites.iter().find(|x| x.url == url) {
+                items.push(note(site.url.as_str()));
+                items.push(option("Yeni sekmede aç".into(), Message::OpenInTab(url.clone())));
+                if !site.pinned {
+                    items.push(option("Ana sayfada hep göster".into(), Message::PinSite(url.clone(), site.name.clone())));
+                }
+                items.push(option("Ana sayfadan kaldır".into(), Message::HideSite(url)));
+            }
+            "Site"
         }
         Panel::Bookmark(id) => {
             if let Some(b) = s.bookmarks.iter().find(|b| b.id == id) {
@@ -882,12 +733,7 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             "İndirme bitmedi"
         }
         Panel::Personalize => {
-            for b in Backdrop::ALL {
-                let tick = if s.settings.backdrop == b { "✓  " } else { "" };
-                items.push(option(format!("{tick}{}", b.name()), Message::SetBackdrop(b)));
-            }
-            items.push(option("Saati göster / gizle".into(), Message::SetClock(!s.settings.clock)));
-            items.extend(layout_options(s));
+            items = home::personalize(s);
             "Kişiselleştir"
         }
         Panel::Tab(id) => {
@@ -924,13 +770,16 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
         column![
             row![text(title).size(19).font(SEMIBOLD), space::horizontal(), close].align_y(Alignment::Center),
             Space::new().height(14),
-            column(items).spacing(2),
+            container(scrollable(column(items).spacing(2)).direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::hidden(),
+            )))
+            .max_height((s.size.height - 130.0).max(160.0)),
         ]
         .width(352),
     )
     .padding(24)
     .style(|_| container::Style {
-        background: Some(Background::Color(theme::PANEL_BG)),
+        background: Some(Background::Color(theme::panel_bg())),
         border: Border { radius: 20.0.into(), width: 1.0, color: theme::PANEL_BORDER },
         text_color: Some(Color::WHITE),
         ..Default::default()

@@ -6,6 +6,7 @@ mod adfilter;
 mod app;
 mod cli;
 mod downloads;
+mod home;
 mod icons;
 mod permissions;
 mod settings;
@@ -13,6 +14,7 @@ mod settings_page;
 mod smoke;
 mod theme;
 mod view;
+mod wallpaper;
 
 use cli::Cli;
 use std::ffi::c_void;

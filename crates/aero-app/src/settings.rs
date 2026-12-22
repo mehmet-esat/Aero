@@ -1,5 +1,6 @@
 //! UI settings, kept in the profile database.
 
+use crate::theme;
 use aero_core::sleep::SleepPolicy;
 use aero_store::Store;
 use std::path::Path;
@@ -54,21 +55,41 @@ pub enum Backdrop {
     Orbit,
     Copper,
     BlueHour,
+    /// No picture, a wash of the theme's colour.
+    Plain,
+    /// The user's own picture, see `wallpaper`.
+    Own,
 }
 
 impl Backdrop {
-    pub const ALL: [Backdrop; 3] = [Backdrop::Orbit, Backdrop::Copper, Backdrop::BlueHour];
+    pub const ALL: [Backdrop; 5] =
+        [Backdrop::Orbit, Backdrop::Copper, Backdrop::BlueHour, Backdrop::Plain, Backdrop::Own];
+
+    /// The theme colour that goes with a picture of ours.
+    pub fn accent(self) -> u32 {
+        match self {
+            Backdrop::Copper => 0xffb08a,
+            Backdrop::BlueHour => 0x9cc4ff,
+            _ => theme::PEACH,
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
             Backdrop::Orbit => "Yörünge",
             Backdrop::Copper => "Bakır",
             Backdrop::BlueHour => "Mavi saat",
+            Backdrop::Plain => "Düz renk",
+            Backdrop::Own => "Resmin",
         }
     }
 }
 
 const BACKDROP: &str = "look.backdrop";
+const ACCENT: &str = "look.accent";
+const DIM: &str = "look.dim";
+const HOME_SITES: &str = "home.sites";
+const HOME_RECENT: &str = "home.recent";
 const CLOCK: &str = "look.clock";
 const SEARCH: &str = "search.engine";
 const RESTORE: &str = "session.restore";
@@ -93,7 +114,14 @@ pub struct Settings {
     pub restore_session: bool,
     pub adblock: bool,
     pub backdrop: Backdrop,
+    /// Percent the new-tab picture is darkened by.
+    pub dim: u8,
+    /// One of `theme::ACCENTS`; `None` takes the colour from the picture.
+    pub accent: Option<String>,
     pub clock: bool,
+    /// What the new-tab page lists.
+    pub home_sites: bool,
+    pub home_recent: bool,
 }
 
 impl Default for Settings {
@@ -106,7 +134,11 @@ impl Default for Settings {
             restore_session: true,
             adblock: true,
             backdrop: Backdrop::default(),
+            dim: 0,
+            accent: None,
             clock: true,
+            home_sites: true,
+            home_recent: true,
         }
     }
 }
@@ -129,6 +161,10 @@ impl Settings {
             restore_session: flag(RESTORE, d.restore_session),
             adblock: flag(ADBLOCK, d.adblock),
             backdrop: Backdrop::ALL.into_iter().find(|b| backdrop.as_deref() == Some(b.name())).unwrap_or(d.backdrop),
+            dim: number(DIM, 0).min(90) as u8,
+            accent: store.get_setting(ACCENT).ok().flatten().filter(|a| theme::ACCENTS.iter().any(|(n, _)| n == a)),
+            home_sites: flag(HOME_SITES, d.home_sites),
+            home_recent: flag(HOME_RECENT, d.home_recent),
             clock: flag(CLOCK, d.clock),
         }
     }
@@ -138,7 +174,7 @@ impl Settings {
             TabLayout::Top => "top",
             TabLayout::Left => "left",
         };
-        let (sleep, memory) = (self.sleep_minutes.to_string(), self.memory_mb.to_string());
+        let (sleep, memory, dim) = (self.sleep_minutes.to_string(), self.memory_mb.to_string(), self.dim.to_string());
         let flag = |on| if on { "1" } else { "0" };
         let all = [
             (TAB_LAYOUT, layout),
@@ -148,6 +184,10 @@ impl Settings {
             (RESTORE, flag(self.restore_session)),
             (ADBLOCK, flag(self.adblock)),
             (BACKDROP, self.backdrop.name()),
+            (DIM, &dim),
+            (ACCENT, self.accent.as_deref().unwrap_or("")),
+            (HOME_SITES, flag(self.home_sites)),
+            (HOME_RECENT, flag(self.home_recent)),
             (CLOCK, flag(self.clock)),
         ];
         for (key, value) in all {
@@ -194,8 +234,12 @@ mod tests {
             search: SearchEngine::Yandex,
             restore_session: false,
             adblock: false,
-            backdrop: Backdrop::BlueHour,
+            backdrop: Backdrop::Own,
+            dim: 40,
+            accent: Some("Nane".into()),
             clock: false,
+            home_sites: false,
+            home_recent: false,
         };
         s.save(&store);
         assert_eq!(Settings::load(&store, nowhere), s);

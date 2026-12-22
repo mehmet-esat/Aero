@@ -116,6 +116,13 @@ impl Store {
             .collect()
     }
 
+    pub fn most_visited(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
+        self.db
+            .prepare_cached("SELECT url, title, visits FROM history ORDER BY visits DESC, last_visit DESC LIMIT ?1")?
+            .query_map([limit as i64], |r| Ok(HistoryEntry { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)? }))?
+            .collect()
+    }
+
     pub fn remove_visit(&self, url: &str) -> Result<()> {
         self.db.execute("DELETE FROM history WHERE url = ?1", [url])?;
         Ok(())
@@ -201,7 +208,7 @@ impl Store {
 
 /// Folds text for searching: lower case, with Turkish letters mapped to their
 /// plain look-alikes, so "ist" finds "İstanbul" and "isik" finds "ışık".
-fn fold(text: &str) -> String {
+pub fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
