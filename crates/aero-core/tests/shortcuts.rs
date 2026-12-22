@@ -60,3 +60,13 @@ fn find_zoom_bookmark_downloads() {
     assert_eq!(shortcut('0' as u32, CTRL), Some(Shortcut::Zoom(Zoom::Reset)));
     assert_eq!(shortcut(0x60, CTRL), Some(Shortcut::Zoom(Zoom::Reset)));
 }
+
+#[test]
+fn history_print_full_screen_dev_tools() {
+    assert_eq!(shortcut('H' as u32, CTRL), Some(Shortcut::History));
+    assert_eq!(shortcut('P' as u32, CTRL), Some(Shortcut::Print));
+    assert_eq!(shortcut('R' as u32, CTRL_SHIFT), Some(Shortcut::ReloadFresh));
+    assert_eq!(shortcut(0x7A, NONE), Some(Shortcut::FullScreen));
+    assert_eq!(shortcut(0x7B, NONE), Some(Shortcut::DevTools));
+    assert_eq!(shortcut('I' as u32, CTRL_SHIFT), Some(Shortcut::DevTools));
+}

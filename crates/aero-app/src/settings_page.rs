@@ -2,7 +2,7 @@
 
 use crate::app::{Aero, Message};
 use crate::permissions;
-use crate::settings::{MEMORY_CHOICES, SLEEP_CHOICES, SearchEngine, TabLayout};
+use crate::settings::{Backdrop, MEMORY_CHOICES, SLEEP_CHOICES, SearchEngine, TabLayout};
 use crate::theme;
 use crate::view::{El, SEMIBOLD, btn_style, note};
 use iced::widget::{button, column, container, row, scrollable, text};
@@ -23,6 +23,8 @@ pub fn view(s: &Aero) -> El<'_> {
     });
     let layout = [("Üstte", TabLayout::Top), ("Solda", TabLayout::Left)]
         .map(|(label, l)| (label, st.tab_layout == l, Message::SetLayout(l)));
+
+    let backdrop = Backdrop::ALL.map(|b| (b.name(), st.backdrop == b, Message::SetBackdrop(b)));
 
     let off_sites = s.filter.off_sites();
     let mut blocking = column![item(
@@ -55,7 +57,16 @@ pub fn view(s: &Aero) -> El<'_> {
         section("Genel", column![
             item("Arama motoru", "Adres çubuğuna yazılan aramalar buraya gider.", chips(search)),
             item("Açılışta son sekmeleri aç", "Kapalıyken Aero yeni sekmeyle başlar.", on_off(st.restore_session, Message::SetRestore)),
+            item(
+                "Varsayılan tarayıcı",
+                "Bağlantıların Aero'da açılması için Windows ayarlarında Aero'yu seç.",
+                chips([("Windows ayarlarını aç", false, Message::ChooseDefaultBrowser)]),
+            ),
+        ].spacing(18)),
+        section("Görünüm", column![
+            item("Yeni sekme arka planı", "", chips(backdrop)),
             item("Sekme çubuğu", "", chips(layout)),
+            item("Saat", "Sekmeler üstteyken sağ köşede durur.", on_off(st.clock, Message::SetClock)),
         ].spacing(18)),
         section("Bellek", column![
             item("Kullanılmayan sekmeyi uyut", "Uyuyan sekme bellek harcamaz, tıklayınca yeniden yüklenir.", chips(sleep)),
@@ -68,6 +79,7 @@ pub fn view(s: &Aero) -> El<'_> {
             "Adres önerileri de sıfırlanır. Çerezler ve yer imleri kalır.",
             chips([(clear, s.clear_asked, Message::ClearHistory)]),
         )),
+        note(format!("Aero {} · Chromium {}", env!("CARGO_PKG_VERSION"), aero_engine::CHROMIUM)),
     ]
     .spacing(18)
     .max_width(760);

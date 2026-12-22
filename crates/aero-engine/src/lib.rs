@@ -8,6 +8,7 @@ mod client;
 mod download;
 mod input;
 mod memory;
+mod menu;
 mod page_use;
 mod permission;
 mod request;
@@ -15,4 +16,4 @@ mod runtime;
 mod ui_task;
 
 pub use memory::process_tree_private_bytes;
-pub use runtime::{CefEngine, Sandbox, init, run_subprocess_if_needed};
+pub use runtime::{CHROMIUM, CefEngine, InitError, Sandbox, init, run_subprocess_if_needed};

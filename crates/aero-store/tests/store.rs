@@ -99,3 +99,15 @@ fn settings_by_prefix() {
     s.remove_setting("adblock.disabled.a.test").unwrap();
     assert!(s.settings_with_prefix("adblock.disabled.").unwrap().is_empty());
 }
+
+#[test]
+fn recent_is_newest_first_and_forgets_single_pages() {
+    let s = Store::open_in_memory().unwrap();
+    s.add_visit("https://a.test/", "A", 1).unwrap();
+    s.add_visit("https://b.test/", "B", 2).unwrap();
+    s.add_visit("https://a.test/", "", 3).unwrap();
+    let all: Vec<String> = s.recent(10).unwrap().into_iter().map(|e| e.title).collect();
+    assert_eq!(all, ["A", "B"]);
+    s.remove_visit("https://a.test/").unwrap();
+    assert_eq!(s.recent(10).unwrap().len(), 1);
+}

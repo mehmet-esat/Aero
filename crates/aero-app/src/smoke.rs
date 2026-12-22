@@ -9,7 +9,11 @@ use std::time::{Duration, Instant};
 pub fn run(profile: &Path, url: &str, sandbox: &aero_engine::Sandbox) -> i32 {
     let (engine, events) = match aero_engine::init(profile, sandbox) {
         Ok(v) => v,
-        Err(e) => {
+        Err(aero_engine::InitError::AlreadyRunning) => {
+            eprintln!("error init: this profile is in use");
+            return 2;
+        }
+        Err(aero_engine::InitError::Failed(e)) => {
             eprintln!("error init {e}");
             return 2;
         }

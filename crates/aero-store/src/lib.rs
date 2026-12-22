@@ -108,6 +108,19 @@ impl Store {
             .collect()
     }
 
+    /// The pages visited last, newest first.
+    pub fn recent(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
+        self.db
+            .prepare_cached("SELECT url, title, visits FROM history ORDER BY last_visit DESC, id DESC LIMIT ?1")?
+            .query_map([limit as i64], |r| Ok(HistoryEntry { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)? }))?
+            .collect()
+    }
+
+    pub fn remove_visit(&self, url: &str) -> Result<()> {
+        self.db.execute("DELETE FROM history WHERE url = ?1", [url])?;
+        Ok(())
+    }
+
     pub fn clear_history(&self) -> Result<()> {
         self.db.execute("DELETE FROM history", [])?;
         Ok(())

@@ -215,6 +215,8 @@ mod tests {
         fn stop_find(&self, _: TabId) {}
         fn set_zoom(&self, _: TabId, _: f64) {}
         fn exit_fullscreen(&self, _: TabId) {}
+        fn print(&self, _: TabId) {}
+        fn open_dev_tools(&self, _: TabId) {}
         fn set_download_dir(&self, _: PathBuf) {}
         fn cancel_download(&self, _: u32) {}
         fn answer_permission(&self, id: u64, answer: PermissionAnswer) {

@@ -3,13 +3,13 @@
 use crate::adfilter::AdFilter;
 use crate::downloads::{self, Downloads};
 use crate::permissions::{Choice, Permissions};
-use crate::settings::{SearchEngine, Settings, TabLayout};
+use crate::settings::{Backdrop, SearchEngine, Settings, TabLayout};
 use crate::{theme, view};
 use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, ViewShape};
 use aero_core::filter::site_of;
 use aero_core::geometry::{PhysRect, logical_to_physical};
 use aero_core::ids::TabId;
-use aero_core::omnibox::{Resolved, resolve};
+use aero_core::omnibox::{Resolved, resolve, search_url};
 use aero_core::permission::Permission;
 use aero_core::shortcuts::{Mods, Shortcut, shortcut, vk};
 use aero_core::sleep::{TabActivity, tabs_to_sleep};
@@ -21,7 +21,7 @@ use iced::futures::SinkExt;
 use iced::widget::operation;
 use iced::{Size, Subscription, Task, event, keyboard, mouse, window};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -29,7 +29,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const ADDRESS_ID: &str = "address";
 pub const NEWTAB_SEARCH_ID: &str = "newtab-search";
 pub const FIND_ID: &str = "find";
+pub const HISTORY_ID: &str = "history";
 const MAX_SUGGESTIONS: usize = 6;
+const MAX_HISTORY: usize = 100;
 /// Settings key prefix; the rest of the key is the site.
 const ADBLOCK_OFF: &str = "adblock.disabled.";
 const ZOOM: &str = "zoom.";
@@ -41,6 +43,9 @@ pub struct TabView {
     pub can_back: bool,
     pub can_forward: bool,
     pub error: Option<(String, String)>,
+    /// How much of the page has loaded, from 0 to 1.
+    pub progress: f32,
+    pub icon: Option<iced::widget::image::Handle>,
     /// Requests blocked on the current page.
     pub blocked: u32,
     /// The current page still has to be written to the history. Waits for the
@@ -71,6 +76,8 @@ pub enum Panel {
     /// Content blocking on the current site.
     Site,
     Downloads,
+    Bookmarks,
+    History,
     /// Actions for one bookmark (right click).
     Bookmark(i64),
     /// Closing would cut off downloads.
@@ -121,6 +128,11 @@ pub struct Aero {
     pub permissions: Permissions,
     pub downloads: Downloads,
     pub bookmarks: Vec<Bookmark>,
+    /// What the history panel shows, and what it is searched for.
+    pub history: Vec<HistoryEntry>,
+    pub history_query: String,
+    /// Two letters of the Windows user name.
+    pub initials: String,
     /// Percent per site; sites at 100 % are left out.
     zoom: HashMap<String, u32>,
     /// The tab that fills the screen.
@@ -132,9 +144,10 @@ pub struct Aero {
     /// "Clear history" was pressed once and waits for the second press.
     pub clear_asked: bool,
     /// The page, not the shell, has the keyboard.
-    page_focus: bool,
+    pub page_focus: bool,
     /// `false` with `--open-urls`: such a run leaves the saved session alone.
     keep_session: bool,
+    profile: PathBuf,
     session_dirty: bool,
     session_save_pending: bool,
 }
@@ -178,6 +191,11 @@ pub enum Message {
     SetSearch(SearchEngine),
     SetRestore(bool),
     SetAdblock(bool),
+    SetBackdrop(Backdrop),
+    SetClock(bool),
+    ChooseDefaultBrowser,
+    HistoryInput(String),
+    ForgetVisit(String),
     ClearHistory,
     OpenSettings,
     FindInput(String),
@@ -189,6 +207,8 @@ pub enum Message {
     ZoomReset,
     ToggleBookmark,
     RemoveBookmark(i64),
+    /// The same from the bookmarks panel, which stays open.
+    DropBookmark(i64),
     OpenInTab(String),
     CancelDownload(u32),
     ShowDownload(PathBuf),
@@ -206,9 +226,15 @@ pub enum Message {
 /// Hands the engine's event receiver to the subscription stream.
 static EVENTS: OnceLock<Mutex<Option<Receiver<EngineEvent>>>> = OnceLock::new();
 
-pub fn run(engine: CefEngine, events: Receiver<EngineEvent>, profile: PathBuf, open_urls: Vec<String>) -> iced::Result {
+pub fn run(
+    engine: CefEngine,
+    events: Receiver<EngineEvent>,
+    profile: PathBuf,
+    open_urls: Vec<String>,
+    open: Vec<String>,
+) -> iced::Result {
     EVENTS.get_or_init(|| Mutex::new(Some(events)));
-    let boot = move || Aero::new(engine.clone(), profile.clone(), open_urls.clone());
+    let boot = move || Aero::new(engine.clone(), profile.clone(), open_urls.clone(), open.clone());
     iced::application(boot, Aero::update, view::view)
         .title(|_: &Aero| "Aero".to_string())
         .subscription(Aero::subscription)
@@ -225,7 +251,7 @@ pub fn run(engine: CefEngine, events: Receiver<EngineEvent>, profile: PathBuf, o
         .run()
 }
 
-/// Title-bar and taskbar icon; the exe's own icon comes from `build.rs`.
+/// Title-bar and taskbar icon; the exe's own icon comes from `scripts/build.ps1`.
 fn window_icon() -> Option<window::Icon> {
     let png = include_bytes!("../assets/logo/aero-64.png");
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.into_rgba8();
@@ -234,7 +260,7 @@ fn window_icon() -> Option<window::Icon> {
 }
 
 impl Aero {
-    fn new(engine: CefEngine, profile: PathBuf, open_urls: Vec<String>) -> (Self, Task<Message>) {
+    fn new(engine: CefEngine, profile: PathBuf, open_urls: Vec<String>, open: Vec<String>) -> (Self, Task<Message>) {
         let store = Store::open(&profile.join("aero.db")).or_else(|e| {
             eprintln!("aero.db: {e}; this run keeps no history");
             Store::open_in_memory()
@@ -262,6 +288,11 @@ impl Aero {
         let keep_session = open_urls.is_empty();
         if keep_session && settings.restore_session {
             restore_session(&mut tabs, store.load_session().unwrap_or_default());
+        }
+        for o in &open {
+            if let Some(Resolved::Url(u) | Resolved::Search(u)) = resolve(o, settings.search.template()) {
+                tabs.open(Some(u), true);
+            }
         }
         if tabs.active().is_none() {
             tabs.open(None, true);
@@ -296,6 +327,9 @@ impl Aero {
             permissions,
             downloads: Downloads::default(),
             bookmarks,
+            history: Vec::new(),
+            history_query: String::new(),
+            initials: initials(&std::env::var("USERNAME").unwrap_or_default()),
             zoom,
             fullscreen: None,
             before_fullscreen: None,
@@ -303,6 +337,7 @@ impl Aero {
             clear_asked: false,
             page_focus: false,
             keep_session,
+            profile,
             session_dirty: false,
             session_save_pending: false,
         };
@@ -355,6 +390,10 @@ impl Aero {
         self.bookmarks.iter().find(|b| b.url == tab.url)
     }
 
+    pub fn is_narrow(&self) -> bool {
+        self.size.width < theme::NARROW_W
+    }
+
     /// Where the page area starts, below the toolbar.
     fn page_origin(&self) -> (f32, f32) {
         match self.settings.tab_layout {
@@ -405,7 +444,8 @@ impl Aero {
         }
         let left = if self.settings.tab_layout == TabLayout::Left { theme::RAIL_W } else { 0.0 };
         let x = left + theme::ADDR_LEFT;
-        let w = self.size.width - x - theme::ADDR_RIGHT;
+        let avatar = if self.is_narrow() { 0.0 } else { theme::AVATAR_W };
+        let w = self.size.width - x - theme::ADDR_RIGHT - avatar;
         let h = self.suggestions.len() as f32 * theme::SUGGEST_ROW_H + 2.0 * theme::SUGGEST_PAD;
         Some((x, self.page_origin().1 + 1.0, w, h))
     }
@@ -557,9 +597,7 @@ impl Aero {
     }
 
     fn open_find(&mut self) -> Task<Message> {
-        let Some(id) = self.active_id().filter(|id| self.created.contains(id) && self.active_view().error.is_none()) else {
-            return Task::none();
-        };
+        let Some(id) = self.active_page() else { return Task::none() };
         self.panel = None;
         if self.find.is_none() {
             let text = self.find_text.clone();
@@ -641,6 +679,51 @@ impl Aero {
             eprintln!("bookmarks: {e}");
         }
         self.bookmarks = self.store.bookmarks().unwrap_or_default();
+    }
+
+    /// The active tab, if its page is there and not an error page.
+    fn active_page(&self) -> Option<TabId> {
+        self.active_id().filter(|id| self.created.contains(id) && self.active_view().error.is_none())
+    }
+
+    /// Fills the screen with a tab's page, as the page or F11 asked.
+    fn enter_fullscreen(&mut self, tab: TabId) -> Task<Message> {
+        let Some(id) = self.window else { return Task::none() };
+        self.close_find(tab);
+        self.panel = None;
+        self.fullscreen = Some(tab);
+        self.fullscreen_hint = true;
+        self.before_fullscreen = self.hwnd.and_then(normal_rect);
+        self.sync_views();
+        let hide = Task::perform(tokio::time::sleep(Duration::from_secs(3)), |()| Message::HideFullscreenHint);
+        Task::batch([window::set_mode(id, window::Mode::Fullscreen), hide])
+    }
+
+    /// Another start of Aero: open what it was given here and come to the front.
+    fn relaunched(&mut self, args: Vec<String>) -> Task<Message> {
+        if self.closing {
+            return Task::none();
+        }
+        // `--profile <dir>`: Chromium separates the folder from its switch.
+        let open: Vec<String> = args.into_iter().filter(|a| Path::new(a) != self.profile).collect();
+        let mut tasks = vec![self.leave_fullscreen()];
+        for o in open {
+            if let Some(Resolved::Url(u) | Resolved::Search(u)) = resolve(&o, self.settings.search.template()) {
+                tasks.push(self.open_tab(Some(u), true));
+            }
+        }
+        if let Some(h) = self.hwnd {
+            raise(h);
+        }
+        Task::batch(tasks)
+    }
+
+    fn load_history(&mut self) {
+        let found = match self.history_query.trim() {
+            "" => self.store.recent(MAX_HISTORY),
+            q => self.store.suggest(q, MAX_HISTORY),
+        };
+        self.history = found.unwrap_or_default();
     }
 
     fn leave_fullscreen(&mut self) -> Task<Message> {
@@ -760,7 +843,7 @@ impl Aero {
     fn on_shortcut(&mut self, s: Shortcut) -> Task<Message> {
         if self.fullscreen.is_some() && !matches!(s, Shortcut::Zoom(_) | Shortcut::Reload | Shortcut::Bookmark) {
             let window = self.leave_fullscreen();
-            return if s == Shortcut::Escape { window } else { window.chain(self.on_shortcut(s)) };
+            return if matches!(s, Shortcut::Escape | Shortcut::FullScreen) { window } else { window.chain(self.on_shortcut(s)) };
         }
         match s {
             Shortcut::NewTab => return self.open_tab(None, true),
@@ -795,7 +878,18 @@ impl Aero {
             Shortcut::Zoom(z) => self.zoom(z),
             Shortcut::Bookmark => self.toggle_bookmark(),
             Shortcut::Downloads => return self.update(Message::TogglePanel(Panel::Downloads)),
+            Shortcut::History => return self.update(Message::TogglePanel(Panel::History)),
+            Shortcut::Print | Shortcut::DevTools | Shortcut::FullScreen => {
+                if let Some(id) = self.active_page() {
+                    match s {
+                        Shortcut::Print => self.engine.print(id),
+                        Shortcut::DevTools => self.engine.open_dev_tools(id),
+                        _ => return self.enter_fullscreen(id),
+                    }
+                }
+            }
             Shortcut::Reload => return self.reload(false),
+            Shortcut::ReloadFresh => return self.reload(true),
             Shortcut::Back => return self.update(Message::Back),
             Shortcut::Forward => return self.update(Message::Forward),
             Shortcut::Escape => {
@@ -1004,17 +1098,26 @@ impl Aero {
                 if self.panel == Some(Panel::Menu) {
                     self.memory = process_tree_private_bytes(std::process::id());
                 }
+                if self.panel == Some(Panel::History) {
+                    self.history_query.clear();
+                    self.load_history();
+                    self.focus_shell();
+                }
                 if p == Panel::Downloads {
                     self.downloads.unseen = false;
                 }
                 self.close_suggestions();
                 self.sync_views();
+                if self.panel == Some(Panel::History) {
+                    return operation::focus(HISTORY_ID);
+                }
             }
             Message::ClosePanel => {
                 if self.panel == Some(Panel::Downloads) {
                     self.downloads.unseen = false;
                 }
                 self.panel = None;
+                self.history = Vec::new();
                 self.sync_views();
             }
             Message::SetLayout(l) => {
@@ -1043,6 +1146,25 @@ impl Aero {
                 self.settings.adblock = on;
                 self.settings.save(&self.store);
                 self.filter.set_enabled(on);
+            }
+            Message::SetBackdrop(b) => {
+                self.settings.backdrop = b;
+                self.settings.save(&self.store);
+            }
+            Message::SetClock(on) => {
+                self.settings.clock = on;
+                self.settings.save(&self.store);
+            }
+            Message::ChooseDefaultBrowser => open_default_apps(),
+            Message::HistoryInput(q) => {
+                self.history_query = q;
+                self.load_history();
+            }
+            Message::ForgetVisit(url) => {
+                if let Err(e) = self.store.remove_visit(&url) {
+                    eprintln!("history: {e}");
+                }
+                self.history.retain(|h| h.url != url);
             }
             Message::ClearHistory => {
                 if self.clear_asked
@@ -1077,6 +1199,10 @@ impl Aero {
                 let done = self.store.remove_bookmark(id);
                 self.bookmarks_changed(done);
                 return self.handle(Message::ClosePanel);
+            }
+            Message::DropBookmark(id) => {
+                let done = self.store.remove_bookmark(id);
+                self.bookmarks_changed(done);
             }
             Message::OpenInTab(url) => {
                 self.panel = None;
@@ -1190,22 +1316,24 @@ impl Aero {
                 if !on {
                     return if self.fullscreen == Some(tab) { self.leave_fullscreen() } else { Task::none() };
                 }
-                let Some(id) = self.window.filter(|_| Some(tab) == self.active_id() && !self.closing) else {
+                if self.fullscreen == Some(tab) {
+                    // Already so with F11; the page now has the screen too.
+                    return Task::none();
+                }
+                if Some(tab) != self.active_id() || self.closing {
                     self.engine.exit_fullscreen(tab);
                     return Task::none();
-                };
-                self.close_find(tab);
-                self.panel = None;
-                self.fullscreen = Some(tab);
-                self.fullscreen_hint = true;
-                self.before_fullscreen = self.hwnd.and_then(normal_rect);
-                self.sync_views();
-                let hide = Task::perform(tokio::time::sleep(Duration::from_secs(3)), |()| Message::HideFullscreenHint);
-                return Task::batch([window::set_mode(id, window::Mode::Fullscreen), hide]);
+                }
+                return self.enter_fullscreen(tab);
             }
             EngineEvent::AddressChanged { tab, url } => {
                 self.session_dirty = true;
                 if let Some(t) = self.tabs.get_mut(tab) {
+                    if site_of(&t.url) != site_of(&url)
+                        && let Some(v) = self.views.get_mut(&tab)
+                    {
+                        v.icon = None;
+                    }
                     t.url = url.clone();
                 }
                 self.apply_zoom(tab, &url);
@@ -1240,6 +1368,7 @@ impl Aero {
                 v.can_forward = can_forward;
                 if loading {
                     v.blocked = 0;
+                    v.progress = 0.0;
                 } else {
                     self.record_visit(tab);
                 }
@@ -1280,6 +1409,20 @@ impl Aero {
             // Aero's own pages are not for sites to open.
             EngineEvent::OpenRequested { url, kind: PopupKind::Tab { foreground }, .. } if !url.starts_with("aero:") => {
                 return self.open_tab(Some(url), foreground);
+            }
+            EngineEvent::SearchRequested { text, .. } => {
+                return self.open_tab(Some(search_url(&text, self.settings.search.template())), true);
+            }
+            EngineEvent::Relaunched { args } => return self.relaunched(args),
+            EngineEvent::Progress { tab, done } => {
+                if let Some(v) = self.views.get_mut(&tab) {
+                    v.progress = done;
+                }
+            }
+            EngineEvent::Favicon { tab, w, h, rgba } => {
+                if let Some(v) = self.views.get_mut(&tab) {
+                    v.icon = Some(iced::widget::image::Handle::from_rgba(w, h, rgba));
+                }
             }
             EngineEvent::Closed { tab } => {
                 let known = self.created.remove(&tab);
@@ -1344,6 +1487,8 @@ fn shell_key(key: &keyboard::Key, m: keyboard::Modifiers) -> Option<Message> {
         keyboard::Key::Named(Named::ArrowRight) => vk::RIGHT,
         keyboard::Key::Named(Named::F3) => vk::F3,
         keyboard::Key::Named(Named::F5) => vk::F5,
+        keyboard::Key::Named(Named::F11) => vk::F11,
+        keyboard::Key::Named(Named::F12) => vk::F12,
         keyboard::Key::Character("+" | "=") => vk::PLUS,
         keyboard::Key::Character("-") => vk::MINUS,
         // Letters and digits: the virtual-key code is the upper-case character.
@@ -1373,6 +1518,36 @@ fn normal_rect(hwnd: isize) -> Option<[i32; 4]> {
     // SAFETY: Win32 calls on our own window with a valid out pointer.
     let ok = unsafe { IsZoomed(hwnd as _) == 0 && GetWindowRect(hwnd as _, &mut r) != 0 };
     ok.then_some([r.left, r.top, r.right - r.left, r.bottom - r.top])
+}
+
+/// Brings the window to the front, also from the taskbar.
+fn raise(hwnd: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    // SAFETY: Win32 calls on our own window.
+    unsafe {
+        if IsIconic(hwnd as _) != 0 {
+            ShowWindow(hwnd as _, SW_RESTORE);
+        }
+        SetForegroundWindow(hwnd as _);
+    }
+}
+
+/// Windows lets only the user pick the default browser, on this page.
+fn open_default_apps() {
+    let page = "ms-settings:defaultapps?registeredAppUser=Aero";
+    if let Err(e) = std::process::Command::new("explorer.exe").arg(page).spawn() {
+        eprintln!("explorer: {e}");
+    }
+}
+
+/// "ayşe yılmaz" gives "AY", "mehme" gives "ME".
+fn initials(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let letters: String = match words[..] {
+        [a, .., b] => a.chars().take(1).chain(b.chars().take(1)).collect(),
+        _ => name.trim().chars().take(2).collect(),
+    };
+    letters.to_uppercase()
 }
 
 /// winit puts the window back itself, but too high by the height of a bar

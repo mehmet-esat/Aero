@@ -47,6 +47,29 @@ impl SearchEngine {
     }
 }
 
+/// The new-tab page's picture, named as in the design.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Backdrop {
+    #[default]
+    Orbit,
+    Copper,
+    BlueHour,
+}
+
+impl Backdrop {
+    pub const ALL: [Backdrop; 3] = [Backdrop::Orbit, Backdrop::Copper, Backdrop::BlueHour];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Backdrop::Orbit => "Yörünge",
+            Backdrop::Copper => "Bakır",
+            Backdrop::BlueHour => "Mavi saat",
+        }
+    }
+}
+
+const BACKDROP: &str = "look.backdrop";
+const CLOCK: &str = "look.clock";
 const SEARCH: &str = "search.engine";
 const RESTORE: &str = "session.restore";
 const ADBLOCK: &str = "adblock.enabled";
@@ -69,6 +92,8 @@ pub struct Settings {
     /// Reopen the last tabs on start.
     pub restore_session: bool,
     pub adblock: bool,
+    pub backdrop: Backdrop,
+    pub clock: bool,
 }
 
 impl Default for Settings {
@@ -80,6 +105,8 @@ impl Default for Settings {
             search: SearchEngine::default(),
             restore_session: true,
             adblock: true,
+            backdrop: Backdrop::default(),
+            clock: true,
         }
     }
 }
@@ -92,6 +119,7 @@ impl Settings {
         };
         let flag = |key, default: bool| store.get_setting(key).ok().flatten().map_or(default, |v| v == "1");
         let search = store.get_setting(SEARCH).ok().flatten();
+        let backdrop = store.get_setting(BACKDROP).ok().flatten();
         let d = Settings::default();
         Settings {
             tab_layout: if layout.as_deref() == Some("left") { TabLayout::Left } else { TabLayout::Top },
@@ -100,6 +128,8 @@ impl Settings {
             search: SearchEngine::ALL.into_iter().find(|e| search.as_deref() == Some(e.name())).unwrap_or(d.search),
             restore_session: flag(RESTORE, d.restore_session),
             adblock: flag(ADBLOCK, d.adblock),
+            backdrop: Backdrop::ALL.into_iter().find(|b| backdrop.as_deref() == Some(b.name())).unwrap_or(d.backdrop),
+            clock: flag(CLOCK, d.clock),
         }
     }
 
@@ -117,6 +147,8 @@ impl Settings {
             (SEARCH, self.search.name()),
             (RESTORE, flag(self.restore_session)),
             (ADBLOCK, flag(self.adblock)),
+            (BACKDROP, self.backdrop.name()),
+            (CLOCK, flag(self.clock)),
         ];
         for (key, value) in all {
             if let Err(e) = store.set_setting(key, value) {
@@ -162,6 +194,8 @@ mod tests {
             search: SearchEngine::Yandex,
             restore_session: false,
             adblock: false,
+            backdrop: Backdrop::BlueHour,
+            clock: false,
         };
         s.save(&store);
         assert_eq!(Settings::load(&store, nowhere), s);

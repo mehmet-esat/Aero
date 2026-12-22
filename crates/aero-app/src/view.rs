@@ -1,8 +1,8 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
-use crate::app::{ADDRESS_ID, Aero, FIND_ID, Message, NEWTAB_SEARCH_ID, Panel};
+use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, NEWTAB_SEARCH_ID, Panel};
 use crate::permissions::{self, Choice};
-use crate::settings::TabLayout;
+use crate::settings::{Backdrop, TabLayout};
 use crate::{downloads, icons, settings_page, theme};
 use aero_core::engine::{Download, DownloadState};
 use aero_core::shortcuts::Shortcut;
@@ -37,17 +37,20 @@ pub fn view(s: &Aero) -> El<'_> {
 // ---------- small building blocks ----------
 
 fn icon<'a>(h: Handle, size: f32, color: Color) -> El<'a> {
+    // The software renderer ignores the colour's own alpha.
     svg(h)
         .width(size)
         .height(size)
-        .style(move |_, _| svg::Style { color: Some(color) })
+        .opacity(color.a)
+        .style(move |_, _| svg::Style { color: Some(Color { a: 1.0, ..color }) })
         .into()
 }
 
 pub fn btn_style(active_bg: Option<Color>) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |_, status| {
         let bg = match status {
-            button::Status::Hovered | button::Status::Pressed => Some(theme::HOVER),
+            button::Status::Hovered => Some(theme::HOVER),
+            button::Status::Pressed => Some(theme::PRESSED),
             _ => None,
         };
         button::Style {
@@ -92,27 +95,68 @@ fn tab_title(t: &Tab) -> String {
 fn tab_color(t: &Tab, active: bool) -> Color {
     match t.state {
         _ if active => theme::TAB_TEXT_ACTIVE,
-        TabState::Sleeping => Color { a: 0.55, ..theme::TAB_TEXT },
+        TabState::Sleeping => Color { a: 0.62, ..theme::TAB_TEXT },
         _ => theme::TAB_TEXT,
     }
 }
 
-fn tab_icon(t: &Tab) -> Handle {
-    match t.state {
+fn tab_icon<'a>(s: &Aero, t: &Tab, color: Color) -> El<'a> {
+    let line = match t.state {
         TabState::NewTab => icons::home(),
         TabState::Settings => icons::gear(),
         TabState::Sleeping => icons::moon(),
-        TabState::Live => icons::globe(),
-    }
+        TabState::Live => match s.views.get(&t.id).and_then(|v| v.icon.clone()) {
+            Some(site) => return image(site).width(16).height(16).into(),
+            None => icons::globe(),
+        },
+    };
+    icon(line, 16.0, color)
 }
 
+/// A text field with things drawn over its ends. The field itself is the whole
+/// pill, so that its frame can show the keyboard focus. A field keeps its focus
+/// inside iced when the page takes the keyboard; `s` knows better.
+fn field<'a>(s: &Aero, input: text_input::TextInput<'a, Message>, over: impl Into<El<'a>>, look: Field) -> El<'a> {
+    let page_focus = s.page_focus;
+    let input = input.style(move |_, status| {
+        let focused = !page_focus && matches!(status, text_input::Status::Focused { .. });
+        let (width, color) = if focused { (2.0, theme::ACCENT) } else { (1.0, look.border) };
+        text_input::Style {
+            background: Background::Color(look.bg),
+            border: Border { radius: look.radius.into(), width, color },
+            icon: theme::NAV_TEXT,
+            placeholder: look.placeholder,
+            value: Color::WHITE,
+            selection: Color { a: 0.35, ..theme::ACCENT },
+        }
+    });
+    stack![input, container(over).width(Length::Fill).center_y(Length::Fill)].into()
+}
+
+#[derive(Clone, Copy)]
+struct Field {
+    bg: Color,
+    border: Color,
+    placeholder: Color,
+    radius: f32,
+}
+
+const SMALL_FIELD: Field =
+    Field { bg: theme::ADDR_BG, border: theme::PANEL_BORDER, placeholder: theme::PLACEHOLDER, radius: 16.0 };
+
 // ---------- tab strip (top layout) ----------
+
+fn shows_clock(s: &Aero) -> bool {
+    s.settings.clock && !s.is_narrow()
+}
 
 /// Tabs shrink together once they no longer fit side by side.
 fn tab_width(s: &Aero) -> f32 {
     let pinned = s.tabs.iter().filter(|t| t.pinned).count() as f32;
     let others = (s.tabs.len() as f32 - pinned).max(1.0);
-    let room = s.size.width - theme::STRIP_OTHER_W - pinned * (theme::TAB_PINNED_W + theme::TAB_GAP);
+    let logo = if s.is_narrow() { 0.0 } else { theme::STRIP_LOGO_W };
+    let clock = if shows_clock(s) { theme::STRIP_CLOCK_W } else { 0.0 };
+    let room = s.size.width - theme::STRIP_BUTTONS_W - logo - clock - pinned * (theme::TAB_PINNED_W + theme::TAB_GAP);
     let ideal = (s.size.width * 0.15).clamp(theme::TAB_MIN_W, theme::TAB_MAX_W);
     ideal.min(room / others - theme::TAB_GAP).max(theme::TAB_PINNED_W)
 }
@@ -136,22 +180,36 @@ fn tab_bg(color: Color) -> impl Fn(&iced::Theme) -> container::Style {
     }
 }
 
+fn fill<'a>(w: impl Into<Length>, h: f32, color: Color) -> El<'a> {
+    container(Space::new())
+        .width(w)
+        .height(h)
+        .style(move |_| container::Style { background: Some(Background::Color(color)), ..Default::default() })
+        .into()
+}
+
+/// The light edge along the top of the active tab.
+fn top_light<'a>(tab_w: f32) -> El<'a> {
+    let line = fill(tab_w - 2.0 * theme::TAB_RADIUS, 1.0, theme::HAIRLINE);
+    container(line).padding(Padding { left: theme::TAB_RADIUS, ..Padding::ZERO }).into()
+}
+
 fn tab_strip(s: &Aero) -> El<'_> {
     let active = s.active_id();
     let tab_w = tab_width(s);
-    let tabs = s.tabs.iter().map(|t| {
+    let tab = |t: &Tab| -> El<'_> {
         let on = Some(t.id) == active;
         let color = tab_color(t, on);
         let bg = tab_bg(if on { theme::TAB_ACTIVE_BG } else { Color::TRANSPARENT });
         let hover_bg = tab_bg(if on { Color::TRANSPARENT } else { Color { a: 0.035, ..Color::WHITE } });
         if t.pinned || tab_w < theme::TAB_ICON_ONLY_W {
             let w = if t.pinned { theme::TAB_PINNED_W } else { tab_w };
-            let base = container(icon(tab_icon(t), 16.0, color)).center_x(w).center_y(theme::TAB_H).style(bg);
+            let base = container(tab_icon(s, t, color)).center_x(w).center_y(theme::TAB_H).style(bg);
             let over = container(Space::new()).width(w).height(theme::TAB_H).style(hover_bg);
             return hover(tab_mouse(t, base), over);
         }
         let label = row![
-            icon(tab_icon(t), 16.0, color),
+            tab_icon(s, t, color),
             text(tab_title(t)).size(13).color(color).wrapping(text::Wrapping::None),
         ]
         .spacing(11)
@@ -172,18 +230,34 @@ fn tab_strip(s: &Aero) -> El<'_> {
         .padding(Padding { right: 4.0, ..Padding::ZERO })
         .style(hover_bg);
         // The close button shows on the active tab and on hover, as in the design.
-        if on { stack![tab_mouse(t, base), close].into() } else { hover(tab_mouse(t, base), close) }
-    });
+        if on { stack![tab_mouse(t, base), close, top_light(tab_w)].into() } else { hover(tab_mouse(t, base), close) }
+    };
+    // A hairline in the gap between two tabs that are not active.
+    let mut tabs = row![].align_y(Alignment::Center);
+    let mut before: Option<&Tab> = None;
+    for t in s.tabs.iter() {
+        if let Some(b) = before {
+            let line = Some(b.id) != active && Some(t.id) != active;
+            let color = if line { theme::HAIRLINE } else { Color::TRANSPARENT };
+            tabs = tabs.push(container(fill(1.0, 18.0, color)).center_x(theme::TAB_GAP));
+        }
+        tabs = tabs.push(tab(t));
+        before = Some(t);
+    }
 
-    let brand = container(svg(icons::logo()).width(24).height(24)).padding(Padding { left: 6.0, right: 14.0, ..Padding::ZERO });
+    let brand = (!s.is_narrow()).then(|| {
+        container(svg(icons::logo()).width(24).height(24)).padding(Padding { left: 6.0, right: 14.0, ..Padding::ZERO })
+    });
+    let clock = shows_clock(s).then(|| {
+        container(text(&s.clock).size(13).color(theme::CLOCK_TEXT)).padding(Padding { right: 10.0, ..Padding::ZERO })
+    });
     container(
         row![
             brand,
-            row(tabs).spacing(theme::TAB_GAP),
+            tabs,
             icon_btn(icons::plus(), Some(Message::NewTab)),
             space::horizontal(),
-            text(&s.clock).size(13).color(theme::CLOCK_TEXT),
-            Space::new().width(10),
+            clock,
             icon_btn(icons::side(), Some(Message::SetLayout(TabLayout::Left))),
         ]
         .spacing(5)
@@ -201,7 +275,7 @@ fn rail(s: &Aero) -> El<'_> {
     let tabs = s.tabs.iter().map(|t| {
         let on = Some(t.id) == active;
         let color = tab_color(t, on);
-        let tile = |bg| container(icon(tab_icon(t), 16.0, color)).center(theme::RAIL_TAB).style(tab_bg(bg));
+        let tile = |bg| container(tab_icon(s, t, color)).center(theme::RAIL_TAB).style(tab_bg(bg));
         let base = tab_mouse(t, tile(if on { theme::TAB_ACTIVE_BG } else { Color::TRANSPARENT }));
         if on { base } else { hover(base, tile(theme::HOVER)) }
     });
@@ -238,46 +312,35 @@ fn nav_bar(s: &Aero) -> El<'_> {
     let zoom = (s.active_zoom() != 100).then(|| {
         button(text(format!("%{}", s.active_zoom())).size(12)).padding([5, 8]).on_press(Message::ZoomReset).style(btn_style(None))
     });
-    let address = container(
-        row![
-            icon(icons::search(), theme::ICON, theme::NAV_TEXT),
-            text_input("Ara veya adres gir", &s.address)
-                .id(ADDRESS_ID)
-                .on_input(Message::AddressInput)
-                .on_submit(Message::AddressSubmit)
-                .size(13)
-                .padding([8, 0])
-                .style(|_, _| text_input::Style {
-                    background: Background::Color(Color::TRANSPARENT),
-                    border: Border::default(),
-                    icon: theme::NAV_TEXT,
-                    placeholder: theme::PLACEHOLDER,
-                    value: Color::WHITE,
-                    selection: Color { a: 0.35, ..theme::ACCENT },
-                }),
-            zoom,
-            star,
-        ]
-        .spacing(9)
-        .align_y(Alignment::Center),
-    )
-    .padding(Padding { top: 0.0, right: 9.0, bottom: 0.0, left: 15.0 })
-    .style(|_| container::Style {
-        background: Some(Background::Color(theme::ADDR_BG)),
-        border: Border { radius: theme::ADDR_RADIUS.into(), width: 1.0, color: theme::ADDR_BORDER },
-        ..Default::default()
-    });
+    let right = if zoom.is_some() { 105.0 } else { 51.0 };
+    let address = field(
+        s,
+        text_input("Ara veya adres gir", &s.address)
+            .id(ADDRESS_ID)
+            .on_input(Message::AddressInput)
+            .on_submit(Message::AddressSubmit)
+            .size(13)
+            .padding(Padding { top: 9.0, right, bottom: 9.0, left: 41.0 }),
+        row![icon(icons::search(), theme::ICON, theme::NAV_TEXT), space::horizontal(), zoom, star]
+            .spacing(9)
+            .align_y(Alignment::Center)
+            .padding(Padding { right: 9.0, left: 15.0, ..Padding::ZERO }),
+        Field { bg: theme::ADDR_BG, border: theme::ADDR_BORDER, placeholder: theme::PLACEHOLDER, radius: theme::ADDR_RADIUS },
+    );
 
     let reload = if v.loading { icons::x() } else { icons::refresh() };
-    let avatar = container(text("ME").size(11).font(SEMIBOLD).color(theme::AVATAR_TEXT))
-        .center(28)
-        .style(|_| container::Style {
-            background: Some(Background::Color(theme::AVATAR_BG)),
-            border: Border { radius: 14.0.into(), ..Border::default() },
-            ..Default::default()
+    let avatar = (!s.is_narrow()).then(|| {
+        let face = container(text(&s.initials).size(11).font(SEMIBOLD).color(theme::AVATAR_TEXT)).center(28).style(|_| {
+            container::Style {
+                background: Some(Background::Color(theme::AVATAR_BG)),
+                border: Border { radius: 14.0.into(), ..Border::default() },
+                ..Default::default()
+            }
         });
+        container(face).padding([0, 7])
+    });
 
-    container(
+    let bar = container(
         row![
             icon_btn(icons::back(), (live && v.can_back).then_some(Message::Back)),
             icon_btn(icons::next(), (live && v.can_forward).then_some(Message::Forward)),
@@ -286,15 +349,27 @@ fn nav_bar(s: &Aero) -> El<'_> {
             shield(s),
             icon_btn(icons::dots(), Some(Message::TogglePanel(Panel::Menu))),
             download_button(s),
-            container(avatar).padding([0, 7]),
+            avatar,
         ]
         .spacing(2)
         .align_y(Alignment::Center),
     )
     .padding([0, 5])
-    .height(theme::NAV_H)
-    .center_y(theme::NAV_H)
-    .into()
+    .center_y(theme::NAV_H);
+    stack![bar].push(loading_bar(v.loading, v.progress)).into()
+}
+
+/// How far the page has loaded, along the bottom of the toolbar.
+fn loading_bar<'a>(loading: bool, progress: f32) -> Option<El<'a>> {
+    let done = (progress.clamp(0.03, 1.0) * 1000.0) as u16;
+    loading.then(|| {
+        let line = row![
+            fill(Length::FillPortion(done), theme::LOADING_H, theme::ACCENT),
+            fill(Length::FillPortion(1001 - done), theme::LOADING_H, Color::TRANSPARENT),
+        ];
+        let inset = theme::PAGE_PAD + theme::PAGE_RADIUS;
+        container(line).padding([0.0, inset]).height(Length::Fill).align_y(Alignment::End).into()
+    })
 }
 
 /// Content blocking on this site, with the number of blocked requests.
@@ -391,23 +466,13 @@ fn find_bar(s: &Aero) -> Option<El<'_>> {
         (_, 0) => "Bulunamadı".into(),
         (_, n) => format!("{} / {n}", f.active),
     };
-    let field = container(
-        text_input("Sayfada bul", &f.text)
-            .id(FIND_ID)
-            .on_input(Message::FindInput)
-            .on_submit(Message::FindSubmit)
-            .size(13)
-            .padding([7, 14])
-            .style(|_, _| text_input::Style {
-                background: Background::Color(theme::ADDR_BG),
-                border: Border { radius: 16.0.into(), width: 1.0, color: theme::PANEL_BORDER },
-                icon: theme::NAV_TEXT,
-                placeholder: theme::PLACEHOLDER,
-                value: Color::WHITE,
-                selection: Color { a: 0.35, ..theme::ACCENT },
-            }),
-    )
-    .width(theme::FIND_W);
+    let input = text_input("Sayfada bul", &f.text)
+        .id(FIND_ID)
+        .on_input(Message::FindInput)
+        .on_submit(Message::FindSubmit)
+        .size(13)
+        .padding([7, 14]);
+    let field = container(field(s, input, Space::new(), SMALL_FIELD)).width(theme::FIND_W);
     let step = |forward| (f.count > 0).then_some(Message::FindStep(forward));
     Some(bar(
         row![
@@ -486,23 +551,38 @@ fn page_area(s: &Aero) -> El<'_> {
 
 /// One handle for the whole run: `from_bytes` gives every handle a new id, and
 /// a new id means the JPEG is decoded and the page repainted on each redraw.
-static BACKDROP: std::sync::LazyLock<image::Handle> =
-    std::sync::LazyLock::new(|| image::Handle::from_bytes(&include_bytes!("../assets/newtab-orbit.jpg")[..]));
+fn backdrop(b: Backdrop) -> image::Handle {
+    static ALL: std::sync::LazyLock<[image::Handle; 3]> = std::sync::LazyLock::new(|| {
+        [
+            image::Handle::from_bytes(&include_bytes!("../assets/newtab-orbit.jpg")[..]),
+            image::Handle::from_bytes(&include_bytes!("../assets/newtab-copper.jpg")[..]),
+            image::Handle::from_bytes(&include_bytes!("../assets/newtab-blue.jpg")[..]),
+        ]
+    });
+    match b {
+        Backdrop::Orbit => ALL[0].clone(),
+        Backdrop::Copper => ALL[1].clone(),
+        Backdrop::BlueHour => ALL[2].clone(),
+    }
+}
 
 fn new_tab_page(s: &Aero) -> El<'_> {
-    let bg = image(BACKDROP.clone())
+    let bg = image(backdrop(s.settings.backdrop))
         .content_fit(ContentFit::Fill)
         .width(Length::Fill)
         .height(Length::Fill)
         .border_radius(theme::PAGE_RADIUS - 1.0);
 
-    let word = row![
-        svg(icons::logo()).width(61).height(61),
-        // Drawn lettering (assets/logo/aero-word.svg), viewBox 194.0 x 44.
-        svg(icons::wordmark()).width(203).height(46),
-    ]
-    .spacing(18)
-    .align_y(Alignment::Center);
+    let word = (s.size.height >= theme::LOW_H).then(|| {
+        let word = row![
+            svg(icons::logo()).width(61).height(61),
+            // Drawn lettering (assets/logo/aero-word.svg), viewBox 194.0 x 44.
+            svg(icons::wordmark()).width(203).height(46),
+        ]
+        .spacing(18)
+        .align_y(Alignment::Center);
+        container(word).padding(Padding { bottom: 32.0, ..Padding::ZERO })
+    });
 
     let go = button(icon(icons::next(), 18.0, theme::GO_TEXT))
         .padding(8)
@@ -518,36 +598,21 @@ fn new_tab_page(s: &Aero) -> El<'_> {
             shadow: Shadow::default(),
             snap: true,
         });
-    let search = container(
-        row![
-            icon(icons::search(), 18.0, theme::NAV_TEXT),
-            text_input("Web’de ara veya adres gir", &s.newtab_query)
-                .id(NEWTAB_SEARCH_ID)
-                .on_input(Message::NewTabInput)
-                .on_submit(Message::NewTabSubmit)
-                .size(16)
-                .padding([6, 0])
-                .style(|_, _| text_input::Style {
-                    background: Background::Color(Color::TRANSPARENT),
-                    border: Border::default(),
-                    icon: theme::NAV_TEXT,
-                    placeholder: theme::SEARCH_PLACEHOLDER,
-                    value: Color::WHITE,
-                    selection: Color { a: 0.35, ..theme::ACCENT },
-                }),
-            go,
-        ]
-        .spacing(14)
-        .align_y(Alignment::Center),
-    )
-    .padding(Padding { top: 12.0, right: 14.0, bottom: 12.0, left: 22.0 })
-    .max_width(630)
-    .style(|_| container::Style {
-        background: Some(Background::Color(theme::SEARCH_BG)),
-        border: Border { radius: 22.0.into(), width: 1.0, color: theme::SEARCH_BORDER },
-        // No shadow: the software renderer paints it outside the damaged area, so it piles up on every keystroke.
-        ..Default::default()
-    });
+    // No shadow: the software renderer paints it outside the damaged area, so it piles up on every keystroke.
+    let search = container(field(
+        s,
+        text_input("Web’de ara veya adres gir", &s.newtab_query)
+            .id(NEWTAB_SEARCH_ID)
+            .on_input(Message::NewTabInput)
+            .on_submit(Message::NewTabSubmit)
+            .size(16)
+            .padding(Padding { top: 19.0, right: 62.0, bottom: 19.0, left: 54.0 }),
+        row![icon(icons::search(), 18.0, theme::NAV_TEXT), space::horizontal(), go]
+            .align_y(Alignment::Center)
+            .padding(Padding { right: 14.0, left: 22.0, ..Padding::ZERO }),
+        Field { bg: theme::SEARCH_BG, border: theme::SEARCH_BORDER, placeholder: theme::SEARCH_PLACEHOLDER, radius: 22.0 },
+    ))
+    .max_width(630);
 
     let links = row(icons::shortcuts().into_iter().map(|(label, url, h)| {
         let tile = container(svg(h).width(22).height(22)).center(48).style(|_| container::Style {
@@ -564,7 +629,7 @@ fn new_tab_page(s: &Aero) -> El<'_> {
     }))
     .spacing(18);
 
-    let article = column![word, Space::new().height(32), search, Space::new().height(24), links, bookmark_grid(s)]
+    let article = column![word, search, Space::new().height(24), links, bookmark_grid(s)]
         .align_x(Alignment::Center)
         .width(Length::Fill)
         .padding([0, 30]);
@@ -574,8 +639,8 @@ fn new_tab_page(s: &Aero) -> El<'_> {
         Space::new().height(Length::FillPortion(6)),
     ];
 
-    let caption = container(
-        row![icon(icons::moon(), 18.0, theme::CAPTION_TEXT), text("Yörünge").size(13).color(theme::CAPTION_TEXT)]
+    let caption = (!s.is_narrow()).then(|| container(
+        row![icon(icons::moon(), 18.0, theme::CAPTION_TEXT), text(s.settings.backdrop.name()).size(13).color(theme::CAPTION_TEXT)]
             .spacing(9)
             .align_y(Alignment::Center),
     )
@@ -583,7 +648,7 @@ fn new_tab_page(s: &Aero) -> El<'_> {
     .height(Length::Fill)
     .align_x(Alignment::Start)
     .align_y(Alignment::End)
-    .padding(Padding { bottom: 26.0, left: 24.0, ..Padding::ZERO });
+    .padding(Padding { bottom: 26.0, left: 24.0, ..Padding::ZERO }));
 
     let corner = container(
         button(
@@ -611,7 +676,7 @@ fn new_tab_page(s: &Aero) -> El<'_> {
     .align_y(Alignment::End)
     .padding(18);
 
-    stack![bg, centered, caption, corner].into()
+    stack![bg, centered].push(caption).push(corner).into()
 }
 
 /// Bookmarks under the shortcuts, as many rows as the window has room for;
@@ -707,6 +772,31 @@ fn layout_options<'a>(s: &Aero) -> [El<'a>; 3] {
     ]
 }
 
+/// One page of the bookmarks or history panel. Middle click opens it behind.
+fn page_row<'a>(title: &'a str, url: &'a str, remove: Message) -> El<'a> {
+    let address = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let line = |t| text(t).wrapping(text::Wrapping::None);
+    let label = column![
+        line(if title.is_empty() { address } else { title }).size(14).color(Color::WHITE),
+        line(address).size(12).color(theme::PLACEHOLDER),
+    ]
+    .spacing(2);
+    let open = button(container(label).width(Length::Fill).clip(true))
+        .padding([8, 12])
+        .on_press(Message::Open(url.to_string()))
+        .style(btn_style(None));
+    let remove = button(icon(icons::x(), 14.0, theme::NAV_TEXT)).padding(8).on_press(remove).style(btn_style(None));
+    row![mouse_area(open).on_middle_press(Message::OpenInTab(url.to_string())), remove]
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+fn page_list<'a>(s: &Aero, rows: impl IntoIterator<Item = El<'a>>) -> El<'a> {
+    let list = column(rows).width(Length::Fill).padding(Padding { right: 10.0, ..Padding::ZERO });
+    container(scrollable(list)).max_height((s.size.height - 220.0).clamp(120.0, 420.0)).into()
+}
+
 fn download_row(d: &Download) -> El<'_> {
     let running = d.state == DownloadState::Running;
     let act = match d.state {
@@ -733,7 +823,11 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(option("Yeni sekme   (Ctrl+T)".into(), Message::NewTab));
             items.push(option("Kapatılan sekmeyi aç   (Ctrl+Shift+T)".into(), Message::ReopenTab));
             items.push(option("Sayfada bul   (Ctrl+F)".into(), Message::Shortcut(Shortcut::Find)));
+            items.push(option("Yer imleri".into(), Message::TogglePanel(Panel::Bookmarks)));
+            items.push(option("Geçmiş   (Ctrl+H)".into(), Message::TogglePanel(Panel::History)));
             items.push(option("İndirilenler   (Ctrl+J)".into(), Message::TogglePanel(Panel::Downloads)));
+            items.push(option("Tam ekran   (F11)".into(), Message::Shortcut(Shortcut::FullScreen)));
+            items.push(option("Yazdır   (Ctrl+P)".into(), Message::Shortcut(Shortcut::Print)));
             items.push(option("Ayarlar".into(), Message::OpenSettings));
             let asleep = s.tabs.iter().filter(|t| t.state == TabState::Sleeping).count();
             items.push(note(format!("Bellek: {} MB, uyuyan sekme: {asleep}", s.memory / (1024 * 1024))));
@@ -750,6 +844,29 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             }
             "İndirilenler"
         }
+        Panel::Bookmarks => {
+            if s.bookmarks.is_empty() {
+                items.push(note("Henüz kayıt yok. Adres çubuğundaki yıldız ya da Ctrl+D ekler."));
+            }
+            let rows = s.bookmarks.iter().rev();
+            items.push(page_list(s, rows.map(|b| page_row(&b.title, &b.url, Message::DropBookmark(b.id)))));
+            "Yer imleri"
+        }
+        Panel::History => {
+            let input = text_input("Geçmişte ara", &s.history_query)
+                .id(HISTORY_ID)
+                .on_input(Message::HistoryInput)
+                .size(13)
+                .padding([7, 14]);
+            items.push(field(s, input, Space::new(), SMALL_FIELD));
+            items.push(Space::new().height(6).into());
+            if s.history.is_empty() {
+                items.push(note(if s.history_query.is_empty() { "Henüz kayıt yok." } else { "Bulunamadı." }));
+            }
+            let rows = s.history.iter();
+            items.push(page_list(s, rows.map(|h| page_row(&h.title, &h.url, Message::ForgetVisit(h.url.clone())))));
+            "Geçmiş"
+        }
         Panel::Bookmark(id) => {
             if let Some(b) = s.bookmarks.iter().find(|b| b.id == id) {
                 items.push(note(b.title.as_str()));
@@ -765,7 +882,11 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             "İndirme bitmedi"
         }
         Panel::Personalize => {
-            items.push(option("✓  Yörünge".into(), Message::ClosePanel));
+            for b in Backdrop::ALL {
+                let tick = if s.settings.backdrop == b { "✓  " } else { "" };
+                items.push(option(format!("{tick}{}", b.name()), Message::SetBackdrop(b)));
+            }
+            items.push(option("Saati göster / gizle".into(), Message::SetClock(!s.settings.clock)));
             items.extend(layout_options(s));
             "Kişiselleştir"
         }

@@ -14,6 +14,7 @@ const fn rgba(hex: u32, a: f32) -> Color {
 pub const WINDOW_BG: Color = rgb(0x151517);
 pub const ACCENT: Color = rgb(0xffc299);
 pub const HOVER: Color = rgba(0xffffff, 0.075); // #ffffff13
+pub const PRESSED: Color = rgba(0xffffff, 0.12);
 pub const HAIRLINE: Color = rgba(0xffffff, 0.07); // #ffffff12
 
 // Tab strip (#strip / .tab)
@@ -25,8 +26,14 @@ pub const TAB_MIN_W: f32 = 110.0;
 pub const TAB_ICON_ONLY_W: f32 = 62.0;
 pub const TAB_PINNED_W: f32 = 38.0;
 pub const TAB_GAP: f32 = 3.0;
-/// Strip width taken by everything but the tabs (logo, +, clock, layout button).
-pub const STRIP_OTHER_W: f32 = 220.0;
+/// Below this window width the design leaves out clock, logo and avatar.
+pub const NARROW_W: f32 = 700.0;
+/// Below this window height the new-tab page leaves out the lettering.
+pub const LOW_H: f32 = 550.0;
+/// Strip width taken by the + and layout buttons, the logo and the clock.
+pub const STRIP_BUTTONS_W: f32 = 110.0;
+pub const STRIP_LOGO_W: f32 = 52.0;
+pub const STRIP_CLOCK_W: f32 = 58.0;
 pub const TAB_MAX_W: f32 = 230.0;
 pub const TAB_RADIUS: f32 = 10.0;
 pub const TAB_ACTIVE_BG: Color = rgb(0x343436);
@@ -49,7 +56,9 @@ pub const ADDR_RADIUS: f32 = 20.0;
 // What `view::nav_bar` puts left and right of the address field: buttons are
 // ICON + 16 wide, 2 px apart, inside 5 px padding, with 9 px around the field.
 pub const ADDR_LEFT: f32 = 5.0 + 3.0 * (ICON + 16.0 + 2.0) + 9.0;
-pub const ADDR_RIGHT: f32 = 9.0 + 3.0 * (ICON + 16.0 + 2.0) + 2.0 + 42.0 + 5.0;
+pub const ADDR_RIGHT: f32 = 9.0 + 3.0 * (ICON + 16.0 + 2.0) + 5.0;
+pub const AVATAR_W: f32 = 2.0 + 42.0;
+pub const LOADING_H: f32 = 2.0;
 pub const PLACEHOLDER: Color = rgb(0xa4a3aa);
 pub const AVATAR_BG: Color = rgb(0xffd3b3);
 pub const AVATAR_TEXT: Color = rgb(0x452416);

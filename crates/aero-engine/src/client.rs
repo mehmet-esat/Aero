@@ -1,7 +1,8 @@
 //! Per-tab CEF client: turns CEF callbacks into `EngineEvent`s.
 
 use crate::download::{AeroDownloads, Downloads};
-use crate::input::{AeroFocus, AeroKeyboard};
+use crate::input::{AeroFocus, AeroKeyboard, on_wheel};
+use crate::menu::AeroMenu;
 use crate::page_use::{AeroAudio, AeroDialogs, PageUse, on_answer};
 use crate::permission::{AeroPermissions, Asks};
 use crate::request::{AeroRequest, style_script};
@@ -198,6 +199,10 @@ wrap_client! {
             Some(AeroKeyboard::new(self.shared.clone()))
         }
 
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(AeroMenu::new(self.shared.clone(), self.tab))
+        }
+
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(AeroFocus::new(self.shared.clone(), self.tab))
         }
@@ -233,7 +238,11 @@ wrap_client! {
             _source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
-            (!is_popup(browser) && on_answer(&self.shared, self.tab, frame, message)) as i32
+            if is_popup(browser) {
+                return 0;
+            }
+            let Some(message) = message else { return 0 };
+            (on_wheel(&self.shared, message) || on_answer(&self.shared, self.tab, frame, message)) as i32
         }
     }
 }
@@ -273,6 +282,22 @@ wrap_display_handler! {
             self.shared.send(EngineEvent::TitleChanged { tab: self.tab, title: s(title) });
         }
 
+        fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            let Some(browser) = browser.filter(|b| b.is_popup() == 0) else { return };
+            // Taken, not cloned: a clone of a list CEF lends out is empty.
+            let url = icon_urls.and_then(|l| std::mem::take(l).into_iter().next());
+            if let (Some(host), Some(url)) = (browser.host(), url) {
+                let mut done = AeroIcon::new(self.shared.clone(), self.tab);
+                host.download_image(Some(&CefString::from(url.as_str())), 1, ICON_PX, 0, Some(&mut done));
+            }
+        }
+
+        fn on_loading_progress_change(&self, browser: Option<&mut Browser>, progress: f64) {
+            if !is_popup(browser) {
+                self.shared.send(EngineEvent::Progress { tab: self.tab, done: progress as f32 });
+            }
+        }
+
         fn on_fullscreen_mode_change(&self, browser: Option<&mut Browser>, fullscreen: i32) {
             if is_popup(browser) {
                 return;
@@ -283,6 +308,33 @@ wrap_display_handler! {
         fn on_media_access_change(&self, browser: Option<&mut Browser>, has_video_access: i32, has_audio_access: i32) {
             if !is_popup(browser) {
                 self.shared.page_use(self.tab, |u| u.capturing = has_video_access != 0 || has_audio_access != 0);
+            }
+        }
+    }
+}
+
+/// Tabs show icons at 16 logical pixels; this is enough for a 200 % screen.
+const ICON_PX: u32 = 32;
+
+wrap_download_image_callback! {
+    struct AeroIcon {
+        shared: Arc<Shared>,
+        tab: TabId,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _url: Option<&CefString>, _status: i32, image: Option<&mut Image>) {
+            let (mut w, mut h) = (0, 0);
+            let Some(bits) = image.filter(|i| i.is_empty() == 0).and_then(|i| {
+                i.as_bitmap(1.0, ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut w), Some(&mut h))
+            }) else {
+                return;
+            };
+            let mut rgba = vec![0; bits.size()];
+            bits.data(Some(&mut rgba), 0);
+            let (w, h) = (w.max(0) as u32, h.max(0) as u32);
+            if w > 0 && rgba.len() == (w * h * 4) as usize {
+                self.shared.send(EngineEvent::Favicon { tab: self.tab, w, h, rgba });
             }
         }
     }
@@ -354,9 +406,9 @@ wrap_load_handler! {
                 self.shared.send(EngineEvent::LoadStart { tab: self.tab });
             }
             let css = self.shared.filter().map(|f| f.cosmetic_css(&uf(&frame.url()))).unwrap_or_default();
-            if !css.is_empty() {
-                frame.execute_java_script(Some(&CefString::from(style_script(&css).as_str())), None, 0);
-            }
+            // Even an empty script creates the page's context, which Ctrl+wheel needs.
+            let script = if css.is_empty() { ";".to_string() } else { style_script(&css) };
+            frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
         }
 
         fn on_load_end(

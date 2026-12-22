@@ -1,9 +1,10 @@
-//! Keyboard shortcuts pressed inside a page, and keyboard focus changes.
+//! Keyboard shortcuts and Ctrl+wheel inside a page, and keyboard focus changes.
 
-use crate::client::{Shared, is_popup};
+use crate::client::{Shared, is_popup, uf};
 use aero_core::engine::EngineEvent;
 use aero_core::ids::TabId;
 use aero_core::shortcuts::{Mods, Shortcut, shortcut};
+use aero_core::zoom::Zoom;
 use cef::*;
 use std::sync::Arc;
 use windows_sys::Win32::Foundation::HWND;
@@ -69,6 +70,62 @@ wrap_focus_handler! {
             }
         }
     }
+}
+
+const WHEEL: &str = "aero.wheel";
+
+/// Reports Ctrl+wheel (and touchpad pinches, which look the same) that the page
+/// did not use itself: maps and drawing sites zoom their own content with it.
+/// The page's own listeners run after this one, hence the wait.
+const WATCH_WHEEL: &str = "(send=>{let d=0;const later=setTimeout;addEventListener('wheel',e=>{\
+if(!e.isTrusted||!e.ctrlKey)return;later(()=>{if(e.defaultPrevented)return;d+=e.deltaY;\
+if(Math.abs(d)>=50){send(d<0?1:-1);d=0}},0)},{passive:true,capture:true})})";
+
+/// Runs in the renderer for every new page and frame.
+pub fn watch_wheel(frame: &mut Frame, context: &mut V8Context) {
+    let mut watch = None;
+    context.eval(Some(&CefString::from(WATCH_WHEEL)), None, 0, Some(&mut watch), Some(&mut None));
+    let mut handler = AeroWheel::new(frame.clone());
+    let send = v8_value_create_function(Some(&CefString::from("send")), Some(&mut handler));
+    if let Some(watch) = watch.filter(|w| w.is_function() != 0) {
+        watch.execute_function(None, Some(&[send]));
+    }
+}
+
+wrap_v8_handler! {
+    struct AeroWheel {
+        frame: Frame,
+    }
+
+    impl V8Handler {
+        fn execute(
+            &self,
+            _name: Option<&CefString>,
+            _object: Option<&mut V8Value>,
+            arguments: Option<&[Option<V8Value>]>,
+            _retval: Option<&mut Option<V8Value>>,
+            _exception: Option<&mut CefString>,
+        ) -> i32 {
+            let step = arguments.and_then(|a| a.first()?.as_ref().map(|v| v.int_value())).unwrap_or(0);
+            if let Some(mut m) = process_message_create(Some(&CefString::from(WHEEL))) {
+                if let Some(list) = m.argument_list() {
+                    list.set_int(0, step);
+                }
+                self.frame.send_process_message(ProcessId::BROWSER, Some(&mut m));
+            }
+            1
+        }
+    }
+}
+
+/// Takes the renderer's report in the browser process.
+pub fn on_wheel(shared: &Shared, message: &mut ProcessMessage) -> bool {
+    if uf(&message.name()) != WHEEL {
+        return false;
+    }
+    let z = if message.argument_list().is_some_and(|l| l.int(0) > 0) { Zoom::In } else { Zoom::Out };
+    shared.send(EngineEvent::Shortcut(Shortcut::Zoom(z)));
+    true
 }
 
 /// Whether Windows keyboard focus is in the browser's own window.

@@ -38,7 +38,7 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     if let Some(code) = aero_engine::run_subprocess_if_needed(&sandbox) {
         return code;
     }
-    let cli = Cli::parse(std::env::args().skip(1));
+    let cli = Cli::from_env();
     let profile = cli.profile.clone().unwrap_or_else(cli::default_profile);
 
     if let Some(url) = &cli.smoke {
@@ -47,12 +47,14 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
 
     let (engine, events) = match aero_engine::init(&profile, &sandbox) {
         Ok(v) => v,
-        Err(e) => {
+        // The running Aero opens what we were given.
+        Err(aero_engine::InitError::AlreadyRunning) => return 0,
+        Err(aero_engine::InitError::Failed(e)) => {
             eprintln!("Aero başlatılamadı: {e}");
             return 2;
         }
     };
-    let result = app::run(engine.clone(), events, profile, cli.open_urls);
+    let result = app::run(engine.clone(), events, profile, cli.open_urls, cli.open);
     if engine.live_count() == 0 {
         engine.shutdown();
     } else {

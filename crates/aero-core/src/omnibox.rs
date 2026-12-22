@@ -46,8 +46,13 @@ pub fn resolve(input: &str, search_template: &str) -> Option<Resolved> {
         return Some(Resolved::Url(u));
     }
 
-    let q: String = form_urlencoded::byte_serialize(text.as_bytes()).collect();
-    Some(Resolved::Search(search_template.replace("{q}", &q)))
+    Some(Resolved::Search(search_url(&text, search_template)))
+}
+
+/// The address that searches for `text`, whatever it looks like.
+pub fn search_url(text: &str, search_template: &str) -> String {
+    let q: String = form_urlencoded::byte_serialize(text.trim().as_bytes()).collect();
+    search_template.replace("{q}", &q)
 }
 
 fn is_drive_path(s: &str) -> bool {

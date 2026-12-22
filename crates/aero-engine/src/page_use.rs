@@ -103,8 +103,8 @@ pub fn sleep_if_unused(shared: Arc<Shared>, tab: TabId, browser: Browser) {
 }
 
 /// Takes a frame's answer in the browser process.
-pub fn on_answer(shared: &Shared, tab: TabId, frame: Option<&mut Frame>, message: Option<&mut ProcessMessage>) -> bool {
-    let (Some(frame), Some(message)) = (frame, message) else { return false };
+pub fn on_answer(shared: &Shared, tab: TabId, frame: Option<&mut Frame>, message: &mut ProcessMessage) -> bool {
+    let Some(frame) = frame else { return false };
     if uf(&message.name()) != MESSAGE {
         return false;
     }
@@ -117,6 +117,17 @@ wrap_render_process_handler! {
     pub struct AeroRenderer {}
 
     impl RenderProcessHandler {
+        fn on_context_created(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            context: Option<&mut V8Context>,
+        ) {
+            if let (Some(frame), Some(context)) = (frame, context) {
+                crate::input::watch_wheel(frame, context);
+            }
+        }
+
         fn on_process_message_received(
             &self,
             _browser: Option<&mut Browser>,

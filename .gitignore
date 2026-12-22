@@ -4,3 +4,4 @@
 /tools/ninja/
 *.pdb
 /.superpowers/
+/dist/

@@ -7,7 +7,10 @@ use std::path::PathBuf;
 pub struct Cli {
     pub profile: Option<PathBuf>,
     pub smoke: Option<String>,
+    /// Test switch: opens only these and leaves the saved session alone.
     pub open_urls: Vec<String>,
+    /// Addresses or files given by Windows or the user, opened as new tabs.
+    pub open: Vec<String>,
 }
 
 impl Cli {
@@ -23,8 +26,29 @@ impl Cli {
                         cli.open_urls.push(u);
                     }
                 }
+                _ if !a.starts_with("--") => cli.open.push(a),
                 _ => {}
             }
+        }
+        cli
+    }
+
+    /// Reads this process's command line. Windows starts the default browser
+    /// with `--single-argument <address>`: all that follows is one address, so
+    /// quotes or switches inside a link from another program mean nothing.
+    /// Chromium reads the switch the same way.
+    pub fn from_env() -> Cli {
+        const SINGLE: &str = " --single-argument ";
+        // SAFETY: Windows returns a NUL-terminated string that lives as long as the process.
+        let line = unsafe {
+            let p = windows_sys::Win32::System::Environment::GetCommandLineW();
+            let len = (0..).take_while(|i| *p.add(*i) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
+        };
+        let args = std::env::args().skip(1).take_while(|a| a != SINGLE.trim());
+        let mut cli = Cli::parse(args);
+        if let Some((_, address)) = line.split_once(SINGLE) {
+            cli.open.push(address.trim().to_string());
         }
         cli
     }
@@ -56,6 +80,13 @@ mod tests {
         let c = p(&["--open-urls", "a.com", "b.com", "--profile", "x"]);
         assert_eq!(c.open_urls, vec!["a.com", "b.com"]);
         assert_eq!(c.profile, Some(PathBuf::from("x")));
+    }
+
+    #[test]
+    fn plain_arguments_are_opened() {
+        let c = p(&["C:\\sayfa.html", "--profile", "x", "https://a.test"]);
+        assert_eq!(c.open, ["C:\\sayfa.html", "https://a.test"]);
+        assert!(c.open_urls.is_empty());
     }
 
     #[test]

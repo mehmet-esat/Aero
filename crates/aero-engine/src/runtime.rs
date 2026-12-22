@@ -22,6 +22,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
 };
 
+/// Chromium's major version, for the settings page.
+pub const CHROMIUM: i32 = sys::CHROME_VERSION_MAJOR;
+
 fn main_args() -> (MainArgs, Option<CommandLine>) {
     // Initialize the CEF API version before any other call.
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
@@ -50,13 +53,14 @@ pub fn run_subprocess_if_needed(sandbox: &Sandbox) -> Option<i32> {
     if !is_sub {
         return None;
     }
-    let mut app = AeroApp::new(Arc::new(Mutex::new(None)));
+    let mut app = AeroApp::new(Arc::default(), Arc::default());
     Some(execute_process(Some(&main_args), Some(&mut app), sandbox.0))
 }
 
 wrap_app! {
     struct AeroApp {
         ready: Arc<Mutex<Option<Sender<()>>>>,
+        events: Arc<Mutex<Option<Sender<EngineEvent>>>>,
     }
 
     impl App {
@@ -77,7 +81,7 @@ wrap_app! {
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            Some(AeroBrowserProcess::new(self.ready.clone()))
+            Some(AeroBrowserProcess::new(self.ready.clone(), self.events.clone()))
         }
 
         fn render_process_handler(&self) -> Option<RenderProcessHandler> {
@@ -89,6 +93,7 @@ wrap_app! {
 wrap_browser_process_handler! {
     struct AeroBrowserProcess {
         ready: Arc<Mutex<Option<Sender<()>>>>,
+        events: Arc<Mutex<Option<Sender<EngineEvent>>>>,
     }
 
     impl BrowserProcessHandler {
@@ -96,6 +101,25 @@ wrap_browser_process_handler! {
             if let Some(tx) = self.ready.lock().ok().and_then(|mut r| r.take()) {
                 let _ = tx.send(());
             }
+        }
+
+        /// Another `aero.exe` was started with this profile. It hands over its
+        /// command line and ends.
+        fn on_already_running_app_relaunch(
+            &self,
+            command_line: Option<&mut CommandLine>,
+            _current_directory: Option<&CefString>,
+        ) -> i32 {
+            let mut args = CefStringList::new();
+            if let Some(c) = command_line {
+                c.arguments(Some(&mut args));
+            }
+            if let Some(tx) = self.events.lock().ok().and_then(|e| e.clone()) {
+                // Chromium passes the line on with its closing NUL.
+                let args = args.into_iter().map(|a| a.trim_end_matches('\0').to_string()).collect();
+                let _ = tx.send(EngineEvent::Relaunched { args });
+            }
+            1
         }
     }
 }
@@ -106,19 +130,32 @@ pub struct CefEngine {
     shared: Arc<Shared>,
 }
 
+pub enum InitError {
+    /// Aero already runs with this profile and has taken over the command line.
+    AlreadyRunning,
+    Failed(String),
+}
+
+impl From<String> for InitError {
+    fn from(e: String) -> Self {
+        InitError::Failed(e)
+    }
+}
+
 /// Initializes CEF with its profile under `profile_dir` and waits until it is
 /// ready to create browsers.
-pub fn init(profile_dir: &Path, sandbox: &Sandbox) -> Result<(CefEngine, Receiver<EngineEvent>), String> {
+pub fn init(profile_dir: &Path, sandbox: &Sandbox) -> Result<(CefEngine, Receiver<EngineEvent>), InitError> {
     let (main_args, _) = main_args();
     let root = profile_dir.join("cef");
     std::fs::create_dir_all(&root).map_err(|e| format!("profile dir: {e}"))?;
 
     if sandbox.0.is_null() {
-        return Err("sandbox is missing; start aero.exe made by scripts/build.ps1".into());
+        return Err("sandbox is missing; start aero.exe made by scripts/build.ps1".to_string().into());
     }
 
     let (ready_tx, ready_rx) = mpsc::channel();
-    let mut app = AeroApp::new(Arc::new(Mutex::new(Some(ready_tx))));
+    let (tx, rx) = mpsc::channel();
+    let mut app = AeroApp::new(Arc::new(Mutex::new(Some(ready_tx))), Arc::new(Mutex::new(Some(tx.clone()))));
     let settings = Settings {
         no_sandbox: 0,
         multi_threaded_message_loop: 1,
@@ -135,13 +172,15 @@ pub fn init(profile_dir: &Path, sandbox: &Sandbox) -> Result<(CefEngine, Receive
         ..Default::default()
     };
     if initialize(Some(&main_args), Some(&settings), Some(&mut app), sandbox.0) != 1 {
-        return Err("CEF initialize failed (see cef.log in the profile folder)".into());
+        if get_exit_code() == Resultcode::NORMAL_EXIT_PROCESS_NOTIFIED.get_raw() {
+            return Err(InitError::AlreadyRunning);
+        }
+        return Err("CEF initialize failed (see cef.log in the profile folder)".to_string().into());
     }
     ready_rx
         .recv_timeout(Duration::from_secs(15))
         .map_err(|_| "CEF context did not initialize in 15 s".to_string())?;
 
-    let (tx, rx) = mpsc::channel();
     let shared = Arc::new(Shared::new(tx));
     Ok((CefEngine { shared }, rx))
 }
@@ -402,6 +441,18 @@ impl Engine for CefEngine {
                 h.exit_fullscreen(1);
             }
         });
+    }
+
+    fn print(&self, tab: TabId) {
+        self.with_browser(tab, |b| {
+            if let Some(h) = b.host() {
+                h.print();
+            }
+        });
+    }
+
+    fn open_dev_tools(&self, tab: TabId) {
+        self.with_browser(tab, |b| crate::menu::dev_tools(&b, None));
     }
 
     fn set_download_dir(&self, dir: PathBuf) {

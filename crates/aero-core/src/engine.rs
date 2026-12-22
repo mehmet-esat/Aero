@@ -61,9 +61,15 @@ pub enum EngineEvent {
     AddressChanged { tab: TabId, url: String },
     TitleChanged { tab: TabId, title: String },
     LoadingState { tab: TabId, loading: bool, can_back: bool, can_forward: bool },
-    FaviconUrl { tab: TabId, url: String },
+    /// How much of the page has loaded, from 0 to 1.
+    Progress { tab: TabId, done: f32 },
+    /// The site's icon, as straight RGBA.
+    Favicon { tab: TabId, w: u32, h: u32, rgba: Vec<u8> },
     OpenRequested { opener: TabId, url: String, kind: PopupKind },
-    AudioState { tab: TabId, playing: bool },
+    /// The user picked "search for this" on selected text.
+    SearchRequested { opener: TabId, text: String },
+    /// Aero was started again with this profile; `args` are the addresses given.
+    Relaunched { args: Vec<String> },
     LoadError { tab: TabId, url: String, code: i32, text: String },
     /// A page, not an error page, starts to show.
     LoadStart { tab: TabId },
@@ -100,9 +106,10 @@ impl EngineEvent {
             AddressChanged { tab, .. }
             | TitleChanged { tab, .. }
             | LoadingState { tab, .. }
-            | FaviconUrl { tab, .. }
+            | Progress { tab, .. }
+            | Favicon { tab, .. }
             | OpenRequested { opener: tab, .. }
-            | AudioState { tab, .. }
+            | SearchRequested { opener: tab, .. }
             | LoadError { tab, .. }
             | LoadStart { tab }
             | LoadEnd { tab, .. }
@@ -114,7 +121,7 @@ impl EngineEvent {
             | Slept { tab }
             | FindResult { tab, .. }
             | PermissionAsked { tab, .. } => Some(*tab),
-            Shortcut(_) | PopupClosed | Download(_) | PermissionGone { .. } => None,
+            Shortcut(_) | Relaunched { .. } | PopupClosed | Download(_) | PermissionGone { .. } => None,
         }
     }
 }
@@ -143,6 +150,9 @@ pub trait Engine: Send + Sync {
     fn stop_find(&self, tab: TabId);
     fn set_zoom(&self, tab: TabId, level: f64);
     fn exit_fullscreen(&self, tab: TabId);
+    fn print(&self, tab: TabId);
+    /// Opens Chromium's developer tools in a window of their own.
+    fn open_dev_tools(&self, tab: TabId);
     fn set_download_dir(&self, dir: PathBuf);
     fn cancel_download(&self, id: u32);
     fn answer_permission(&self, id: u64, answer: PermissionAnswer);

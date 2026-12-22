@@ -1,0 +1,24 @@
+# Sürüm çıkarma
+
+## Paket
+
+```powershell
+.\scripts\package.ps1
+```
+
+`dist\Aero-Setup-<sürüm>.exe` çıkar. NSIS 3 gerekir (`makensis.exe`; PATH'te, `Program Files (x86)\NSIS`'te ya da Tauri'nin indirdiği kopyada aranır). Kurucu yalnızca o kullanıcıya kurar, yönetici izni istemez. İmzalı değildir: internetten indirilirse Windows SmartScreen uyarır.
+
+Aero açıkken `target\release\aero.dll` kilitlidir. O zaman başka klasöre derle: `$env:CARGO_TARGET_DIR = "$PWD\target\alt"`.
+
+## Aylık güncelleme
+
+Chromium'un güvenlik yamaları yalnızca CEF yükseltilince gelir. Bu yüzden ayda bir:
+
+1. `Cargo.toml` → `cef = "=<yeni sürüm>"` (<https://crates.io/crates/cef>), `version`'u artır.
+2. CEF dosyaları ilk derlemede `cef\<sürüm>\` altına kendiliğinden iner (`.cargo\config.toml` → `CEF_PATH`). Yeni sürüm çalışınca eski klasörü sil.
+3. `. .\scripts\env.ps1; cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings`
+4. `.\scripts\build.ps1`, sonra duman testi: `aero.exe --profile <boş klasör> --smoke https://example.com` çıkış kodu 0 olmalı.
+5. Sandbox'ı denetle: hiçbir süreçte `--no-sandbox` olmamalı, renderer'lar Untrusted bütünlükte olmalı.
+6. `.\scripts\measure.ps1 -ProfileDir <boş klasör>` → `memory.md`'ye yaz; hedef 5 site ≤ 300 MB.
+7. Elle bak: YouTube, tam ekran, indirme, kamera izni, Google girişi, sekme uyutma.
+8. `.\scripts\package.ps1`, commit, `git tag v<sürüm>`.

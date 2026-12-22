@@ -1,4 +1,5 @@
-# Builds Aero into target\release (or target\debug with -Dev).
+# Builds Aero into target\release (or target\debug with -Dev; another target folder with
+# CARGO_TARGET_DIR, for when the usual one is running).
 # aero.exe is CEF's bootstrap.exe with our icon, version and manifest; it holds the
 # sandbox and loads aero.dll, which is the browser itself.
 param([switch]$Dev)
@@ -9,7 +10,8 @@ $flags = @('build', '-p', 'aero-app', '--manifest-path', "$root\Cargo.toml"); if
 # Cargo reports on stderr; that is not an error.
 $ErrorActionPreference = 'Continue'; cargo @flags; $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$out = "$root\target\$(if ($Dev) { 'debug' } else { 'release' })"
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$root\target" }
+$out = "$target\$(if ($Dev) { 'debug' } else { 'release' })"
 
 Add-Type -TypeDefinition @'
 using System; using System.IO; using System.Runtime.InteropServices; using System.Text;
