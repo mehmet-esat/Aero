@@ -6,9 +6,9 @@
 - `Browser`, `RefGuard` sayesinde `Send + Sync`; `HashMap<TabId, Browser>` bir `Mutex` içinde tutulabilir.
 - Komutlar `post_task(ThreadId::UI, ...)` ile (`wrap_task!`), bkz. `ui_task.rs`.
 - **Kapanış:** `DoClose` 1 döndürür (0 dönerse CEF üst pencereye WM_CLOSE yollar ve bütün tarayıcı kapanır). Bu durumda tarayıcının kendi HWND'sini `DestroyWindow` ile biz yok ediyoruz; ardından `OnBeforeClose` gelir.
-- Sandbox: `cef/sandbox` özelliği var, ama Windows'ta cdylib + `bootstrap.exe` düzeni istiyor (`bundle-cef-app`). Görev 11'de.
+- **Sandbox (açık):** Windows'ta yalnızca CEF'in `bootstrap.exe`'si üzerinden çalışır. `scripts/build.ps1` onu Aero'nun simgesi, sürümü ve manifest'iyle `aero.exe` yapar; o da kendi adındaki `aero.dll`'i yükleyip `RunWinMain`'i çağırır. `sandbox_info` hem `execute_process` hem `initialize`'a verilir. Denetlendi: renderer ve depolama süreci Untrusted, GPU süreci Low bütünlükte ve kısıtlı; ağ süreci Chromium'un kendi varsayılanı gereği kısıtsız. `cargo run` yoktur, `cargo build` tek başına `aero.exe` üretmez.
 - Derleme: `libcef_dll_wrapper` CMake + Ninja ile derleniyor (`tools/`, `scripts/env.ps1`). CEF ikili dosyaları `cef/158.0.7/` (609 MB, git dışı).
-- Manifest (Windows 10 uyumluluğu) olmadan Chromium çalışmaz: `crates/aero-app/build.rs`.
+- Manifest (Windows 10 uyumluluğu) olmadan Chromium çalışmaz: `scripts/aero.manifest`.
 - **Odak:** `OnSetFocus(NAVIGATION)` ilk yüklemede de gelir. Sekme klavyeye zaten sahipken reddedilirse Windows odağı sayfada görünür ama `OnGotFocus` gelmez ve sayfaya tıklanana kadar hiçbir tuş `OnPreKeyEvent`'e ulaşmaz.
 - **Yükleme hatası sırası:** `OnLoadError` → `OnLoadEnd` (Chromium'un kendi hata sayfası için). `OnLoadStart` hata sayfasında gelmez; hatayı temizleyen odur.
 - `background_color`, zemini olmayan sayfaların rengidir; beyaz kalmalı.

@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[[bin]]
+[lib]
 name = "aero"
-path = "src/main.rs"
+crate-type = ["cdylib"]
 
 [dependencies]
 aero-core.workspace = true
@@ -19,11 +19,6 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 raw-window-handle = "0.6"
 tokio = { version = "1", features = ["time"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
-
-[build-dependencies]
-embed-manifest = "1"
-winresource = "0.1"
-
 
 [dev-dependencies]
 resvg = "0.45"

@@ -30,17 +30,28 @@ fn main_args() -> (MainArgs, Option<CommandLine>) {
     (args.as_main_args().clone(), cmd)
 }
 
+/// Chromium's sandbox, set up by the bootstrap exe before our code is loaded.
+pub struct Sandbox(*mut u8);
+
+impl Sandbox {
+    /// # Safety
+    /// `info` must be the `sandbox_info` CEF's bootstrap passed to `RunWinMain`.
+    pub unsafe fn from_bootstrap(info: *mut std::ffi::c_void) -> Self {
+        Self(info.cast())
+    }
+}
+
 /// CEF starts renderer, GPU and utility processes from this same exe with a
 /// `--type=` switch. Call first thing in `main`: `Some(code)` means this is such
 /// a sub-process, which has already run and must exit with `code`.
-pub fn run_subprocess_if_needed() -> Option<i32> {
+pub fn run_subprocess_if_needed(sandbox: &Sandbox) -> Option<i32> {
     let (main_args, cmd) = main_args();
     let is_sub = cmd.is_some_and(|c| c.has_switch(Some(&CefString::from("type"))) != 0);
     if !is_sub {
         return None;
     }
     let mut app = AeroApp::new(Arc::new(Mutex::new(None)));
-    Some(execute_process(Some(&main_args), Some(&mut app), std::ptr::null_mut()))
+    Some(execute_process(Some(&main_args), Some(&mut app), sandbox.0))
 }
 
 wrap_app! {
@@ -97,15 +108,19 @@ pub struct CefEngine {
 
 /// Initializes CEF with its profile under `profile_dir` and waits until it is
 /// ready to create browsers.
-pub fn init(profile_dir: &Path) -> Result<(CefEngine, Receiver<EngineEvent>), String> {
+pub fn init(profile_dir: &Path, sandbox: &Sandbox) -> Result<(CefEngine, Receiver<EngineEvent>), String> {
     let (main_args, _) = main_args();
     let root = profile_dir.join("cef");
     std::fs::create_dir_all(&root).map_err(|e| format!("profile dir: {e}"))?;
 
+    if sandbox.0.is_null() {
+        return Err("sandbox is missing; start aero.exe made by scripts/build.ps1".into());
+    }
+
     let (ready_tx, ready_rx) = mpsc::channel();
     let mut app = AeroApp::new(Arc::new(Mutex::new(Some(ready_tx))));
     let settings = Settings {
-        no_sandbox: 1,
+        no_sandbox: 0,
         multi_threaded_message_loop: 1,
         persist_session_cookies: 1,
         // Chromium's own dialogs and menus, and the language sites are asked for.
@@ -119,7 +134,7 @@ pub fn init(profile_dir: &Path) -> Result<(CefEngine, Receiver<EngineEvent>), St
         background_color: 0xFFFF_FFFF,
         ..Default::default()
     };
-    if initialize(Some(&main_args), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
+    if initialize(Some(&main_args), Some(&settings), Some(&mut app), sandbox.0) != 1 {
         return Err("CEF initialize failed (see cef.log in the profile folder)".into());
     }
     ready_rx
