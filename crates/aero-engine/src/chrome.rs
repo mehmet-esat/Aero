@@ -59,10 +59,16 @@ pub fn set_preferences(browser: &Browser) {
         return;
     }
     let Some(context) = browser.host().and_then(|h| h.request_context()) else { return };
-    // Aero shows downloads itself.
-    if let Some(mut off) = value_create() {
+    for name in [
+        // Aero shows downloads itself.
+        "download_bubble.partial_view_enabled",
+        // Asks Google about every password typed in, and always gets an error: that
+        // needs a key CEF does not have (docs/notes/network.md).
+        "profile.password_manager_leak_detection",
+    ] {
+        let Some(mut off) = value_create() else { return };
         off.set_bool(0);
-        let name = CefString::from("download_bubble.partial_view_enabled");
+        let name = CefString::from(name);
         // An empty one would go over as null, and CEF would refuse the call.
         let mut error = CefString::from("?");
         if context.set_preference(Some(&name), Some(&mut off), Some(&mut error)) == 0 {

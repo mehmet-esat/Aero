@@ -110,7 +110,12 @@ wrap_app! {
                         BackForwardCacheTimeToLiveControl:time_to_live_seconds/120";
             add_to_switch(cl, "enable-features", back, ',');
             // The new way of drawing asks for 300 MB more and is no smoother here.
-            add_to_switch(cl, "disable-features", "SkiaGraphite", ',');
+            // The rest only tells Google something and gives nothing back here: a question
+            // about its AI search and one for the time at every start, and the outline of
+            // every form (docs/notes/network.md).
+            let off = "SkiaGraphite,AimEnabled,AimServerEligibilityEnabled,NetworkTimeServiceQuerying,\
+                       AutofillServerCommunication";
+            add_to_switch(cl, "disable-features", off, ',');
             // A playing video keeps up to 150 MB of itself otherwise. This is half a minute
             // of 4K; what Chromium itself uses on small devices.
             for (name, mb) in [("mse-video-buffer-size-limit-mb", "30"), ("mse-audio-buffer-size-limit-mb", "4")] {
