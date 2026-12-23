@@ -193,7 +193,7 @@ pub struct Chosen {
     pub first: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Sync {
     pub place: Option<Place>,
     pub chosen: Option<Chosen>,

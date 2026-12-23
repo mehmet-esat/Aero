@@ -128,8 +128,47 @@ thread_local! {
     static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
-pub fn set_scale(scale: f32) {
-    SCALE.set(scale);
+/// All of a window. Several may lie on screens of different scale.
+pub fn scaled<'a>(scale: f32, content: impl Into<El<'a>>) -> El<'a> {
+    Element::new(Scaled { content: content.into(), scale })
+}
+
+struct Scaled<'a> {
+    content: El<'a>,
+    scale: f32,
+}
+
+impl Widget<Message, Theme, Renderer> for Scaled<'_> {
+    as_content!();
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        SCALE.set(self.scale);
+        self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        SCALE.set(self.scale);
+        self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+    }
 }
 
 /// To whole pixels of the screen: text and icons that move together would else
@@ -864,12 +903,13 @@ impl<'a> From<Steps> for El<'a> {
 }
 
 /// Tells Windows where a part of the window is that it takes care of.
-pub fn part<'a>(part: Part, content: impl Into<El<'a>>) -> El<'a> {
-    Element::new(Marked { content: content.into(), part })
+pub fn part<'a>(window: Option<isize>, part: Part, content: impl Into<El<'a>>) -> El<'a> {
+    Element::new(Marked { content: content.into(), window: window.unwrap_or_default(), part })
 }
 
 struct Marked<'a> {
     content: El<'a>,
+    window: isize,
     part: Part,
 }
 
@@ -900,7 +940,7 @@ impl Widget<Message, Theme, Renderer> for Marked<'_> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        frame::set_part(self.part, layout.bounds());
+        frame::set_part(self.window, self.part, layout.bounds());
         self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
     }
 }

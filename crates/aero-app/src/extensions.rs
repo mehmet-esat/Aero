@@ -47,6 +47,7 @@ impl Extension {
     }
 }
 
+#[derive(Clone)]
 pub struct Extensions {
     dir: PathBuf,
     pub list: Vec<Extension>,

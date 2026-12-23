@@ -67,6 +67,13 @@ pub struct Split {
 const MIN_SHARE: f32 = 0.2;
 const MAX_CLOSED: usize = 25;
 
+/// A tab on its way to another window, with the one shown beside it.
+#[derive(Clone, Debug)]
+pub struct Moving {
+    pub tabs: Vec<Tab>,
+    share: Option<f32>,
+}
+
 #[derive(Default)]
 pub struct Tabs {
     list: Vec<Tab>,
@@ -78,6 +85,54 @@ pub struct Tabs {
 }
 
 impl Tabs {
+    /// A list whose tabs and groups get numbers from `first` on: those of several
+    /// windows must not have the same.
+    pub fn numbered_from(first: u64) -> Tabs {
+        Tabs { next_id: first, ..Default::default() }
+    }
+
+    /// Hands a tab over to another window. It keeps its number and leaves its group.
+    pub fn give(&mut self, id: TabId) -> Option<Moving> {
+        let ids = self.together(id);
+        let at = self.index(ids[0])?;
+        let share = self.split(id).map(|s| s.share);
+        let mut tabs = self.take(&ids);
+        for t in &mut tabs {
+            t.group = None;
+        }
+        if self.active.is_some_and(|a| ids.contains(&a)) {
+            self.active = self.nearest(at);
+        }
+        self.settle();
+        Some(Moving { tabs, share })
+    }
+
+    /// Takes tabs of another window in, before `before` or at the end, and shows the first.
+    pub fn take_in(&mut self, new: Moving, before: Option<TabId>) {
+        let ids: Vec<TabId> = new.tabs.iter().map(|t| t.id).collect();
+        let at = before.and_then(|b| self.index(b)).unwrap_or(self.list.len());
+        self.place(new.tabs, at);
+        if let (Some(share), [left, right]) = (new.share, &ids[..]) {
+            self.set_side_by_side(*left, *right, share);
+        }
+        self.active = ids.first().copied().or(self.active);
+        self.settle();
+    }
+
+    /// The tabs of a window that was closed can be reopened here.
+    pub fn inherit(&mut self, other: Tabs) {
+        let open = other.list.into_iter().filter(|t| t.state != TabState::NewTab);
+        let all = other.closed.into_iter().map(|(_, t)| t).chain(open);
+        self.closed.extend(all.map(|t| (self.list.len(), Tab { group: None, ..t })));
+        self.closed.drain(..self.closed.len().saturating_sub(MAX_CLOSED));
+    }
+
+    /// The tab to show when the one that was at `i` is gone.
+    fn nearest(&self, i: usize) -> Option<TabId> {
+        let near = || self.list[i..].iter().chain(self.list[..i].iter().rev());
+        near().find(|t| !self.is_hidden(t)).or_else(|| near().next()).map(|t| t.id)
+    }
+
     /// Opens a tab right of the active one, but not in its group. `None` opens the
     /// new-tab page.
     pub fn open(&mut self, url: Option<String>, foreground: bool) -> TabId {
@@ -114,8 +169,7 @@ impl Tabs {
             }
         }
         if self.active == Some(id) {
-            let near = || self.list[i..].iter().chain(self.list[..i].iter().rev());
-            self.active = beside.or_else(|| near().find(|t| !self.is_hidden(t)).or_else(|| near().next()).map(|t| t.id));
+            self.active = beside.or_else(|| self.nearest(i));
         }
         self.settle();
         self.active
@@ -145,7 +199,7 @@ impl Tabs {
     /// Moves a tab in front of another, or to the end, into `group` or out of any.
     /// The one beside it comes along. Where it may not go, it goes near there.
     pub fn move_before(&mut self, id: TabId, before: Option<TabId>, group: Option<GroupId>) {
-        let ids = self.block(id);
+        let ids = self.together(id);
         if before.is_some_and(|b| ids.contains(&b)) {
             return;
         }
@@ -166,7 +220,7 @@ impl Tabs {
         if self.get(id).is_none_or(|t| t.pinned == pinned) {
             return;
         }
-        let mut block = self.take(&self.block(id));
+        let mut block = self.take(&self.together(id));
         for t in &mut block {
             (t.pinned, t.group) = (pinned, None);
         }
@@ -227,7 +281,7 @@ impl Tabs {
         if self.group(group).is_none() || self.get(id).is_none_or(|t| t.group == Some(group)) {
             return;
         }
-        let ids = self.block(id);
+        let ids = self.together(id);
         let from = self.index(ids[0]).unwrap_or(0);
         let mut block = self.take(&ids);
         for t in &mut block {
@@ -240,7 +294,7 @@ impl Tabs {
 
     /// Takes a tab out of its group and puts it beside that.
     pub fn leave_group(&mut self, id: TabId) {
-        let ids = self.block(id);
+        let ids = self.together(id);
         if let Some(at) = self.index(ids[0]) {
             let mut block = self.take(&ids);
             for t in &mut block {
@@ -373,7 +427,7 @@ impl Tabs {
     }
 
     /// What moves together with `id`, in order.
-    fn block(&self, id: TabId) -> Vec<TabId> {
+    pub fn together(&self, id: TabId) -> Vec<TabId> {
         self.split(id).map_or_else(|| vec![id], |s| vec![s.left, s.right])
     }
 

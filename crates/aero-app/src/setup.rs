@@ -42,8 +42,8 @@ pub fn view(s: &Aero, at: usize) -> El<'_> {
     let shade = home::wash(0.0, [(0.0, shade), (1.0, shade)], 0.0);
 
     let top = row![
-        part(Part::Logo, Space::new()),
-        part(Part::Beside, Space::new().width(Length::Fill).height(theme::STRIP_H)),
+        part(s.hwnd, Part::Logo, Space::new()),
+        part(s.hwnd, Part::Beside, Space::new().width(Length::Fill).height(theme::STRIP_H)),
         window_buttons(s, theme::STRIP_H),
     ];
     let size = (CARD.0.min(s.size.width - 40.0), CARD.1.min(s.size.height - theme::STRIP_H - 40.0));

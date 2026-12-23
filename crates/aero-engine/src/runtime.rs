@@ -271,6 +271,39 @@ pub(crate) fn apply_bounds(browser: &Browser, r: PhysRect) {
     }
 }
 
+/// Moves a tab's window from one of our windows to another.
+pub(crate) fn set_parent(hwnd: isize, parent: isize) {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GW_CHILD, GW_HWNDNEXT, GetWindow, GetWindowRect, SW_HIDE, SWP_NOSIZE, SetParent, ShowWindow,
+    };
+    let hwnd = hwnd as HWND;
+    // SAFETY: a stale handle only makes the calls fail; the pointers are valid.
+    let place = |child: HWND| unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(child, &mut r);
+        let mut at = POINT { x: r.left, y: r.top };
+        ScreenToClient(hwnd, &mut at);
+        (at.x, at.y)
+    };
+    // SAFETY: as above.
+    unsafe {
+        ShowWindow(hwnd, SW_HIDE);
+        let next = |h: &HWND| Some(GetWindow(*h, GW_HWNDNEXT)).filter(|h| !h.is_null());
+        let first = Some(GetWindow(hwnd, GW_CHILD)).filter(|h| !h.is_null());
+        let inside: Vec<_> = std::iter::successors(first, next).take(50).map(|h| (h, place(h))).collect();
+        SetParent(hwnd, parent as _);
+        // Windows moves the one the graphics process draws into twice as far as the rest,
+        // and the page would lie askew.
+        for (child, (x, y)) in inside {
+            if place(child) != (x, y) {
+                SetWindowPos(child, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+    }
+}
+
 /// Pages of a Chrome style tab are see-through where they set no colour, and
 /// `background_color` does not reach what is behind them. That is painted in
 /// the theme's colour, again after every change of theme.
@@ -326,12 +359,7 @@ pub(crate) fn open_with_script(browser: &Browser, url: String, script: &str) {
 
 /// Hides a tab's window and takes it out of ours.
 fn detach(hwnd: isize) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SetParent, ShowWindow};
-    // SAFETY: a stale handle only makes the calls fail.
-    unsafe {
-        ShowWindow(hwnd as _, SW_HIDE);
-        SetParent(hwnd as _, std::ptr::null_mut());
-    }
+    set_parent(hwnd, 0);
 }
 
 /// A page that was hidden has nothing to show at first, and its window would be
@@ -531,6 +559,37 @@ impl CefEngine {
         });
     }
 
+    /// The same for the tabs of one window of several. Whatever else lies in it, a
+    /// closed tab with a download for example, stays without it.
+    pub fn close_window(&self, parent: isize, tabs: Vec<TabId>) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetParent;
+        let shared = self.shared.clone();
+        on_ui(move || {
+            for b in shared.all_browsers() {
+                let Some(h) = b.host().map(|h| h.window_handle().0 as isize) else { continue };
+                // SAFETY: a stale handle only makes the call fail.
+                if unsafe { GetParent(h as HWND) } as isize == parent {
+                    detach(h);
+                }
+            }
+            for tab in tabs {
+                let Some(b) = shared.browser(tab) else {
+                    if let Ok(mut t) = shared.tabs.lock()
+                        && let Some(p) = t.pending.get_mut(&tab)
+                    {
+                        p.close = true;
+                    }
+                    continue;
+                };
+                if shared.page_use(tab, |u| !u.downloads.is_empty()) {
+                    shared.retire(tab, &b);
+                } else if let Some(h) = b.host() {
+                    h.close_browser(1);
+                }
+            }
+        });
+    }
+
     /// Number of tabs and popups CEF still holds.
     pub fn live_count(&self) -> usize {
         self.shared.live_count()
@@ -572,6 +631,21 @@ impl Engine for CefEngine {
             t.pending.insert(tab, Pending { scripted: Some((url.to_string(), script)), ..Default::default() });
         }
         self.create(tab, Placement::Child { parent: parent_hwnd, rect }, "about:blank");
+    }
+
+    fn move_tab(&self, tab: TabId, parent_hwnd: isize) {
+        if self.shared.browser(tab).is_none()
+            && let Ok(mut t) = self.shared.tabs.lock()
+            && let Some(p) = t.pending.get_mut(&tab)
+        {
+            p.parent = Some(parent_hwnd);
+            return;
+        }
+        // Not on CEF's thread: the page may get the keyboard next, and that would bring
+        // the window it is in to the front.
+        if let Some(h) = self.shared.hwnd(tab) {
+            set_parent(h, parent_hwnd);
+        }
     }
 
     fn navigate(&self, tab: TabId, url: &str) {

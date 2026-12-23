@@ -1,7 +1,6 @@
 //! The browser window: state, messages, and keeping CEF views in place.
 
 use crate::adfilter::AdFilter;
-use crate::anim;
 use crate::downloads::{self, Downloads};
 use crate::extensions::{self, Extension, Extensions};
 use crate::frame;
@@ -13,7 +12,7 @@ use crate::sync::{self, Place, Sync};
 use crate::translate::{Keyed, Service};
 use crate::update::{self, State as UpdateState, Update};
 use crate::wallpaper::{self, Picture};
-use crate::{secret, site_icons, split, strip, theme, view};
+use crate::{secret, site_icons, split, strip, theme};
 use aero_adblock::Guard;
 use aero_core::engine::{Busy, Engine, EngineEvent, MemoryUse, PermissionAnswer, PopupKind, Reading, ViewShape};
 use aero_core::filter::{Danger, site_of};
@@ -28,15 +27,18 @@ use aero_core::translate::google_original;
 use aero_core::zoom::{Zoom, zoom_level, zoom_step};
 use aero_engine::{CefEngine, process_tree_private_bytes};
 use aero_store::{Bookmark, HistoryEntry, SessionGroup, SessionTab, Store};
-use iced::futures::SinkExt;
 use iced::widget::operation;
-use iced::{Size, Subscription, Task, event, keyboard, mouse, window};
+use iced::{Size, Task, keyboard, window};
 use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub mod windows;
 
 pub const ADDRESS_ID: &str = "address";
 pub const NEWTAB_SEARCH_ID: &str = "newtab-search";
@@ -172,16 +174,82 @@ pub struct Find {
     entered: bool,
 }
 
+/// What all windows of one Aero have in common. Each holds it, and `windows.rs` sees to
+/// it that they all hold the same.
+#[derive(Clone)]
+pub struct Common {
+    pub settings: Settings,
+    /// Sites whose icon was saved in this run.
+    pub icons_saved: HashSet<String>,
+    /// Sites that were asked for their icon in this run.
+    pub icons_asked: HashSet<String>,
+    pub own_picture: Option<Picture>,
+    pub extensions: Extensions,
+    /// Other browsers to take bookmarks and history from.
+    pub others: Vec<import::Source>,
+    pub update: UpdateState,
+    pub update_looked: Option<Instant>,
+    /// The user asked for the update that is being downloaded.
+    pub update_asked: bool,
+    pub news: Option<News>,
+    /// How the last import went.
+    pub imported: Option<Result<String, String>>,
+    pub clock: String,
+    pub date: String,
+    /// Memory of all of Aero's processes, as of the last look.
+    pub memory: u64,
+    /// The same, by tab. Only while the user looks at it.
+    pub usage: Option<MemoryUse>,
+    pub sync: Sync,
+    /// Tabs that could not be put to sleep when the user wanted it.
+    pub stays_awake: HashMap<TabId, Busy>,
+    pub downloads: Downloads,
+    pub bookmarks: Vec<Bookmark>,
+    /// Two letters of the Windows user name.
+    pub initials: String,
+    pub user: String,
+    /// Percent per site; sites at 100 % are left out.
+    pub zoom: HashMap<String, u32>,
+    /// The chosen translation service has its key.
+    pub has_key: bool,
+    pub reader_look: String,
+}
+
+impl Deref for Aero {
+    type Target = Common;
+
+    fn deref(&self) -> &Common {
+        &self.common
+    }
+}
+
+impl DerefMut for Aero {
+    fn deref_mut(&mut self) -> &mut Common {
+        Rc::make_mut(&mut self.common)
+    }
+}
+
+/// One window.
 pub struct Aero {
+    /// Its number, the same from beginning to end.
+    key: u64,
+    common: Rc<Common>,
+    /// No other window is there, so all of Aero closes with this one.
+    alone: bool,
+    /// There are other windows to move a tab to.
+    pub several: bool,
+    /// How it begins, until it is there.
+    start: Option<windows::Start>,
+    /// Its only tab holds it in the user's hand.
+    carried: bool,
     pub engine: CefEngine,
-    store: Store,
+    store: Rc<Store>,
     /// The profile's own store, in a private window; only for bookmarks.
-    shared: Option<Store>,
+    shared: Option<Rc<Store>>,
     /// A private window is an Aero of its own beside the other, with its cookies
     /// and its store in memory.
     pub private: bool,
     pub filter: Arc<AdFilter>,
-    pub settings: Settings,
     pub window: Option<window::Id>,
     pub hwnd: Option<isize>,
     pub scale: f32,
@@ -193,11 +261,6 @@ pub struct Aero {
     pub editing: bool,
     pub newtab_query: String,
     pub home: Home,
-    /// Sites whose icon was saved in this run.
-    icons_saved: HashSet<String>,
-    /// Sites that were asked for their icon in this run.
-    icons_asked: HashSet<String>,
-    pub own_picture: Option<Picture>,
     pub picture_error: Option<String>,
     /// The address being typed for a new site on the new-tab page.
     pub site_input: String,
@@ -212,24 +275,12 @@ pub struct Aero {
     panel_rect: Option<(Panel, (f32, f32, f32, f32))>,
     /// Where the tabs are in the strip, and on their way to.
     pub tracks: strip::Tracks,
-    pub extensions: Extensions,
-    /// Other browsers to take bookmarks and history from.
-    pub others: Vec<import::Source>,
-    pub update: UpdateState,
-    update_looked: Option<Instant>,
-    /// The user asked for the update that is being downloaded.
-    update_asked: bool,
-    pub news: Option<News>,
-    /// How the last import went.
-    pub imported: Option<Result<String, String>>,
     /// Unpacked and waiting for the user's yes.
     pub offered: Option<Extension>,
     /// An extension is on its way from the store.
     pub fetching: bool,
     pub popup: Option<Popup>,
     popups: u64,
-    pub clock: String,
-    pub date: String,
     closing: bool,
     pub suggestions: Vec<HistoryEntry>,
     pub suggestion: Option<usize>,
@@ -237,30 +288,16 @@ pub struct Aero {
     resized: u32,
     /// The tab shown last, and the one beside it, to notice when the user leaves them.
     shown: Vec<TabId>,
-    /// Memory of all of Aero's processes, as of the last look.
-    pub memory: u64,
-    /// The same, by tab. Only while the user looks at it.
-    pub usage: Option<MemoryUse>,
-    pub sync: Sync,
-    /// Tabs that could not be put to sleep when the user wanted it.
-    pub stays_awake: HashMap<TabId, Busy>,
     pub find: Option<Find>,
     /// What was searched for last, offered again.
     find_text: String,
     /// Shift is held.
     shift: bool,
     pub permissions: Permissions,
-    pub downloads: Downloads,
-    pub bookmarks: Vec<Bookmark>,
     /// What the history panel shows, and what it is searched for.
     pub history: Vec<HistoryEntry>,
     pub history_query: String,
-    /// Two letters of the Windows user name.
-    pub initials: String,
-    pub user: String,
     pub maximized: bool,
-    /// Percent per site; sites at 100 % are left out.
-    zoom: HashMap<String, u32>,
     /// The tab that fills the screen.
     pub fullscreen: Option<TabId>,
     /// Where the window was before full screen: left, top, width, height.
@@ -273,9 +310,6 @@ pub struct Aero {
     pub notice: Option<String>,
     /// The key being typed for a translation service.
     pub key_input: String,
-    /// The chosen translation service has its key.
-    pub has_key: bool,
-    reader_look: String,
     /// The page, not the shell, has the keyboard.
     pub page_focus: bool,
     /// `false` with `--open-urls`: such a run leaves the saved session alone.
@@ -339,6 +373,14 @@ pub enum Message {
     ReopenTab,
     SetBlocking(String, bool),
     SaveSession,
+    NewWindow,
+    /// A tab was pulled out of its strip: where the mouse is, and how far that is from
+    /// the tab's beginning.
+    TornOff(TabId, iced::Point, f32),
+    ToNewWindow(TabId),
+    ToOtherWindow(TabId),
+    /// The last tab has gone to another window.
+    CloseEmpty,
     TogglePanel(Panel),
     ClosePanel,
     PanelAt(iced::Rectangle),
@@ -463,6 +505,11 @@ pub static RESTART: AtomicBool = AtomicBool::new(false);
 /// The installer to start once Aero has closed.
 pub static INSTALL: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+/// Aero closes to start again, with or without an update.
+fn is_starting_again() -> bool {
+    RESTART.load(Ordering::Relaxed) || INSTALL.lock().is_ok_and(|i| i.is_some())
+}
+
 fn look_for_update() -> Task<Message> {
     in_background(update::look).map(|r| Message::UpdateLooked(r.unwrap_or(Ok(None))))
 }
@@ -481,34 +528,6 @@ fn measure(tell: fn(u64) -> Message) -> Task<Message> {
 
 /// Hands the engine's event receiver to the subscription stream.
 static EVENTS: OnceLock<Mutex<Option<Receiver<EngineEvent>>>> = OnceLock::new();
-
-pub fn run(
-    engine: CefEngine,
-    events: Receiver<EngineEvent>,
-    profile: PathBuf,
-    private: bool,
-    open_urls: Vec<String>,
-    open: Vec<String>,
-) -> iced::Result {
-    EVENTS.get_or_init(|| Mutex::new(Some(events)));
-    let boot = move || Aero::new(engine.clone(), profile.clone(), private, open_urls.clone(), open.clone());
-    iced::application(boot, Aero::update, view::view)
-        .title(|a: &Aero| if a.private { "Aero (gizli pencere)" } else { "Aero" }.to_string())
-        .subscription(Aero::subscription)
-        .theme(|_: &Aero| iced::Theme::Dark)
-        .style(|_, _| iced::theme::Style { background_color: theme::window_bg(), text_color: iced::Color::WHITE })
-        .default_font(iced::Font::with_name("Segoe UI"))
-        .window(window::Settings {
-            size: Size::new(1280.0, 820.0),
-            min_size: Some(Size::new(560.0, 400.0)),
-            exit_on_close_request: false,
-            icon: window_icon(),
-            // Shown once it has its frame, see `GotHwnd`.
-            visible: false,
-            ..Default::default()
-        })
-        .run()
-}
 
 /// Title-bar and taskbar icon; the exe's own icon comes from `scripts/build.ps1`.
 fn window_icon() -> Option<window::Icon> {
@@ -583,126 +602,125 @@ impl Aero {
         let views = tabs.iter().map(|t| (t.id, TabView::opened())).collect();
         let own_picture = wallpaper::load(&profile);
         let sync = if private { Sync::default() } else { Sync::load(&store) };
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        let common = Common {
+            settings,
+            icons_saved: HashSet::new(),
+            icons_asked: HashSet::new(),
+            own_picture,
+            extensions: Extensions::load(if private { Path::new("") } else { &profile }),
+            others: if private { Vec::new() } else { import::sources() },
+            update: UpdateState::default(),
+            update_looked: None,
+            update_asked: false,
+            news: updated.then_some(News::Updated),
+            imported: None,
+            clock: clock_text(),
+            date: date_text(),
+            memory: 0,
+            usage: None,
+            sync,
+            stays_awake: HashMap::new(),
+            downloads: Downloads::default(),
+            bookmarks,
+            initials: initials(&user),
+            user,
+            zoom,
+            has_key: false,
+            reader_look: String::new(),
+        };
         let mut me = Aero {
+            shared: shared.map(Rc::new),
+            private,
+            views,
+            setup,
+            permissions,
+            keep_session,
+            ..Aero::empty(0, tabs, Rc::new(common), engine, Rc::new(store), filter, profile)
+        };
+        me.has_key = me.translate_key().is_some();
+        me.reader_look = me.store.get_setting(READER_LOOK).ok().flatten().unwrap_or_default();
+        me.apply_theme();
+        me.load_home();
+        let updates = me.update_extensions();
+        let icons = me.fetch_icons();
+        (me, Task::batch([updates, icons]))
+    }
+
+    /// A window with these tabs, before anything has happened in it.
+    fn empty(
+        key: u64,
+        tabs: Tabs,
+        common: Rc<Common>,
+        engine: CefEngine,
+        store: Rc<Store>,
+        filter: Arc<AdFilter>,
+        profile: PathBuf,
+    ) -> Aero {
+        Aero {
+            key,
+            common,
+            alone: true,
+            several: false,
+            start: None,
+            carried: false,
             engine,
             store,
-            shared,
-            private,
+            shared: None,
+            private: false,
             filter,
-            settings,
             window: None,
             hwnd: None,
             scale: 1.0,
             size: Size::new(1280.0, 820.0),
             tabs,
-            views,
+            views: HashMap::new(),
             created: HashSet::new(),
             address: String::new(),
             editing: false,
             newtab_query: String::new(),
             home: Home::default(),
-            icons_saved: HashSet::new(),
-            icons_asked: HashSet::new(),
-            own_picture,
             picture_error: None,
             site_input: String::new(),
             panel: None,
             leaving: None,
             backdrop_before: None,
-            setup,
+            setup: None,
             panel_rect: None,
             tracks: strip::Tracks::default(),
-            extensions: Extensions::load(if private { Path::new("") } else { &profile }),
-            others: if private { Vec::new() } else { import::sources() },
-            imported: None,
-            update: UpdateState::default(),
-            update_looked: None,
-            update_asked: false,
-            news: updated.then_some(News::Updated),
             offered: None,
             fetching: false,
             popup: None,
-            popups: FIRST_POPUP,
-            clock: clock_text(),
-            date: date_text(),
+            popups: FIRST_POPUP + key * windows::NUMBERS,
             closing: false,
             suggestions: Vec::new(),
             suggestion: None,
             resized: 0,
             shown: Vec::new(),
-            memory: 0,
-            usage: None,
-            stays_awake: HashMap::new(),
             find: None,
             find_text: String::new(),
             shift: false,
-            permissions,
-            downloads: Downloads::default(),
-            bookmarks,
+            permissions: Permissions::default(),
             history: Vec::new(),
             history_query: String::new(),
-            initials: initials(&std::env::var("USERNAME").unwrap_or_default()),
-            user: std::env::var("USERNAME").unwrap_or_default(),
             maximized: false,
-            zoom,
             fullscreen: None,
             before_fullscreen: None,
             fullscreen_hint: false,
             clear_asked: false,
             notice: None,
             key_input: String::new(),
-            has_key: false,
-            reader_look: String::new(),
-            sync,
             page_focus: false,
-            keep_session,
+            keep_session: true,
             profile,
             session_dirty: false,
             session_save_pending: false,
-        };
-        me.has_key = me.translate_key().is_some();
-        me.reader_look = me.store.get_setting(READER_LOOK).ok().flatten().unwrap_or_default();
-        me.apply_theme();
-        me.load_home();
-        let open = window::oldest().and_then(|id| Task::done(Message::WindowOpened(id)));
-        let updates = me.update_extensions();
-        let icons = me.fetch_icons();
-        (me, Task::batch([open, updates, icons]))
+        }
     }
 
-    fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
-            Subscription::run(engine_events),
-            iced::time::every(Duration::from_secs(10)).map(|_| Message::Tick),
-            iced::time::every(Duration::from_secs(30)).map(|_| Message::SleepTick),
-            match self.sync.place {
-                Some(_) => iced::time::every(Duration::from_secs(20)).map(|_| Message::SyncNow),
-                None => Subscription::none(),
-            },
-            match self.panel {
-                Some(Panel::Memory) => iced::time::every(Duration::from_secs(2)).map(|_| Message::MeasureTabs),
-                _ => Subscription::none(),
-            },
-            window::close_requests().map(|_| Message::CloseRequested),
-            if self.setup.is_none() { Subscription::none() } else {
-                event::listen_with(|e, status, _| {
-                    let enter = keyboard::Key::Named(keyboard::key::Named::Enter);
-                    let pressed = matches!(&e, iced::Event::Keyboard(keyboard::Event::KeyPressed { key, repeat: false, .. }) if *key == enter);
-                    (pressed && status == event::Status::Ignored).then_some(Message::SetupNext)
-                })
-            },
-            event::listen_with(|e, _, _| match e {
-                iced::Event::Window(window::Event::Resized(s)) => Some(Message::Resized(s)),
-                iced::Event::Window(window::Event::Rescaled(f)) => Some(Message::Scale(f)),
-                iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocused),
-                iced::Event::Mouse(mouse::Event::ButtonPressed(_)) => Some(Message::ShellPressed),
-                iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                    shell_key(&key, modifiers)
-                }
-                iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::Shift(m.shift())),
-                _ => None,
-            }),
-        ])
+    /// The name of a text field: iced looks for it in all windows.
+    pub fn field(&self, name: &str) -> iced::widget::Id {
+        format!("{name}-{}", self.key).into()
     }
 
     pub fn active_id(&self) -> Option<TabId> {
@@ -879,6 +897,7 @@ impl Aero {
                 return self.open_tab(Some(url), true);
             }
             EngineEvent::PermissionAsked { id, .. } => self.engine.answer_permission(id, PermissionAnswer::Dismiss),
+            EngineEvent::Shortcut { key, .. } => return self.on_shortcut(key),
             EngineEvent::Crashed { .. } if ours => self.close_popup(),
             EngineEvent::Closed { .. } => {
                 if ours {
@@ -951,11 +970,12 @@ impl Aero {
         }
         let missing = self.home.sites.iter().filter(|s| crate::icons::site_mark(&s.url).is_none() && site_icons::is_public(&s.url));
         let missing = missing.filter_map(|s| Some((site_of(&s.url)?, s.url.clone())));
-        let missing: Vec<_> =
-            missing.filter(|(site, _)| !self.home.icons.contains_key(site) && self.icons_asked.insert(site.clone())).collect();
+        let new = |(site, _): &(String, String)| !self.home.icons.contains_key(site) && !self.icons_asked.contains(site);
+        let missing: Vec<_> = missing.filter(new).collect();
         if missing.is_empty() {
             return Task::none();
         }
+        self.icons_asked.extend(missing.iter().map(|(site, _)| site.clone()));
         let profile = self.profile.clone();
         in_background(move || {
             std::thread::scope(|all| {
@@ -1076,7 +1096,7 @@ impl Aero {
 
     fn focus_address(&mut self) -> Task<Message> {
         self.focus_shell();
-        Task::batch([operation::focus(ADDRESS_ID), operation::select_all(ADDRESS_ID)])
+        Task::batch([operation::focus(self.field(ADDRESS_ID)), operation::select_all(self.field(ADDRESS_ID))])
     }
 
     /// Opens what was typed, as an address or a search.
@@ -1178,7 +1198,7 @@ impl Aero {
             return window;
         }
         let icons = self.fetch_icons();
-        Task::batch([window.chain(operation::focus(NEWTAB_SEARCH_ID)), icons])
+        Task::batch([window.chain(operation::focus(self.field(NEWTAB_SEARCH_ID))), icons])
     }
 
     fn open_find(&mut self) -> Task<Message> {
@@ -1197,7 +1217,7 @@ impl Aero {
 
     fn focus_find(&mut self) -> Task<Message> {
         self.focus_shell();
-        Task::batch([operation::focus(FIND_ID), operation::select_all(FIND_ID)])
+        Task::batch([operation::focus(self.field(FIND_ID)), operation::select_all(self.field(FIND_ID))])
     }
 
     /// Ends the search on `tab`, where the bar was opened.
@@ -1535,13 +1555,14 @@ impl Aero {
 
     /// The password for a new folder is asked for twice, for one in use only once.
     fn sync_password(&mut self) -> Task<Message> {
-        let Some(chosen) = &mut self.sync.chosen else { return Task::none() };
-        let typed = std::mem::take(&mut self.sync.input);
-        self.sync.error = None;
-        if self.sync.busy {
+        let sync = &mut self.sync;
+        let Some(chosen) = &mut sync.chosen else { return Task::none() };
+        let typed = std::mem::take(&mut sync.input);
+        sync.error = None;
+        if sync.busy {
             return Task::none();
         } else if typed.chars().count() < sync::SHORTEST {
-            self.sync.error = Some(format!("Parola en az {} harf olmalı.", sync::SHORTEST));
+            sync.error = Some(format!("Parola en az {} harf olmalı.", sync::SHORTEST));
             return Task::none();
         } else if !chosen.joins {
             match chosen.first.take() {
@@ -1550,7 +1571,7 @@ impl Aero {
                     return Task::none();
                 }
                 Some(first) if first != typed => {
-                    self.sync.error = Some("İki parola aynı değil. Baştan yaz.".into());
+                    sync.error = Some("İki parola aynı değil. Baştan yaz.".into());
                     return Task::none();
                 }
                 Some(_) => {}
@@ -1689,6 +1710,7 @@ impl Aero {
         }
         match s {
             Shortcut::NewTab => return self.open_tab(None, true),
+            Shortcut::NewWindow => return Task::done(Message::NewWindow),
             Shortcut::NewPrivate => {
                 self.drop_panel();
                 self.sync_views();
@@ -1779,13 +1801,11 @@ impl Aero {
         }
     }
 
-    fn save_session(&self) {
-        if !self.keep_session {
-            return;
-        }
+    /// What `windows.rs` writes down of this window's tabs.
+    fn session(&self) -> (Vec<SessionTab>, Vec<SessionGroup>) {
         let active = self.active_id();
         let is_new = |id| self.tabs.get(id).is_none_or(|t| t.state == TabState::NewTab);
-        let tabs: Vec<SessionTab> = self
+        let tabs = self
             .tabs
             .iter()
             .filter(|t| t.state != TabState::NewTab)
@@ -1804,9 +1824,7 @@ impl Aero {
             color: g.color,
             collapsed: g.collapsed,
         });
-        if let Err(e) = self.store.save_session(&tabs, &groups.collect::<Vec<_>>()) {
-            eprintln!("session: {e}");
-        }
+        (tabs, groups.collect())
     }
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
@@ -1840,7 +1858,9 @@ impl Aero {
                     test_window(h, at);
                 }
                 let show = self.window.map_or_else(Task::none, |id| window::set_mode(id, window::Mode::Windowed));
-                let live = self.tabs.iter().filter(|t| t.state == TabState::Live && Some(t.id) != self.active_id());
+                let show = show.chain(self.arrive(h));
+                let new = |t: &&aero_core::tabs::Tab| t.state == TabState::Live && !self.created.contains(&t.id);
+                let live = self.tabs.iter().filter(new).filter(|t| Some(t.id) != self.active_id());
                 for t in live.cloned().collect::<Vec<_>>() {
                     self.ensure_view(t.id, &t.url);
                 }
@@ -1848,7 +1868,6 @@ impl Aero {
             }
             Message::Scale(s) => {
                 self.scale = s;
-                anim::set_scale(s);
                 self.sync_views();
             }
             Message::Resized(s) => {
@@ -2010,7 +2029,7 @@ impl Aero {
                     self.panel = Some(Panel::Group(g));
                     self.sync_views();
                     self.focus_shell();
-                    return operation::focus(GROUP_NAME_ID);
+                    return operation::focus(self.field(GROUP_NAME_ID));
                 }
             }
             Message::JoinGroup(id, group) => {
@@ -2073,8 +2092,8 @@ impl Aero {
                 self.close_popup();
                 if self.page_focus {
                     return Task::batch([
-                        operation::is_focused(ADDRESS_ID).map(Message::AddressFocused),
-                        operation::is_focused(FIND_ID).map(Message::FindFocused),
+                        operation::is_focused(self.field(ADDRESS_ID)).map(Message::AddressFocused),
+                        operation::is_focused(self.field(FIND_ID)).map(Message::FindFocused),
                     ]);
                 }
             }
@@ -2105,10 +2124,9 @@ impl Aero {
                 self.sync_views();
                 return self.reload(true);
             }
-            Message::SaveSession => {
-                self.session_save_pending = false;
-                self.save_session();
-            }
+            Message::CloseEmpty => return self.quit(),
+            // `windows.rs` sees to these.
+            Message::SaveSession | Message::NewWindow | Message::TornOff(..) | Message::ToNewWindow(_) | Message::ToOtherWindow(_) => {}
             Message::TogglePanel(p) => {
                 let downloads = p == Panel::Downloads;
                 if self.panel.as_ref() == Some(&p) {
@@ -2144,11 +2162,11 @@ impl Aero {
                     return measure(Message::Measured);
                 }
                 if self.panel == Some(Panel::History) {
-                    return operation::focus(HISTORY_ID);
+                    return operation::focus(self.field(HISTORY_ID));
                 }
                 if self.panel == Some(Panel::AddSite) {
                     self.site_input.clear();
-                    return operation::focus(home::SITE_ID);
+                    return operation::focus(self.field(home::SITE_ID));
                 }
             }
             Message::PanelAt(r) => {
@@ -2534,16 +2552,19 @@ impl Aero {
                 return self.fetch_icons();
             }
             Message::Tick => {
-                self.clock = clock_text();
-                self.date = date_text();
+                let (clock, date) = (clock_text(), date_text());
+                if self.clock != clock {
+                    (self.clock, self.date) = (clock, date);
+                }
                 if self.panel == Some(Panel::Menu) {
                     return measure(Message::Measured);
                 }
             }
-            Message::SleepTick if self.created.is_empty() => return self.update_due(),
-            Message::SleepTick => return Task::batch([measure(Message::SleepMeasured), self.update_due()]),
+            Message::SleepTick => return self.update_due(),
             Message::SleepMeasured(bytes) => {
-                self.memory = bytes;
+                if self.memory != bytes {
+                    self.memory = bytes;
+                }
                 self.sleep_unused_tabs();
             }
             Message::Measured(bytes) => self.memory = bytes,
@@ -2664,7 +2685,8 @@ impl Aero {
                 self.update = UpdateState::Failed(e);
             }
             Message::CloseRequested => {
-                if self.downloads.running() > 0 && !self.closing {
+                let all = self.alone || is_starting_again();
+                if all && self.downloads.running() > 0 && !self.closing {
                     self.panel = Some(Panel::Quit);
                     self.sync_views();
                     return Task::none();
@@ -2673,7 +2695,7 @@ impl Aero {
             }
             Message::FinishClose => {
                 return match self.window.take() {
-                    Some(id) => window::close(id).chain(iced::exit()),
+                    Some(id) => window::close(id),
                     None => Task::none(),
                 };
             }
@@ -2681,16 +2703,17 @@ impl Aero {
         Task::none()
     }
 
-    /// Releases every CEF browser before the window goes away. The event loop
-    /// must keep running meanwhile: destroying a CEF child sends messages to
-    /// this window's thread.
+    /// Releases the window's CEF browsers before it goes away, all of them with the last
+    /// window. The event loop must keep running meanwhile: destroying a CEF child sends
+    /// messages to this window's thread.
     fn quit(&mut self) -> Task<Message> {
         if self.closing {
             return Task::none();
         }
         self.closing = true;
-        self.save_session();
-        if let Some(place) = self.sync.place.clone().filter(|_| !self.sync.busy && self.sync.chosen.is_none()) {
+        if self.alone
+            && let Some(place) = self.sync.place.clone().filter(|_| !self.sync.busy && self.sync.chosen.is_none())
+        {
             let ours = sync::ours(&self.store);
             if self.sync.is_new(&ours)
                 && let Err(e) = place.write(&ours)
@@ -2700,16 +2723,26 @@ impl Aero {
         }
         let Some(id) = self.window else { return Task::done(Message::FinishClose) };
         let hide = window::set_mode::<Message>(id, window::Mode::Hidden);
-        self.engine.close_all();
-        if self.engine.live_count() == 0 {
+        if self.alone {
+            self.engine.close_all();
+        } else {
+            self.close_popup();
+            self.engine.close_window(self.hwnd.unwrap_or_default(), self.created.iter().copied().collect());
+        }
+        if self.is_closed() {
             return hide.chain(Task::done(Message::FinishClose));
         }
         let timeout = Task::perform(tokio::time::sleep(Duration::from_secs(3)), |()| Message::FinishClose);
         Task::batch([hide, timeout])
     }
 
+    /// None of its pages are left.
+    fn is_closed(&self) -> bool {
+        if self.alone { self.engine.live_count() == 0 } else { self.created.is_empty() }
+    }
+
     fn finish_if_closed(&self) -> Task<Message> {
-        if self.closing && self.engine.live_count() == 0 {
+        if self.closing && self.is_closed() {
             return Task::done(Message::FinishClose);
         }
         Task::none()
@@ -2894,7 +2927,7 @@ impl Aero {
                     v.blocked = count;
                 }
             }
-            EngineEvent::Shortcut(s) => return self.on_shortcut(s),
+            EngineEvent::Shortcut { key, .. } => return self.on_shortcut(key),
             // The other one of two side by side was clicked.
             EngineEvent::PageFocused { tab } if Some(tab) != self.active_id() && self.tabs.is_shown(tab) && !self.closing => {
                 self.tabs.activate(tab);
@@ -3134,8 +3167,10 @@ fn test_window(hwnd: isize, (x, y): (i32, i32)) {
     }
     // SAFETY: our own window, on its own thread; the functions live as long as the program.
     unsafe {
-        aero_engine::NEVER_FOCUS.store(true, std::sync::atomic::Ordering::Relaxed);
-        SetWindowsHookExW(WH_CBT, Some(stay_back), std::ptr::null_mut(), windows_sys::Win32::System::Threading::GetCurrentThreadId());
+        if !aero_engine::NEVER_FOCUS.swap(true, Ordering::Relaxed) {
+            let thread = windows_sys::Win32::System::Threading::GetCurrentThreadId();
+            SetWindowsHookExW(WH_CBT, Some(stay_back), std::ptr::null_mut(), thread);
+        }
         SetWindowSubclass(hwnd as _, Some(filter), 1, 0);
         SetWindowLongPtrW(hwnd as _, GWL_EXSTYLE, GetWindowLongPtrW(hwnd as _, GWL_EXSTYLE) | WS_EX_NOACTIVATE as isize);
         SetWindowPos(hwnd as _, HWND_BOTTOM, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -3155,6 +3190,10 @@ fn normal_rect(hwnd: isize) -> Option<[i32; 4]> {
 /// Brings the window to the front, also from the taskbar.
 fn raise(hwnd: isize) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    // A test stays in the background.
+    if aero_engine::NEVER_FOCUS.load(Ordering::Relaxed) {
+        return;
+    }
     // SAFETY: Win32 calls on our own window.
     unsafe {
         if IsIconic(hwnd as _) != 0 {
@@ -3196,24 +3235,6 @@ fn hwnd_of(w: &dyn window::Window) -> isize {
         Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
         _ => 0,
     }
-}
-
-/// Forwards engine events (std channel, CEF threads) into iced.
-fn engine_events() -> impl iced::futures::Stream<Item = Message> {
-    iced::stream::channel(64, async |output| {
-        let rx = EVENTS.get().and_then(|m| m.lock().ok()?.take());
-        if let Some(rx) = rx {
-            std::thread::spawn(move || {
-                let mut out = output;
-                while let Ok(ev) = rx.recv() {
-                    if iced::futures::executor::block_on(out.send(Message::Engine(ev))).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-        std::future::pending::<()>().await;
-    })
 }
 
 fn date_text() -> String {

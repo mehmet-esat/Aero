@@ -15,6 +15,7 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | Tabs | In place of the title bar or on the left, restored at the next start. A dragged tab stays under the mouse while the others make room, and pinned tabs keep to themselves. A sign shows which tab makes a sound, and a click on it mutes the tab |
 | Tab groups | Tabs under a sign with a name and one of eight colours. Drag tabs in and out, move the group by its sign, click the sign to hide its tabs. Groups are there again after a restart |
 | Split view | Two tabs side by side with a bar between them that can be moved. From the menu, from the menu of a tab, or by opening a link beside its page |
+| Several windows | Pull a tab out of the strip and it becomes a window of its own; let that go over the tabs of another window and it joins them. The page goes on as it is, a video keeps playing. Also from the menu of a tab, or `Ctrl` + `N` for an empty window. Settings, bookmarks and downloads are the same in all of them |
 | Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves: from a visit, from the browser you imported from, or by asking a site on the bar for its icon. They are deleted with the history |
 | Translation | In place, with Google and no key, or with Gemini or DeepL and your own key. Google's address for this is not an official service and may stop working |
 | Passwords | Saving, filling in, and a page to view and delete saved ones, through Chromium's password manager |
@@ -49,6 +50,7 @@ These are the values once pages have settled. While a page loads, and while you 
 - **No DRM.** Protected services such as Netflix and Spotify do not work.
 - **Extensions are partly supported.** The `activeTab` permission does not work, and extensions are off in private windows.
 - **Sync covers bookmarks and settings only**, and relies on another program to carry the files between computers.
+- **After a restart all tabs are in one window**, whichever window they were in before.
 - The installer is not signed.
 
 ## Requirements for building
@@ -97,6 +99,7 @@ The home page, the settings and sleeping tabs are drawn by the application, so t
 | Keys | Action |
 | --- | --- |
 | `Ctrl` + `T`, `W`, `Shift` + `T` | New tab, close tab, reopen closed tab |
+| `Ctrl` + `N` | New window |
 | `Ctrl` + `Shift` + `N` | Private window |
 | `Ctrl` + `Tab`, `Ctrl` + `1` to `9` | Switch tabs |
 | `Ctrl` + `L` | Address bar |

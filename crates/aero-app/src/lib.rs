@@ -83,7 +83,7 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     if !cli.private {
         extensions::tidy(&profile);
     }
-    let result = app::run(engine.clone(), events, profile, cli.private, cli.open_urls, cli.open);
+    let result = app::windows::run(engine.clone(), events, profile, cli.private, cli.open_urls, cli.open);
     let installer = app::INSTALL.lock().unwrap().take();
     if let Some(installer) = installer {
         update::install(&installer);

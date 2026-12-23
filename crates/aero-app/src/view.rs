@@ -1,6 +1,6 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
-use crate::anim::{Loading, appear, button, on_hover, part, smooth};
+use crate::anim::{Loading, appear, button, on_hover, part, scaled, smooth};
 use crate::app::{ADDRESS_ID, Aero, FIND_ID, GROUP_NAME_ID, HISTORY_ID, Message, News, Panel, TabView, Trouble};
 use crate::extensions::Extension;
 use crate::frame::{self, Part};
@@ -26,10 +26,11 @@ pub type El<'a> = Element<'a, Message>;
 pub const SEMIBOLD: Font = Font { weight: font::Weight::Semibold, ..Font::with_name("Segoe UI") };
 
 pub fn view(s: &Aero) -> El<'_> {
-    frame::set_covered(s.panel.is_some());
-    if let Some(step) = s.setup {
-        return setup::view(s, step);
-    }
+    frame::set_covered(s.hwnd.unwrap_or_default(), s.panel.is_some());
+    scaled(s.scale, s.setup.map_or_else(|| shell(s), |step| setup::view(s, step)))
+}
+
+fn shell(s: &Aero) -> El<'_> {
     let page = page_area(s);
     let body: El = match s.settings.tab_layout {
         // The page's own window covers everything.
@@ -210,9 +211,9 @@ pub fn window_buttons<'a>(s: &Aero, h: f32) -> El<'a> {
     };
     let size = if s.maximized { icons::restore() } else { icons::maximize() };
     row![
-        part(Part::Minimize, one(icons::minimize(), Message::Minimize, theme::HOVER, theme::PRESSED)),
-        part(Part::Maximize, one(size, Message::Maximize, theme::HOVER, theme::PRESSED)),
-        part(Part::Close, one(icons::close(), Message::CloseRequested, theme::CLOSE_HOVER, Color { a: 0.8, ..theme::CLOSE_HOVER })),
+        part(s.hwnd, Part::Minimize, one(icons::minimize(), Message::Minimize, theme::HOVER, theme::PRESSED)),
+        part(s.hwnd, Part::Maximize, one(size, Message::Maximize, theme::HOVER, theme::PRESSED)),
+        part(s.hwnd, Part::Close, one(icons::close(), Message::CloseRequested, theme::CLOSE_HOVER, Color { a: 0.8, ..theme::CLOSE_HOVER })),
     ]
     .into()
 }
@@ -393,7 +394,7 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
     let tabs = pieces(s, tab, |g| sign(s, g, sign_width(s, g), theme::SIGN_H, sign_text(s, g)), gap);
 
     // Also when it is left out, so that Windows does not take a tab for it.
-    let brand = part(Part::Logo, if s.is_narrow() {
+    let brand = part(s.hwnd, Part::Logo, if s.is_narrow() {
         Space::new().into()
     } else {
         El::from(
@@ -416,7 +417,7 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
     let right = row![clock, icon_btn(icons::side(), Some(Message::SetLayout(TabLayout::Left)))].align_y(Alignment::Center);
     row![
         below(left, theme::STRIP_PAD, 0.0),
-        part(Part::Beside, Space::new().width(Length::Fill).height(Length::Fill)),
+        part(s.hwnd, Part::Beside, Space::new().width(Length::Fill).height(Length::Fill)),
         below(right, 0.0, theme::STRIP_PAD),
         window_buttons(s, theme::STRIP_H),
     ]
@@ -450,7 +451,7 @@ fn rail(s: &Aero) -> El<'_> {
         .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::hidden()));
     container(
         column![
-            part(Part::Logo, container(svg(icons::logo()).width(24).height(24)).padding(Padding { bottom: 15.0, ..Padding::ZERO })),
+            part(s.hwnd, Part::Logo, container(svg(icons::logo()).width(24).height(24)).padding(Padding { bottom: 15.0, ..Padding::ZERO })),
             container(list).max_height(s.size.height - 180.0),
             icon_btn(icons::plus(), Some(Message::NewTab)),
             space::vertical(),
@@ -492,7 +493,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
     let address = field(
         s,
         text_input("Ara veya adres gir", &s.address)
-            .id(ADDRESS_ID)
+            .id(s.field(ADDRESS_ID))
             .on_input(Message::AddressInput)
             .on_submit(Message::AddressSubmit)
             .size(13)
@@ -527,7 +528,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
         .padding([0, 7])
     });
     let on_left = s.settings.tab_layout == TabLayout::Left;
-    let grab = on_left.then(|| part(Part::Beside, Space::new().width(theme::GRAB_W).height(theme::NAV_H)));
+    let grab = on_left.then(|| part(s.hwnd, Part::Beside, Space::new().width(theme::GRAB_W).height(theme::NAV_H)));
     let caption = on_left.then(|| window_buttons(s, theme::NAV_H));
 
     let bar = container(
@@ -725,7 +726,7 @@ fn find_bar(s: &Aero) -> Option<El<'_>> {
         (_, n) => format!("{} / {n}", f.active),
     };
     let input = text_input("Sayfada bul", &f.text)
-        .id(FIND_ID)
+        .id(s.field(FIND_ID))
         .on_input(Message::FindInput)
         .on_submit(Message::FindSubmit)
         .size(13)
@@ -1044,6 +1045,10 @@ fn memory(s: &Aero) -> Vec<El<'_>> {
         items.push(page_list(s, rows));
         items.push(Space::new().height(6).into());
     }
+    let elsewhere: u64 = all.tabs.iter().filter(|(id, _)| s.tabs.get(*id).is_none()).map(|(_, bytes)| bytes).sum();
+    if s.several && elsewhere > 0 {
+        items.push(line(None, "Öteki pencereler".into(), None, elsewhere, None));
+    }
     if all.extensions > 0 {
         items.push(line(None, "Eklentiler".into(), None, all.extensions, None));
     }
@@ -1091,6 +1096,7 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                 items.push(option(format!("Aero {v} hazır: kur ve yeniden başlat"), Message::InstallUpdate));
             }
             items.push(option("Yeni sekme   (Ctrl+T)".into(), Message::NewTab));
+            items.push(option("Yeni pencere   (Ctrl+N)".into(), Message::NewWindow));
             if !s.private {
                 items.push(option("Gizli pencere   (Ctrl+Shift+N)".into(), Message::Shortcut(Shortcut::NewPrivate)));
             }
@@ -1172,7 +1178,7 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
         }
         Panel::History => {
             let input = text_input("Geçmişte ara", &s.history_query)
-                .id(HISTORY_ID)
+                .id(s.field(HISTORY_ID))
                 .on_input(Message::HistoryInput)
                 .size(13)
                 .padding([7, 14]);
@@ -1273,6 +1279,12 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                     items.push(option("Öndeki sayfayla yan yana aç".into(), Message::ShowBeside(id)));
                 }
             }
+            if s.tabs.len() > s.tabs.together(id).len() {
+                items.push(option("Yeni pencereye taşı".into(), Message::ToNewWindow(id)));
+            }
+            if s.several {
+                items.push(option("Öteki pencereye taşı".into(), Message::ToOtherWindow(id)));
+            }
             let own = tab.and_then(|t| t.group);
             match own {
                 Some(_) => items.push(option("Gruptan çıkar".into(), Message::LeaveGroup(id))),
@@ -1290,7 +1302,7 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
         Panel::Group(id) => {
             let Some(g) = s.tabs.group(id) else { return Space::new().into() };
             let name = text_input("Grubun adı", &g.name)
-                .id(GROUP_NAME_ID)
+                .id(s.field(GROUP_NAME_ID))
                 .on_input(move |t| Message::GroupName(id, t))
                 .on_submit(Message::ClosePanel)
                 .size(14)

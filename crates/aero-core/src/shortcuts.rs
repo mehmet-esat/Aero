@@ -6,6 +6,7 @@ use crate::zoom::Zoom;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shortcut {
     NewTab,
+    NewWindow,
     NewPrivate,
     CloseTab,
     ReopenTab,
@@ -78,8 +79,8 @@ pub fn shortcut(key: u32, m: Mods) -> Option<Shortcut> {
             0x31..=0x38 => Some(SelectTab((key - 0x31) as usize)),
             0x39 => Some(LastTab),
             _ => match char::from_u32(key)? {
-                // There is only one window, besides the private one.
-                'T' | 'N' => Some(NewTab),
+                'T' => Some(NewTab),
+                'N' => Some(NewWindow),
                 'W' => Some(CloseTab),
                 'L' => Some(FocusAddress),
                 'R' => Some(Reload),

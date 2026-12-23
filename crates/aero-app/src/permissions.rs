@@ -75,6 +75,11 @@ impl Permissions {
         Permissions { saved, ..Default::default() }
     }
 
+    /// With these answers, for another window.
+    pub fn knowing(saved: Vec<(Permission, String, bool)>) -> Permissions {
+        Permissions { saved, ..Default::default() }
+    }
+
     fn answer_for(&self, kind: Permission, origin: &str) -> Option<bool> {
         self.saved.iter().find(|(k, o, _)| *k == kind && o == origin).map(|s| s.2)
     }
@@ -137,6 +142,21 @@ impl Permissions {
         self.saved.retain(|(k, o, _)| !(*k == kind && o == origin));
         log(store.remove_setting(&format!("{SAVED}{}.{origin}", kind.key())));
         engine.forget_permission(origin, kind);
+    }
+
+    /// What concerns these tabs and their pages goes with them into another window.
+    pub fn give(&mut self, tabs: &[TabId], pages: &[&str]) -> Permissions {
+        let pages: Vec<String> = pages.iter().filter_map(|p| origin_of(p)).collect();
+        Permissions {
+            asks: self.asks.extract_if(.., |a| tabs.contains(&a.tab)).collect(),
+            once: self.once.extract_if(.., |o| pages.contains(&o.page)).collect(),
+            saved: Vec::new(),
+        }
+    }
+
+    pub fn take_in(&mut self, given: Permissions) {
+        self.asks.extend(given.asks);
+        self.once.extend(given.once);
     }
 
     /// Takes one-visit answers back once no open page belongs to them.
@@ -205,6 +225,7 @@ mod tests {
     impl Engine for Fake {
         fn create_tab(&self, _: TabId, _: isize, _: PhysRect, _: &str) {}
         fn open_extension_popup(&self, _: TabId, _: isize, _: PhysRect, _: &str, _: &str) {}
+        fn move_tab(&self, _: TabId, _: isize) {}
         fn navigate(&self, _: TabId, _: &str) {}
         fn go_back(&self, _: TabId) {}
         fn go_forward(&self, _: TabId) {}

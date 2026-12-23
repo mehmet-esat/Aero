@@ -9,12 +9,28 @@ use crate::{Layer, Renderer, Settings};
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-/// Aero: set when Windows asks for parts of the window to be painted again; the
-/// next frame then goes to the screen as a whole.
-pub static EXPOSED: AtomicBool = AtomicBool::new(true);
+/// Aero: the windows of which Windows wants parts to be painted again; their next
+/// frame then goes to the screen as a whole.
+static EXPOSED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+pub fn expose(hwnd: isize) {
+    if let Ok(mut all) = EXPOSED.lock()
+        && !all.contains(&hwnd)
+    {
+        all.push(hwnd);
+    }
+}
+
+fn take_exposed(hwnd: isize) -> bool {
+    EXPOSED.lock().is_ok_and(|mut all| {
+        let before = all.len();
+        all.retain(|h| *h != hwnd);
+        all.len() < before
+    })
+}
 
 /// Aero: how long the last frames took, in microseconds.
 static FRAME_TIMES: Mutex<[u32; 5]> = Mutex::new([0; 5]);
@@ -47,6 +63,8 @@ pub struct Surface {
     layer_stack: VecDeque<Vec<Layer>>,
     background_color: Color,
     max_age: u8,
+    /// Aero: Windows' own name for the window.
+    hwnd: isize,
     /// When all of the buffer went to the screen last.
     whole: Option<Instant>,
 }
@@ -88,6 +106,10 @@ impl crate::graphics::Compositor for Compositor {
         width: u32,
         height: u32,
     ) -> Self::Surface {
+        let hwnd = match window.window_handle().map(|h| h.as_raw()) {
+            Ok(raw_window_handle::RawWindowHandle::Win32(h)) => h.hwnd.get(),
+            _ => 0,
+        };
         let window = softbuffer::Surface::new(
             &self.context,
             Box::new(window.clone()) as _,
@@ -99,6 +121,7 @@ impl crate::graphics::Compositor for Compositor {
             layer_stack: VecDeque::new(),
             background_color: Color::BLACK,
             max_age: 0,
+            hwnd,
             whole: None,
         };
 
@@ -244,7 +267,7 @@ pub fn present(
     // what changed goes to the screen. All of it does once a second, should
     // Windows have lost something without a word.
     let old = surface.whole.is_none_or(|t| t.elapsed() > Duration::from_secs(1));
-    let shown = if EXPOSED.swap(false, Relaxed) || old {
+    let shown = if take_exposed(surface.hwnd) || old {
         surface.whole = Some(start);
         buffer.present()
     } else {

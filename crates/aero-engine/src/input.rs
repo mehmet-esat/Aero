@@ -46,7 +46,7 @@ wrap_keyboard_handler! {
                 host.exit_fullscreen(1);
                 return 1;
             }
-            self.shared.send(EngineEvent::Shortcut(s));
+            self.shared.send(EngineEvent::Shortcut { tab: self.tab, key: s });
             // Pages use Escape themselves (dialogs, players), so they get it too.
             (s != Shortcut::Escape) as i32
         }
@@ -150,12 +150,12 @@ wrap_v8_handler! {
 }
 
 /// Takes the renderer's report in the browser process.
-pub fn on_wheel(shared: &Shared, message: &mut ProcessMessage) -> bool {
+pub fn on_wheel(shared: &Shared, tab: TabId, message: &mut ProcessMessage) -> bool {
     if uf(&message.name()) != WHEEL {
         return false;
     }
     let z = if message.argument_list().is_some_and(|l| l.int(0) > 0) { Zoom::In } else { Zoom::Out };
-    shared.send(EngineEvent::Shortcut(Shortcut::Zoom(z)));
+    shared.send(EngineEvent::Shortcut { tab, key: Shortcut::Zoom(z) });
     true
 }
 

@@ -25,6 +25,8 @@ pub struct Pending {
     pub url: Option<String>,
     /// An address, and a script to run there before the page's own.
     pub scripted: Option<(String, String)>,
+    /// The window it belongs in now.
+    pub parent: Option<isize>,
     pub bounds: Option<PhysRect>,
     pub visible: Option<bool>,
     pub focus: bool,
@@ -265,7 +267,7 @@ wrap_client! {
             let (Some(browser), Some(message)) = (browser.filter(|b| b.is_popup() == 0), message) else { return 0 };
             let (shared, tab) = (&self.shared, self.tab);
             let mut frame = frame;
-            (on_wheel(shared, message)
+            (on_wheel(shared, tab, message)
                 || on_sound(shared, tab, browser, message)
                 || crate::store::on_message(shared, tab, message)
                 || crate::reader::on_message(shared, tab, message)
@@ -570,6 +572,9 @@ wrap_life_span_handler! {
             {
                 host.close_browser(1);
                 return;
+            }
+            if let (Some(h), Some(parent)) = (hwnd, pending.parent) {
+                crate::runtime::set_parent(h, parent);
             }
             if let Some(r) = pending.bounds {
                 crate::runtime::apply_bounds(&browser, r);

@@ -137,7 +137,7 @@ pub enum EngineEvent {
     /// Nor was a file from there loaded.
     DownloadRefused { tab: TabId, url: String },
     /// A browser shortcut was pressed while a page had the keyboard.
-    Shortcut(Shortcut),
+    Shortcut { tab: TabId, key: Shortcut },
     /// The user moved the keyboard focus into the page.
     PageFocused { tab: TabId },
     /// Requests the filter has blocked on the tab's current page so far.
@@ -200,6 +200,7 @@ impl EngineEvent {
             | Dangerous { tab, .. }
             | DownloadRefused { tab, .. }
             | PageFocused { tab }
+            | Shortcut { tab, .. }
             | Blocked { tab, .. }
             | Closed { tab }
             | Slept { tab }
@@ -212,7 +213,7 @@ impl EngineEvent {
             | FindResult { tab, .. }
             | ExtensionPopupSize { tab, .. }
             | PermissionAsked { tab, .. } => Some(*tab),
-            Shortcut(_) | Relaunched { .. } | ExtensionTab { .. } | ExtensionsSet { .. } | Memory(_) | PopupClosed | Download(_) | PermissionGone { .. } => None,
+            Relaunched { .. } | ExtensionTab { .. } | ExtensionsSet { .. } | Memory(_) | PopupClosed | Download(_) | PermissionGone { .. } => None,
         }
     }
 }
@@ -225,6 +226,8 @@ pub trait Engine: Send + Sync {
     /// The popup of an extension, for the page at `page`. It is a view like a
     /// tab's and is closed like one.
     fn open_extension_popup(&self, tab: TabId, parent_hwnd: isize, rect: PhysRect, url: &str, page: &str);
+    /// Puts the tab's view into another of our windows. Its page goes on as it is.
+    fn move_tab(&self, tab: TabId, parent_hwnd: isize);
     fn navigate(&self, tab: TabId, url: &str);
     fn go_back(&self, tab: TabId);
     fn go_forward(&self, tab: TabId);

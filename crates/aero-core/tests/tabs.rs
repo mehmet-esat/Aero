@@ -358,3 +358,57 @@ fn the_order_always_holds() {
         }
     }
 }
+
+#[test]
+fn a_tab_goes_to_another_window_with_its_number() {
+    let (mut here, mut there) = (Tabs::default(), Tabs::numbered_from(1 << 32));
+    let a = here.open(Some("a".into()), true);
+    let b = here.open(Some("b".into()), true);
+    let group = here.new_group(b, "g".into(), 1).unwrap();
+    let x = there.open(Some("x".into()), true);
+    assert!(x.0 > 1 << 32);
+
+    there.take_in(here.give(b).unwrap(), Some(x));
+    assert_eq!(urls(&here), ["a"]);
+    assert_eq!(here.active().unwrap().id, a);
+    assert!(here.group(group).is_none());
+    assert_eq!(urls(&there), ["b", "x"]);
+    assert_eq!(there.active().unwrap().id, b);
+    assert_eq!(there.active().unwrap().group, None);
+    assert!(here.give(b).is_none());
+}
+
+#[test]
+fn two_side_by_side_stay_so_in_another_window() {
+    let (mut here, mut there) = (Tabs::default(), Tabs::numbered_from(1 << 32));
+    let a = here.open(Some("a".into()), true);
+    let b = here.open(Some("b".into()), true);
+    here.set_side_by_side(a, b, 0.3);
+    there.take_in(here.give(b).unwrap(), None);
+    assert!(here.is_empty() && here.active().is_none());
+    assert_eq!(there.split(a).map(|s| (s.left, s.right, s.share)), Some((a, b, 0.3)));
+}
+
+#[test]
+fn a_pinned_tab_stays_among_the_pinned() {
+    let (mut here, mut there) = (Tabs::default(), Tabs::numbered_from(1 << 32));
+    let a = here.open(Some("a".into()), true);
+    here.set_pinned(a, true);
+    there.open(Some("x".into()), true);
+    there.take_in(here.give(a).unwrap(), None);
+    assert_eq!(urls(&there), ["a", "x"]);
+}
+
+#[test]
+fn tabs_of_a_closed_window_can_be_reopened() {
+    let (mut here, mut gone) = (Tabs::default(), Tabs::numbered_from(1 << 32));
+    here.open(Some("a".into()), true);
+    let b = gone.open(Some("b".into()), true);
+    gone.open(Some("c".into()), true);
+    gone.open(None, true);
+    gone.close(b);
+    here.inherit(gone);
+    let reopened: Vec<TabId> = std::iter::from_fn(|| here.reopen_closed()).collect();
+    assert_eq!(reopened.len(), 2);
+    assert_eq!(urls(&here), ["a", "b", "c"]);
+}

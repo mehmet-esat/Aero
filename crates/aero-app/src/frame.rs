@@ -5,7 +5,10 @@
 //! buttons are drawn by the shell and act here.
 
 use iced::Rectangle;
-use std::cell::Cell;
+use iced::futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{GetUpdateRect, ScreenToClient};
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -30,24 +33,52 @@ pub enum Part {
 const ALL: usize = 5;
 
 thread_local! {
-    /// Where the parts were drawn last. Windows asks on the thread that draws.
-    static PARTS: Cell<[Rectangle; ALL]> = const { Cell::new([Rectangle { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }; ALL]) };
-    /// Something is open that a click anywhere closes, so the shell needs the clicks.
-    static COVERED: Cell<bool> = const { Cell::new(false) };
+    /// All our windows. Windows asks on the thread that draws.
+    static KNOWN: RefCell<HashMap<isize, Known>> = RefCell::default();
     /// The mouse is on one of the three buttons, which for Windows are not in the window.
     static ON_BUTTON: Cell<bool> = const { Cell::new(false) };
     /// The button that the mouse went down on.
     static PRESSED: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
-pub fn set_part(part: Part, bounds: Rectangle) {
-    let mut all = PARTS.get();
-    all[part as usize] = bounds;
-    PARTS.set(all);
+/// What is known about one window.
+#[derive(Clone, Copy, Default)]
+struct Known {
+    /// Where the parts were drawn last.
+    parts: [Rectangle; ALL],
+    /// Something is open that a click anywhere closes, so the shell needs the clicks.
+    covered: bool,
 }
 
-pub fn set_covered(covered: bool) {
-    COVERED.set(covered);
+fn know(hwnd: isize, change: impl FnOnce(&mut Known)) {
+    KNOWN.with_borrow_mut(|all| change(all.entry(hwnd).or_default()));
+}
+
+pub fn set_part(hwnd: isize, part: Part, bounds: Rectangle) {
+    know(hwnd, |k| k.parts[part as usize] = bounds);
+}
+
+pub fn set_covered(hwnd: isize, covered: bool) {
+    know(hwnd, |k| k.covered = covered);
+}
+
+/// The window is gone.
+pub fn forget(hwnd: isize) {
+    KNOWN.with_borrow_mut(|all| all.remove(&hwnd));
+}
+
+/// A window that was moved and let go, and where the mouse is said to be, in tests.
+type LetGo = (isize, Option<(i32, i32)>);
+
+static LET_GO: Mutex<Option<UnboundedSender<LetGo>>> = Mutex::new(None);
+
+/// Tells of every window that the user has moved, once it is let go.
+pub fn let_go() -> UnboundedReceiver<LetGo> {
+    let (tell, told) = unbounded();
+    if let Ok(mut to) = LET_GO.lock() {
+        *to = Some(tell);
+    }
+    told
 }
 
 /// Takes the title bar away. To be called on the window's own thread.
@@ -144,7 +175,7 @@ unsafe extern "system" fn frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
             WM_PAINT => {
                 // Without an area it is only the shell that wants another frame.
                 if GetUpdateRect(h, std::ptr::null_mut(), 0) != 0 {
-                    iced_tiny_skia::window::compositor::EXPOSED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    iced_tiny_skia::window::compositor::expose(h as isize);
                 }
                 pass(msg, w, l)
             }
@@ -158,7 +189,16 @@ unsafe extern "system" fn frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
                 GetClientRect(h, &mut inside);
                 let edge = if IsZoomed(h) != 0 { 0.0 } else { 5.0 };
                 let (x, y, width) = (p.x as f32 / scale, p.y as f32 / scale, inside.right as f32 / scale);
-                hit(x, y, width, edge, &PARTS.get(), COVERED.get()) as LRESULT
+                let known = KNOWN.with_borrow(|all| all.get(&(h as isize)).copied()).unwrap_or_default();
+                hit(x, y, width, edge, &known.parts, known.covered) as LRESULT
+            }
+            WM_EXITSIZEMOVE => {
+                let test = l != 0 && aero_engine::NEVER_FOCUS.load(std::sync::atomic::Ordering::Relaxed);
+                let at = test.then(|| point(l)).map(|p| (p.x, p.y));
+                if let Some(tell) = LET_GO.lock().ok().as_ref().and_then(|t| t.as_ref()) {
+                    let _ = tell.unbounded_send((h as isize, at));
+                }
+                pass(msg, w, l)
             }
             // The shell draws the buttons, so it still hears of the mouse on them.
             WM_NCMOUSEMOVE if button.is_some() => {

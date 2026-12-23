@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 /// Overrides the Windows folder; there is no switch for it in the settings.
 const DIR: &str = "downloads.dir";
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Downloads {
     /// Newest first.
     pub list: Vec<Download>,

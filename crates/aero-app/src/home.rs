@@ -273,7 +273,7 @@ pub fn view(s: &Aero, width: f32) -> El<'_> {
 /// The field in the middle; Enter and the arrow do the same.
 fn search(s: &Aero) -> El<'_> {
     let input = text_input("Ara veya adres gir", &s.newtab_query)
-        .id(NEWTAB_SEARCH_ID)
+        .id(s.field(NEWTAB_SEARCH_ID))
         .on_input(Message::NewTabInput)
         .on_submit(Message::NewTabSubmit)
         .size(17)
@@ -419,7 +419,7 @@ fn word_style(_: &iced::Theme, status: button::Status) -> button::Style {
 // ---------- the "Kişiselleştir" panel ----------
 
 pub fn site_field(s: &Aero) -> El<'_> {
-    let input = text_input("Site ekle: adresini yaz, Enter’a bas", &s.site_input).id(SITE_ID);
+    let input = text_input("Site ekle: adresini yaz, Enter’a bas", &s.site_input).id(s.field(SITE_ID));
     small_field(s, input.on_input(Message::SiteInput).on_submit(Message::SiteAdd).size(13).padding([8, 14]))
 }
 

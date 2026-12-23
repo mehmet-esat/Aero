@@ -4,12 +4,13 @@
 
 use crate::anim::{LONGEST, LOOK_OUT, Spring, as_content, ease, frame_for_mouse, mix, next_frame, passed, whole};
 use crate::app::Message;
+use crate::app::windows::PULL;
 use crate::view::El;
 use aero_core::ids::{GroupId, TabId};
 use iced::advanced::layout::flex;
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, overlay, renderer};
-use iced::{Alignment, Border, Color, Element, Event, Length, Padding, Rectangle, Renderer, Size, Theme, Vector, window};
+use iced::{Alignment, Border, Color, Element, Event, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector, window};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -100,6 +101,8 @@ struct Held {
     /// Where the mouse was pressed, and how far that is into the tab.
     from: f32,
     grab: f32,
+    /// Where it was pressed in the other direction.
+    across: f32,
     /// A press with a shaking hand is still a click.
     moves: bool,
     /// Where the tab is now.
@@ -482,16 +485,49 @@ impl Strip<'_> {
             {
                 let start = self.along(t.bounds.x + t.x.off, t.bounds.y + t.y.off);
                 let from = self.along(p.x, p.y);
-                all.pressed = Some(Held { id, axis: self.axis, from, grab: from - start, moves: false, at: start, with: Vec::new() });
+                let across = self.along(p.y, p.x);
+                all.pressed = Some(Held { id, axis: self.axis, from, grab: from - start, across, moves: false, at: start, with: Vec::new() });
                 return;
             }
         }
     }
 
-    fn drag(&self, layout: Layout<'_>, cursor: mouse::Cursor, shell: &mut Shell<'_, Message>) {
+    /// Whether the tab in hand has left the strip, with the mouse at `p`. The only one of
+    /// a window takes the window along at once.
+    fn is_out(&self, held: &Held, p: Point, strip: Rectangle, window: Rectangle) -> bool {
+        let tabs = self.kinds.iter().filter(|k| **k != Kind::Gap);
+        let alone = tabs.clone().all(|k| matches!(k, Kind::Tab { .. }))
+            && match tabs.collect::<Vec<_>>()[..] {
+                [_] => true,
+                [Kind::Tab { joined, .. }, _] => *joined,
+                _ => false,
+            };
+        if alone {
+            return (self.along(p.x, p.y) - held.from).abs().max((self.along(p.y, p.x) - held.across).abs()) > SHAKE;
+        }
+        let beyond = |at: f32, start: f32, len: f32| (start - at).max(at - start - len) > PULL;
+        match self.axis {
+            Axis::Horizontal => beyond(p.y, strip.y, strip.height) || beyond(p.x, window.x, window.width),
+            Axis::Vertical => beyond(p.x, strip.x, strip.width),
+        }
+    }
+
+    fn drag(&self, layout: Layout<'_>, cursor: mouse::Cursor, shell: &mut Shell<'_, Message>, window: Rectangle) {
         let Some(p) = cursor.land().position() else { return };
         let mut all = self.tracks.0.borrow_mut();
         let Some(id) = all.held.as_ref().map(|h| h.id) else { return };
+        let is_tab = self.kinds.iter().any(|k| matches!(k, Kind::Tab { id: tab, .. } if tab.0 == id));
+        if let Some(held) = all.held.take_if(|h| is_tab && self.is_out(h, p, layout.bounds(), window)) {
+            // Back to its place, should it stay after all.
+            for (id, _) in &held.with {
+                if let Some(t) = all.tracks.get_mut(id) {
+                    t.last = Some(Instant::now());
+                }
+            }
+            shell.publish(Message::TornOff(TabId(id), p, held.grab));
+            shell.request_redraw();
+            return;
+        }
         let places = self.kinds.iter().zip(layout.children()).filter(|(kind, _)| **kind != Kind::Gap);
         let slots: Vec<Slot> = places
             .map(|(kind, place)| {
@@ -551,7 +587,7 @@ impl Widget<Message, Theme, Renderer> for Strip<'_> {
     ) {
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => self.press(layout, cursor),
-            Event::Mouse(mouse::Event::CursorMoved { .. }) => self.drag(layout, cursor, shell),
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => self.drag(layout, cursor, shell, *viewport),
             // Without the focus the button may be let go unseen.
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) | Event::Window(window::Event::Unfocused) => {
                 if self.tracks.moving().is_some() {
@@ -654,7 +690,7 @@ mod tests {
     }
 
     fn held(id: u64, from: f32, start: f32) -> All {
-        let held = Held { id, axis: Axis::Horizontal, from, grab: from - start, moves: false, at: start, with: Vec::new() };
+        let held = Held { id, axis: Axis::Horizontal, from, grab: from - start, across: 0.0, moves: false, at: start, with: Vec::new() };
         All { held: Some(held), ..All::default() }
     }
 
