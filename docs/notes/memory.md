@@ -134,3 +134,11 @@ YouTube 1080p + kullanıcının altı eklentisi, 2560 piksel genişlik, tek penc
 YouTube 1080p + altı eklenti, 0.2.2 ile aynı düzen, tek tur (çalışma kümesi / ayrılan, MB): 9 sn 607 / 988, 16 sn 81 / 990, 33 sn 274 / 898, 40 sn 246 / 856. Kararlı değer 0.2.2 ile aynı (291). Tepe bu turda 100 MB yüksek; sayfanın o anda ne yaptığına bağlı oynadığı için tek turdan sonuç çıkmaz.
 
 Dikkat: altı eklentiden biri ilk açılışta kendi giriş sekmesini öne açıyor. Kapatılmadan ölçülürse video arka planda kalır ve değerler karşılaştırılamaz.
+
+## 0.3.0: sekme başına bellek
+
+Menüdeki "Bellek" satırı bir panel açar (`Panel::Memory`). Panel açıkken 2 sn'de bir ölçülür, kapalıyken hiç.
+
+- Hangi sürecin hangi sekmeye ait olduğunu sayfanın kendisi söyler: `page_use.rs` her çerçeveye sorar, yanıtla birlikte süreç numarası gelir. CEF'te bunun için hazır bir çağrı yok.
+- Bir süreci birden çok sekme kullanıyorsa bellek aralarında bölünür (`memory::split`), yoksa toplam gerçek toplamı aşardı. Eklenti süreçleri komut satırındaki `--extension-process` ile ayrılır. Kalan (kabuk, GPU, ağ) "Aero'nun kendisi" satırındadır. Satırların toplamı üstteki toplamı verir.
+- "Uyut" kullanıcının açık isteğidir, bu yüzden bekleme süresine bakılmaz. Görüşme, indirme, yazılmış metin ya da ses varsa sekme yine uyumaz ve nedeni satırında yazar (`Busy`).

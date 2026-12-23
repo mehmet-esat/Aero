@@ -40,6 +40,33 @@ pub struct SessionGroup {
     pub collapsed: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Bookmark,
+    Setting,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Bookmark => "bookmark",
+            Kind::Setting => "setting",
+        }
+    }
+}
+
+/// The last thing that happened to a bookmark or a setting.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Change {
+    pub kind: Kind,
+    /// A bookmark's address, or a setting's name.
+    pub key: String,
+    /// The title, or the value; `None` once it was removed.
+    pub value: Option<String>,
+    /// Milliseconds since 1970. What was there before Aero kept count has 0.
+    pub at: i64,
+}
+
 /// A visited page as another browser knows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Visit {
@@ -129,7 +156,7 @@ impl Store {
 
     fn with(mut db: Connection) -> Result<Store> {
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        for (made, sql) in [(1, include_str!("schema.sql")), (2, include_str!("schema-2.sql"))] {
+        for (made, sql) in [(1, include_str!("schema.sql")), (2, include_str!("schema-2.sql")), (3, include_str!("schema-3.sql"))] {
             if version < made {
                 let tx = db.transaction()?;
                 tx.execute_batch(sql)?;
@@ -325,6 +352,64 @@ impl Store {
     pub fn remove_setting(&self, key: &str) -> Result<()> {
         self.db.execute("DELETE FROM settings WHERE key = ?1", [key])?;
         Ok(())
+    }
+
+    /// Every bookmark and setting there is or was, with its last change.
+    pub fn changes(&self) -> Result<Vec<Change>> {
+        self.db
+            .prepare_cached(
+                "SELECT kind = 'bookmark', key, at, CASE kind
+                    WHEN 'bookmark' THEN (SELECT title FROM bookmarks WHERE url = key)
+                    ELSE (SELECT value FROM settings WHERE settings.key = changes.key) END
+                 FROM changes ORDER BY kind, key",
+            )?
+            .query_map([], |r| {
+                let kind = if r.get(0)? { Kind::Bookmark } else { Kind::Setting };
+                Ok(Change { kind, key: r.get(1)?, at: r.get(2)?, value: r.get(3)? })
+            })?
+            .collect()
+    }
+
+    /// Takes over what changed later elsewhere. Of two changes at the same moment all
+    /// computers take the same one. Returns whether anything is different now.
+    pub fn merge(&self, theirs: &[Change]) -> Result<bool> {
+        let ours: HashMap<(Kind, String), Change> =
+            self.changes()?.into_iter().map(|c| ((c.kind, c.key.clone()), c)).collect();
+        let tx = self.db.unchecked_transaction()?;
+        let mut different = false;
+        for t in theirs {
+            let own = ours.get(&(t.kind, t.key.clone()));
+            if own.is_some_and(|o| (o.at, &o.value) >= (t.at, &t.value)) {
+                continue;
+            }
+            if own.and_then(|o| o.value.as_ref()) != t.value.as_ref() {
+                different = true;
+                match (t.kind, &t.value) {
+                    (Kind::Bookmark, Some(title)) => _ = self.add_bookmark(&t.key, title)?,
+                    (Kind::Bookmark, None) => _ = tx.execute("DELETE FROM bookmarks WHERE url = ?1", [&t.key])?,
+                    (Kind::Setting, Some(value)) => self.set_setting(&t.key, value)?,
+                    (Kind::Setting, None) => self.remove_setting(&t.key)?,
+                }
+            }
+            // The triggers have just written down now.
+            tx.execute("REPLACE INTO changes VALUES (?1, ?2, ?3)", params![t.kind.name(), t.key, t.at])?;
+        }
+        tx.commit()?;
+        Ok(different)
+    }
+
+    /// From here on any setting of another computer wins over this one's.
+    pub fn yield_settings(&self) -> Result<()> {
+        self.db.execute("UPDATE changes SET at = -1 WHERE kind = 'setting'", [])?;
+        Ok(())
+    }
+
+    /// Forgets what was removed, where no other computer has to hear of it.
+    pub fn forget_removed(&self) -> Result<()> {
+        self.db.execute_batch(
+            "DELETE FROM changes WHERE kind = 'bookmark' AND key NOT IN (SELECT url FROM bookmarks);
+             DELETE FROM changes WHERE kind = 'setting' AND key NOT IN (SELECT settings.key FROM settings);",
+        )
     }
 
     /// Settings whose key starts with `prefix`, as (rest of the key, value).

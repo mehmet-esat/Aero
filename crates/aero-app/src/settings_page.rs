@@ -97,6 +97,7 @@ pub fn view(s: &Aero) -> El<'_> {
         // A private window runs without them, and without the profile's passwords.
         (!s.private).then(|| section("Eklentiler", extensions(s))),
         section("Site izinleri", asked),
+        (!s.private).then(|| section("Eşitleme", syncing(s))),
         (!s.private).then(|| section("Gizlilik", column![
             item(
                 "Kayıtlı parolalar",
@@ -125,6 +126,49 @@ pub fn view(s: &Aero) -> El<'_> {
             .width(Length::Fill)
             .height(Length::Fill),
     )
+}
+
+fn syncing(s: &Aero) -> El<'_> {
+    let sync = &s.sync;
+    let mut all = column![].spacing(14);
+    if let (Some(place), None) = (&sync.place, &sync.chosen) {
+        let when = match (&sync.last, sync.others()) {
+            (None, _) => "Bakılıyor...".to_string(),
+            (Some(at), 0) => format!("Son bakış {at}. Klasörde başka bilgisayar yok; ötekinde de aynı klasörü ve parolayı seç."),
+            (Some(at), n) => format!("Son bakış {at}. Bu bilgisayarla birlikte {} bilgisayar.", n + 1),
+        };
+        let about = column![text("Yer imleri ve ayarlar eşitleniyor").size(14), note(place.folder.to_string_lossy().into_owned()), note(when)];
+        let does = chips([("Şimdi bak", false, Message::SyncNow), ("Kapat", false, Message::SyncOff)]);
+        all = all.push(row![container(about.spacing(3)).width(Length::Fill), does].spacing(16).align_y(Alignment::Center));
+    } else {
+        let folders = crate::sync::suggested().into_iter().map(|(name, dir)| (name, false, Message::SyncFolder(Some(dir))));
+        all = all.push(item(
+            "Öteki bilgisayarınla eşitle",
+            "Yer imleri ve ayarlar seçtiğin klasöre şifreli yazılır, oradan alınır. Hesap ve sunucu yok; dosyaları OneDrive gibi bir program taşır.",
+            chips(folders.chain([("Klasör seç", false, Message::SyncPick)])),
+        ));
+    }
+    if let Some(chosen) = &sync.chosen {
+        let ask = match (&chosen.first, chosen.joins) {
+            _ if sync.busy => "Bekle...",
+            (_, true) => "Öteki bilgisayarda belirlediğin parola, sonra Enter",
+            (None, _) => "Bir parola belirle, sonra Enter",
+            (Some(_), _) => "Aynı parolayı bir daha yaz, sonra Enter",
+        };
+        all = all.push(note(chosen.folder.to_string_lossy().into_owned()));
+        let input = text_input(ask, &sync.input)
+            .secure(true)
+            .on_input(Message::SyncInput)
+            .on_submit(Message::SyncPassword)
+            .size(13)
+            .padding([8, 14]);
+        all = all.push(small_field(s, input));
+        all = all.push(note("Dosyalar bu parola olmadan açılamaz. Unutursan geri getirilemez."));
+    }
+    if let Some(why) = &sync.error {
+        all = all.push(text(why).size(12).color(theme::DENIED_TEXT));
+    }
+    all.into()
 }
 
 fn updates(s: &Aero) -> El<'_> {

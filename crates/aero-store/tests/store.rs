@@ -1,4 +1,4 @@
-use aero_store::{SessionGroup, SessionTab, Store};
+use aero_store::{Change, SessionGroup, SessionTab, Store};
 
 fn urls(s: &Store, q: &str) -> Vec<String> {
     s.suggest(q, 6).unwrap().into_iter().map(|e| e.url).collect()
@@ -77,6 +77,93 @@ fn a_file_of_an_older_aero_keeps_what_it_has() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+fn change<'a>(all: &'a [Change], key: &str) -> &'a Change {
+    all.iter().find(|c| c.key == key).unwrap()
+}
+
+/// Both take in what the other has.
+fn meet(a: &Store, b: &Store) {
+    let (of_a, of_b) = (a.changes().unwrap(), b.changes().unwrap());
+    a.merge(&of_b).unwrap();
+    b.merge(&of_a).unwrap();
+}
+
+/// So that two changes do not fall into the same millisecond.
+fn later() {
+    std::thread::sleep(std::time::Duration::from_millis(5));
+}
+
+#[test]
+fn changes_are_noted_and_only_real_ones() {
+    let s = Store::open_in_memory().unwrap();
+    s.set_setting("k", "1").unwrap();
+    let id = s.add_bookmark("https://a.test/", "A").unwrap();
+    let first = s.changes().unwrap();
+    assert_eq!(change(&first, "k").value.as_deref(), Some("1"));
+    assert!(change(&first, "k").at > 1_700_000_000_000);
+    later();
+    s.set_setting("k", "1").unwrap();
+    s.add_bookmark("https://a.test/", "A").unwrap();
+    s.import(&[("https://a.test/".into(), "other".into())], &[]).unwrap();
+    assert_eq!(s.changes().unwrap(), first);
+    s.remove_bookmark(id).unwrap();
+    let gone = s.changes().unwrap();
+    assert_eq!(change(&gone, "https://a.test/").value, None);
+    assert!(change(&gone, "https://a.test/").at > change(&first, "https://a.test/").at);
+    s.forget_removed().unwrap();
+    assert_eq!(s.changes().unwrap().len(), 1);
+}
+
+#[test]
+fn two_computers_end_up_with_the_same() {
+    let (a, b) = (Store::open_in_memory().unwrap(), Store::open_in_memory().unwrap());
+    a.add_bookmark("https://a.test/", "A").unwrap();
+    b.add_bookmark("https://b.test/", "B").unwrap();
+    a.set_setting("k", "of a").unwrap();
+    later();
+    b.set_setting("k", "of b").unwrap();
+    meet(&a, &b);
+    let same = |a: &Store, b: &Store| {
+        assert_eq!(a.changes().unwrap(), b.changes().unwrap());
+        let urls = |s: &Store| {
+            let mut all: Vec<String> = s.bookmarks().unwrap().into_iter().map(|b| b.url).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(urls(a), urls(b));
+        urls(a)
+    };
+    assert_eq!(same(&a, &b), ["https://a.test/", "https://b.test/"]);
+    assert_eq!(a.get_setting("k").unwrap().as_deref(), Some("of b"));
+
+    // One removes, the other changes the title after that.
+    later();
+    let id = a.bookmarks().unwrap().iter().find(|b| b.url.contains("b.test")).unwrap().id;
+    a.remove_bookmark(id).unwrap();
+    meet(&a, &b);
+    assert_eq!(same(&a, &b), ["https://a.test/"]);
+    later();
+    a.remove_setting("k").unwrap();
+    later();
+    b.add_bookmark("https://b.test/", "B again").unwrap();
+    meet(&a, &b);
+    assert_eq!(same(&a, &b).len(), 2);
+    assert_eq!(b.get_setting("k").unwrap(), None);
+    assert!(!a.merge(&b.changes().unwrap()).unwrap(), "nothing new");
+}
+
+#[test]
+fn a_computer_that_joins_takes_the_settings_it_finds() {
+    let (old, new) = (Store::open_in_memory().unwrap(), Store::open_in_memory().unwrap());
+    old.set_setting("k", "chosen").unwrap();
+    later();
+    new.set_setting("k", "default").unwrap();
+    new.yield_settings().unwrap();
+    meet(&new, &old);
+    assert_eq!(new.get_setting("k").unwrap().as_deref(), Some("chosen"));
+    assert_eq!(old.get_setting("k").unwrap().as_deref(), Some("chosen"));
+}
+
 #[test]
 fn schema_migrates_from_empty_file() {
     let dir = std::env::temp_dir().join(format!("aero-store-{}", std::process::id()));
@@ -92,7 +179,7 @@ fn schema_migrates_from_empty_file() {
     assert_eq!(s.get_setting("k").unwrap().as_deref(), Some("v"));
     drop(s);
     let db = rusqlite::Connection::open(&path).unwrap();
-    assert_eq!(db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+    assert_eq!(db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
     drop(db);
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -9,12 +9,13 @@ use crate::home::{self, Home};
 use crate::import;
 use crate::permissions::{self, Choice, Permissions};
 use crate::settings::{Backdrop, ClockFont, SearchEngine, Settings, TabLayout};
+use crate::sync::{self, Place, Sync};
 use crate::translate::{Keyed, Service};
 use crate::update::{self, State as UpdateState, Update};
 use crate::wallpaper::{self, Picture};
 use crate::{secret, site_icons, split, strip, theme, view};
 use aero_adblock::Guard;
-use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, Reading, ViewShape};
+use aero_core::engine::{Busy, Engine, EngineEvent, MemoryUse, PermissionAnswer, PopupKind, Reading, ViewShape};
 use aero_core::filter::{Danger, site_of};
 use aero_core::geometry::{PhysRect, logical_to_physical};
 use aero_core::ids::{GroupId, TabId};
@@ -133,6 +134,8 @@ pub enum Panel {
     AddSite,
     /// The installed extensions.
     Extensions,
+    /// What takes how much memory.
+    Memory,
     /// Asks whether to add the extension in `Aero::offered`.
     AddExtension,
     /// Closing would cut off downloads.
@@ -236,6 +239,11 @@ pub struct Aero {
     shown: Vec<TabId>,
     /// Memory of all of Aero's processes, as of the last look.
     pub memory: u64,
+    /// The same, by tab. Only while the user looks at it.
+    pub usage: Option<MemoryUse>,
+    pub sync: Sync,
+    /// Tabs that could not be put to sleep when the user wanted it.
+    pub stays_awake: HashMap<TabId, Busy>,
     pub find: Option<Find>,
     /// What was searched for last, offered again.
     find_text: String,
@@ -431,6 +439,19 @@ pub enum Message {
     SleepTick,
     SleepMeasured(u64),
     Measured(u64),
+    MeasureTabs,
+    /// Keeping in step with other computers, see `sync.rs`.
+    SyncPick,
+    SyncFolder(Option<PathBuf>),
+    SyncInput(String),
+    SyncPassword,
+    SyncNow,
+    SyncRead(Option<Result<sync::Found, String>>),
+    SyncWritten(Option<Result<(), String>>),
+    SyncOff,
+    /// One tab, because the user says so.
+    SleepNow(TabId),
+    SleepOthers,
     PreparePicture(u32),
     CloseRequested,
     FinishClose,
@@ -561,6 +582,7 @@ impl Aero {
         let _ = store.set_setting(VERSION_SEEN, version);
         let views = tabs.iter().map(|t| (t.id, TabView::opened())).collect();
         let own_picture = wallpaper::load(&profile);
+        let sync = if private { Sync::default() } else { Sync::load(&store) };
         let mut me = Aero {
             engine,
             store,
@@ -609,6 +631,8 @@ impl Aero {
             resized: 0,
             shown: Vec::new(),
             memory: 0,
+            usage: None,
+            stays_awake: HashMap::new(),
             find: None,
             find_text: String::new(),
             shift: false,
@@ -629,6 +653,7 @@ impl Aero {
             key_input: String::new(),
             has_key: false,
             reader_look: String::new(),
+            sync,
             page_focus: false,
             keep_session,
             profile,
@@ -650,6 +675,14 @@ impl Aero {
             Subscription::run(engine_events),
             iced::time::every(Duration::from_secs(10)).map(|_| Message::Tick),
             iced::time::every(Duration::from_secs(30)).map(|_| Message::SleepTick),
+            match self.sync.place {
+                Some(_) => iced::time::every(Duration::from_secs(20)).map(|_| Message::SyncNow),
+                None => Subscription::none(),
+            },
+            match self.panel {
+                Some(Panel::Memory) => iced::time::every(Duration::from_secs(2)).map(|_| Message::MeasureTabs),
+                _ => Subscription::none(),
+            },
             window::close_requests().map(|_| Message::CloseRequested),
             if self.setup.is_none() { Subscription::none() } else {
                 event::listen_with(|e, status, _| {
@@ -1500,6 +1533,103 @@ impl Aero {
         self.handle(Message::ClosePanel)
     }
 
+    /// The password for a new folder is asked for twice, for one in use only once.
+    fn sync_password(&mut self) -> Task<Message> {
+        let Some(chosen) = &mut self.sync.chosen else { return Task::none() };
+        let typed = std::mem::take(&mut self.sync.input);
+        self.sync.error = None;
+        if self.sync.busy {
+            return Task::none();
+        } else if typed.chars().count() < sync::SHORTEST {
+            self.sync.error = Some(format!("Parola en az {} harf olmalı.", sync::SHORTEST));
+            return Task::none();
+        } else if !chosen.joins {
+            match chosen.first.take() {
+                None => {
+                    chosen.first = Some(typed);
+                    return Task::none();
+                }
+                Some(first) if first != typed => {
+                    self.sync.error = Some("İki parola aynı değil. Baştan yaz.".into());
+                    return Task::none();
+                }
+                Some(_) => {}
+            }
+        }
+        let device = self.store.get_setting(sync::DEVICE).ok().flatten().or_else(sync::new_device);
+        let Some(device) = device else { return Task::none() };
+        self.keep(sync::DEVICE, Some(&device));
+        self.sync.place = self.sync.chosen.as_ref().map(|c| Place::new(c.folder.clone(), device, typed));
+        self.sync_now()
+    }
+
+    fn sync_now(&mut self) -> Task<Message> {
+        let Some(place) = self.sync.place.clone().filter(|_| !self.sync.busy) else { return Task::none() };
+        self.sync.busy = true;
+        let seen = self.sync.seen.clone();
+        in_background(move || place.read(seen)).map(Message::SyncRead)
+    }
+
+    /// Takes in what the others have, then writes what they do not know yet.
+    fn sync_merge(&mut self, found: sync::Found) -> Task<Message> {
+        // Switched off meanwhile.
+        let Some(place) = self.sync.place.clone() else { return Task::none() };
+        if let Some(chosen) = self.sync.chosen.take() {
+            if chosen.joins
+                && let Err(e) = self.store.yield_settings()
+            {
+                eprintln!("sync: {e}");
+            }
+            let secret = secret::lock(&place.password);
+            self.keep(sync::SECRET, secret.as_deref());
+            self.keep(sync::FOLDER, Some(&place.folder.to_string_lossy()));
+        }
+        if let Some((theirs, seen)) = found {
+            match self.store.merge(&theirs) {
+                Ok(true) => self.changed_elsewhere(),
+                Ok(false) => {}
+                Err(e) => {
+                    self.sync.fail(format!("Gelenler kaydedilemedi: {e}"));
+                    return Task::none();
+                }
+            }
+            self.sync.seen = Some(seen);
+        }
+        let ours = sync::ours(&self.store);
+        if self.sync.is_new(&ours) {
+            return in_background(move || place.write(&ours)).map(Message::SyncWritten);
+        }
+        self.sync_done();
+        Task::none()
+    }
+
+    fn sync_done(&mut self) {
+        self.sync.busy = false;
+        self.sync.error = None;
+        self.sync.last = Some(clock_text());
+    }
+
+    /// Bookmarks and settings came from another computer.
+    fn changed_elsewhere(&mut self) {
+        self.settings = Settings::load(&self.store, &self.profile);
+        self.filter.set_enabled(self.settings.adblock);
+        let off = self.store.settings_with_prefix(ADBLOCK_OFF).unwrap_or_default();
+        self.filter.set_off(off.into_iter().map(|(site, _)| site).collect());
+        let zoom = self.store.settings_with_prefix(ZOOM).unwrap_or_default();
+        self.zoom = zoom.into_iter().filter_map(|(site, p)| Some((site, p.parse().ok()?))).collect();
+        self.reader_look = self.store.get_setting(READER_LOOK).ok().flatten().unwrap_or_default();
+        self.has_key = self.translate_key().is_some();
+        self.bookmarks_changed(Ok(()));
+        self.apply_theme();
+        self.load_home();
+        self.sync_views();
+    }
+
+    /// The loaded tabs that are not on the screen.
+    pub fn can_sleep(&self) -> Vec<TabId> {
+        self.tabs.iter().map(|t| t.id).filter(|id| self.created.contains(id) && !self.tabs.is_shown(*id)).collect()
+    }
+
     /// Lets tabs the user has not looked at for a while give their memory back.
     fn sleep_unused_tabs(&mut self) {
         let now = Instant::now();
@@ -1519,7 +1649,7 @@ impl Aero {
             if let Some(v) = self.views.get_mut(&id) {
                 v.left = Some(now);
             }
-            self.engine.sleep_tab(id);
+            self.engine.sleep_tab(id, false);
         }
     }
 
@@ -1989,6 +2119,10 @@ impl Aero {
                 }
                 self.picture_error = None;
                 self.close_popup();
+                if self.panel == Some(Panel::Memory) {
+                    self.stays_awake.clear();
+                    self.engine.measure_tabs();
+                }
                 if self.panel == Some(Panel::History) {
                     self.history_query.clear();
                     self.load_history();
@@ -2413,6 +2547,57 @@ impl Aero {
                 self.sleep_unused_tabs();
             }
             Message::Measured(bytes) => self.memory = bytes,
+            Message::MeasureTabs => self.engine.measure_tabs(),
+            Message::SyncPick => {
+                return in_background(|| sync::pick_folder("Eşitleme dosyalarının duracağı klasör")).map(|f| Message::SyncFolder(f.flatten()));
+            }
+            Message::SyncFolder(None) => {}
+            Message::SyncFolder(Some(folder)) => {
+                self.sync.input.clear();
+                match sync::choose(&folder) {
+                    Ok(chosen) => (self.sync.chosen, self.sync.error) = (Some(chosen), None),
+                    Err(e) => self.sync.error = Some(format!("Bu klasör kullanılamıyor: {e}")),
+                }
+            }
+            Message::SyncInput(t) => self.sync.input = t,
+            Message::SyncPassword => return self.sync_password(),
+            Message::SyncNow => return self.sync_now(),
+            Message::SyncRead(found) => {
+                return match found.unwrap_or_else(|| Err("Eşitleme yarıda kaldı.".into())) {
+                    Ok(found) => self.sync_merge(found),
+                    Err(why) => {
+                        self.sync.fail(why);
+                        if self.sync.chosen.is_some() {
+                            // Not switched on yet: another password may be the right one.
+                            self.sync.place = None;
+                        }
+                        Task::none()
+                    }
+                };
+            }
+            Message::SyncWritten(done) => match done.unwrap_or_else(|| Err("Eşitleme yarıda kaldı.".into())) {
+                Ok(()) => self.sync_done(),
+                Err(why) => self.sync.fail(why),
+            },
+            Message::SyncOff => {
+                for key in [sync::FOLDER, sync::SECRET] {
+                    self.keep(key, None);
+                }
+                self.sync = Sync::default();
+            }
+            Message::SleepNow(id) => {
+                self.stays_awake.remove(&id);
+                self.engine.sleep_tab(id, true);
+                if self.panel == Some(Panel::Tab(id)) {
+                    return self.handle(Message::ClosePanel);
+                }
+            }
+            Message::SleepOthers => {
+                self.stays_awake.clear();
+                for id in self.can_sleep() {
+                    self.engine.sleep_tab(id, true);
+                }
+            }
             Message::PreparePicture(n) if n == self.resized => self.prepare_picture(),
             Message::PreparePicture(_) => {}
             Message::SetAutoUpdate(on) => {
@@ -2505,6 +2690,14 @@ impl Aero {
         }
         self.closing = true;
         self.save_session();
+        if let Some(place) = self.sync.place.clone().filter(|_| !self.sync.busy && self.sync.chosen.is_none()) {
+            let ours = sync::ours(&self.store);
+            if self.sync.is_new(&ours)
+                && let Err(e) = place.write(&ours)
+            {
+                eprintln!("sync: {e}");
+            }
+        }
         let Some(id) = self.window else { return Task::done(Message::FinishClose) };
         let hide = window::set_mode::<Message>(id, window::Mode::Hidden);
         self.engine.close_all();
@@ -2769,6 +2962,13 @@ impl Aero {
                     return self.remove_tab(tab);
                 }
                 return self.finish_if_closed();
+            }
+            EngineEvent::Memory(all) => {
+                self.memory = all.total();
+                self.usage = Some(all);
+            }
+            EngineEvent::StaysAwake { tab, why } => {
+                self.stays_awake.insert(tab, why);
             }
             EngineEvent::Slept { tab } => {
                 self.created.remove(&tab);

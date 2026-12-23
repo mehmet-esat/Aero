@@ -46,6 +46,13 @@ impl AdFilter {
         }
     }
 
+    /// All of them at once, as they came from another computer.
+    pub fn set_off(&self, sites: HashSet<String>) {
+        if let Ok(mut off) = self.off.write() {
+            *off = sites;
+        }
+    }
+
     pub fn set_enabled(&self, on: bool) {
         self.paused.store(!on, Ordering::Relaxed);
     }

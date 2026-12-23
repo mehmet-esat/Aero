@@ -21,6 +21,7 @@ mod settings_page;
 mod smoke;
 mod split;
 mod strip;
+mod sync;
 mod theme;
 mod translate;
 mod update;

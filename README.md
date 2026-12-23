@@ -9,7 +9,7 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | Area | What is included |
 | --- | --- |
 | First start | A setup page in six short steps: import from another browser, wallpaper and colour, place of the tabs, search and blocking, default browser. Every step can be skipped, no account is needed, and the settings open it again |
-| Memory | Tabs that are not used go to sleep, with a time limit and a memory budget you can set. Every few seconds, processes that hold memory they no longer touch hand it back to Windows |
+| Memory | Tabs that are not used go to sleep, with a time limit and a memory budget you can set. Every few seconds, processes that hold memory they no longer touch hand it back to Windows. A panel in the menu shows what each tab uses and puts one or all of the others to sleep with a click; a tab with a call, a download, sound or unsaved text stays awake and says why |
 | Blocking | Advertisements and trackers, including those on YouTube. Can be turned off per site |
 | Warnings | Fake sites that steal passwords and sites that spread malware are not opened; a warning stands in their place. The lists hold about 430,000 entries, are renewed once or twice a day and are searched on this computer, so no address you visit is sent anywhere |
 | Tabs | In place of the title bar or on the left, restored at the next start. A dragged tab stays under the mouse while the others make room, and pinned tabs keep to themselves. A sign shows which tab makes a sound, and a click on it mutes the tab |
@@ -25,6 +25,7 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | Site data | Cookies and stored data, deleted for one site from the shield menu, or for all with a time range |
 | Reading view | Shows the text of an article without what is around it (`F9`, or the book in the address field, which appears where there is something to read). Text size, typeface, line width and three colours, remembered for the next time |
 | Screen sharing | A tab, a window or a screen, chosen in Chromium's own dialog |
+| Sync | Bookmarks and settings on several computers, without an account or a server. Aero writes them encrypted (AES-256-GCM, key derived from your password) into a folder you choose, and OneDrive or a similar program carries it over. A forgotten password cannot be recovered. History, passwords, open tabs and extensions are not synced |
 | Updates | Looks half a minute after the start and every three hours at [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases) for a new version, downloads it, checks its SHA-256 and says so with a bar and a button beside the profile. It is installed when you click; Aero then opens again with your tabs. The download can be made to wait for your click, too |
 | Everyday tools | Bookmarks, history, downloads, find in page, zoom, printing, site permissions, full screen, developer tools |
 | Security | Pages run in Chromium's sandbox. Translation keys are encrypted for your Windows account |
@@ -47,7 +48,7 @@ These are the values once pages have settled. While a page loads, and while you 
 - **No H.264 or AAC.** The ready-made CEF build leaves out these licensed formats. YouTube works; sites that offer only H.264 do not play.
 - **No DRM.** Protected services such as Netflix and Spotify do not work.
 - **Extensions are partly supported.** The `activeTab` permission does not work, and extensions are off in private windows.
-- **No sync.**
+- **Sync covers bookmarks and settings only**, and relies on another program to carry the files between computers.
 - The installer is not signed.
 
 ## Requirements for building
@@ -109,7 +110,7 @@ The home page, the settings and sleeping tabs are drawn by the application, so t
 
 ## Documentation
 
-The notes in `docs/` are in Turkish: measurements, CEF findings, the renderer, release steps and the design checklist.
+The notes in `docs/` are partly in Turkish, partly in English: measurements, CEF findings, the renderer, release steps and the design checklist.
 
 ## Licence
 

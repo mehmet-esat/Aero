@@ -652,9 +652,13 @@ impl Engine for CefEngine {
         });
     }
 
-    fn sleep_tab(&self, tab: TabId) {
+    fn sleep_tab(&self, tab: TabId, asked: bool) {
         let shared = self.shared.clone();
-        self.with_browser(tab, move |b| sleep_if_unused(shared, tab, b));
+        self.with_browser(tab, move |b| sleep_if_unused(shared, tab, b, asked));
+    }
+
+    fn measure_tabs(&self) {
+        crate::page_use::measure(self.shared.clone());
     }
 
     fn find(&self, tab: TabId, text: &str, forward: bool, next: bool) {

@@ -213,7 +213,8 @@ mod tests {
         fn set_bounds(&self, _: TabId, _: PhysRect) {}
         fn set_visible(&self, _: TabId, _: bool) {}
         fn close_tab(&self, _: TabId) {}
-        fn sleep_tab(&self, _: TabId) {}
+        fn sleep_tab(&self, _: TabId, _: bool) {}
+        fn measure_tabs(&self) {}
         fn find(&self, _: TabId, _: &str, _: bool, _: bool) {}
         fn stop_find(&self, _: TabId) {}
         fn set_zoom(&self, _: TabId, _: f64) {}

@@ -6,7 +6,7 @@
 
 use crate::client::{Shared, is_popup, uf};
 use crate::ui_task::post_ui_after;
-use aero_core::engine::EngineEvent;
+use aero_core::engine::{Busy, EngineEvent};
 use aero_core::ids::TabId;
 use cef::*;
 use std::cell::RefCell;
@@ -18,6 +18,8 @@ use std::sync::atomic::Ordering;
 const MESSAGE: &str = "aero.page-use";
 /// Frames that take longer than this are left out; the main frame must answer.
 const ANSWER_MS: i64 = 1000;
+/// While the user waits.
+const TOLD_ANSWER_MS: i64 = 350;
 
 /// How often a page that sounds is asked whether it still does.
 const LISTEN_MS: i64 = 1500;
@@ -54,6 +56,10 @@ pub struct PageUse {
     asked: Option<Answers>,
     /// Being closed to sleep, not because the user closed the tab.
     pub sleeping: bool,
+    /// The user asked for that.
+    told: bool,
+    /// The processes its frames run in, see `measure`.
+    processes: HashSet<u32>,
     /// The user closed the tab and the page has not reacted yet.
     pub closing: bool,
     /// Running downloads that this tab started.
@@ -92,13 +98,19 @@ impl PageUse {
         self.asked = None;
     }
 
-    /// Ends the question: may the page go?
-    fn may_sleep(&mut self) -> bool {
-        let Some(a) = self.asked.take().filter(|a| a.main) else { return false };
+    /// Ends the question: what is against the page going?
+    fn in_use(&mut self) -> Option<Busy> {
+        let Some(a) = self.asked.take().filter(|a| a.main) else { return Some(Busy::NoAnswer) };
         // Web Audio alone is a game or an instrument. Next to a paused player it
         // only runs along: YouTube evens out the loudness with it.
         let unknown_sound = a.bits & MIXER != 0 && a.bits & SILENT == 0;
-        !self.capturing && self.downloads.is_empty() && !unknown_sound && a.bits & (PLAYING | TYPED) == 0
+        match () {
+            _ if self.capturing => Some(Busy::Call),
+            _ if !self.downloads.is_empty() => Some(Busy::Download),
+            _ if a.bits & TYPED != 0 => Some(Busy::Text),
+            _ if !self.told && (unknown_sound || a.bits & PLAYING != 0) => Some(Busy::Sound),
+            _ => None,
+        }
     }
 }
 
@@ -159,19 +171,44 @@ fn listen(shared: Arc<Shared>, tab: TabId, browser: Browser, run: u32) {
     });
 }
 
-/// Closes the tab's view if its page turns out not to be in use.
-pub fn sleep_if_unused(shared: Arc<Shared>, tab: TabId, browser: Browser) {
-    shared.page_use(tab, |u| u.asked = Some(Answers::default()));
+/// Closes the tab's view if its page turns out not to be in use. `told`: the user
+/// asked for it, and hears of it where it stays.
+pub fn sleep_if_unused(shared: Arc<Shared>, tab: TabId, browser: Browser, told: bool) {
+    shared.page_use(tab, |u| {
+        u.asked = Some(Answers::default());
+        u.told = told;
+    });
     ask(&browser);
-    post_ui_after(ANSWER_MS, move || {
-        let go = shared.page_use(tab, |u| {
-            u.sleeping = u.may_sleep();
-            u.sleeping
+    post_ui_after(if told { TOLD_ANSWER_MS } else { ANSWER_MS }, move || {
+        let busy = shared.page_use(tab, |u| {
+            let busy = u.in_use();
+            u.sleeping = busy.is_none();
+            busy
         });
-        if go && let Some(host) = browser.host() {
+        match (busy, browser.host()) {
             // Not forced: a page with unsaved work may object, see `AeroDialogs`.
-            host.close_browser(0);
+            (None, Some(host)) => host.close_browser(0),
+            (Some(why), _) if told => shared.send(EngineEvent::StaysAwake { tab, why }),
+            _ => {}
         }
+    });
+}
+
+/// Asks every page which processes it runs in, and reports the memory of each tab.
+pub fn measure(shared: Arc<Shared>) {
+    crate::ui_task::on_ui(move || {
+        let all: Vec<(TabId, Browser)> =
+            shared.tabs.lock().map(|t| t.live.iter().map(|(id, b)| (*id, b.clone())).collect()).unwrap_or_default();
+        for (tab, browser) in &all {
+            shared.page_use(*tab, |u| u.processes.clear());
+            ask(browser);
+        }
+        let tabs: Vec<TabId> = all.iter().map(|(tab, _)| *tab).collect();
+        post_ui_after(TOLD_ANSWER_MS, move || {
+            let of = tabs.iter().map(|t| (*t, shared.page_use(*t, |u| u.processes.iter().copied().collect()))).collect();
+            // Looking at every process takes longer than a frame.
+            std::thread::spawn(move || shared.send(EngineEvent::Memory(crate::memory::by_tab(of))));
+        });
     });
 }
 
@@ -181,8 +218,11 @@ pub fn on_answer(shared: &Shared, tab: TabId, frame: Option<&mut Frame>, message
     if uf(&message.name()) != MESSAGE {
         return false;
     }
-    let bits = message.argument_list().map_or(0, |l| l.int(0));
-    shared.page_use(tab, |u| u.answer(frame.is_main() != 0, bits));
+    let (bits, process) = message.argument_list().map_or((0, 0), |l| (l.int(0), l.int(1)));
+    shared.page_use(tab, |u| {
+        u.processes.insert(process as u32);
+        u.answer(frame.is_main() != 0, bits);
+    });
     true
 }
 
@@ -289,6 +329,7 @@ wrap_render_process_handler! {
             if let Some(mut reply) = process_message_create(Some(&CefString::from(MESSAGE))) {
                 if let Some(list) = reply.argument_list() {
                     list.set_int(0, bits);
+                    list.set_int(1, std::process::id() as i32);
                 }
                 frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
             }
@@ -326,6 +367,9 @@ wrap_jsdialog_handler! {
             if let Some(cb) = callback {
                 cb.cont(quitting as i32, None);
             }
+            if !quitting && self.shared.page_use(self.tab, |u| u.told) {
+                self.shared.send(EngineEvent::StaysAwake { tab: self.tab, why: Busy::Text });
+            }
             1
         }
     }
@@ -341,7 +385,7 @@ mod tests {
         setup(&mut u);
         u.answer(true, main);
         u.answer(false, other);
-        u.may_sleep()
+        u.in_use().is_none()
     }
 
     #[test]
@@ -356,6 +400,13 @@ mod tests {
         assert!(!sleeps(|_| {}, SILENT, PLAYING));
         assert!(!sleeps(|_| {}, TYPED, 0));
         assert!(!sleeps(|u| u.capturing = true, 0, 0));
+    }
+
+    #[test]
+    fn when_the_user_asks_sound_does_not_count() {
+        assert!(sleeps(|u| u.told = true, PLAYING, MIXER));
+        assert!(!sleeps(|u| u.told = true, TYPED, 0));
+        assert!(!sleeps(|u| (u.told, u.capturing) = (true, true), 0, 0));
     }
 
     #[test]
@@ -379,7 +430,7 @@ mod tests {
     fn silence_from_the_main_frame_or_a_return_keeps_the_page() {
         let mut u = PageUse { asked: Some(Answers::default()), ..Default::default() };
         u.answer(false, 0);
-        assert!(!u.may_sleep());
+        assert_eq!(u.in_use(), Some(Busy::NoAnswer));
         assert!(!sleeps(PageUse::keep_awake, 0, 0));
     }
 }

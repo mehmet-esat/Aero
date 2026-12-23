@@ -10,7 +10,7 @@ use crate::split;
 use crate::strip::{self, Birth, Kind, glide};
 use crate::update::{self, State as UpdateState};
 use crate::{downloads, home, icons, settings_page, setup, theme};
-use aero_core::engine::{Download, DownloadState};
+use aero_core::engine::{Busy, Download, DownloadState};
 use aero_core::filter::{Danger, site_of};
 use aero_core::ids::{GroupId, TabId};
 use aero_core::shortcuts::Shortcut;
@@ -1006,6 +1006,57 @@ fn extension_row<'a>(e: &'a Extension, works: bool) -> El<'a> {
         .into()
 }
 
+fn mb(bytes: u64) -> String {
+    format!("{} MB", bytes.div_ceil(1024 * 1024))
+}
+
+/// Who takes how much memory, the largest first, and a way to get it back.
+fn memory(s: &Aero) -> Vec<El<'_>> {
+    let Some(all) = &s.usage else { return vec![note("Ölçülüyor...")] };
+    let mut items = vec![text(mb(all.total())).size(26).font(SEMIBOLD).into(), Space::new().height(10).into()];
+    let mut tabs: Vec<(&Tab, u64)> = all.tabs.iter().filter_map(|(id, bytes)| Some((s.tabs.get(*id)?, *bytes))).collect();
+    tabs.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+    let line = |lead: Option<El<'static>>, name: String, about: Option<&'static str>, bytes: u64, act: Option<El<'static>>| -> El<'static> {
+        // The list keeps this free for its scroll bar.
+        let rest = if lead.is_some() { 0.0 } else { 10.0 };
+        let name = text(name).size(14).color(Color::WHITE).wrapping(text::Wrapping::None);
+        let name = container(column![name].push(about.map(note)).spacing(2)).clip(true).width(Length::Fill);
+        let amount = container(text(mb(bytes)).size(13).color(theme::TAB_TEXT)).width(62).align_x(Alignment::End);
+        let act = container(act.unwrap_or_else(|| Space::new().into())).width(64).align_x(Alignment::End);
+        row![].push(lead).push(name).push(amount).push(act).spacing(10).align_y(Alignment::Center).height(if about.is_some() { 46 } else { 38 }).padding(Padding { right: rest, ..Padding::ZERO }).into()
+    };
+    let sleep = |id| -> El<'static> { action("Uyut", false, Message::SleepNow(id)) };
+    let rows: Vec<El<'_>> = tabs
+        .into_iter()
+        .map(|(t, bytes)| {
+            let shown = s.tabs.is_shown(t.id);
+            let why = s.stays_awake.get(&t.id).map(|why| match why {
+                Busy::Call => "Uyumadı: kamera ya da mikrofon açık",
+                Busy::Download => "Uyumadı: indirme sürüyor",
+                Busy::Text => "Uyumadı: yazdığın bir şey var",
+                Busy::Sound => "Uyumadı: ses çalıyor",
+                Busy::NoAnswer => "Uyumadı: sayfa yanıt vermiyor",
+            });
+            line(Some(tab_icon(s, t, theme::NAV_TEXT)), tab_title(t), why.or(shown.then_some("Ekranda")), bytes, (!shown).then(|| sleep(t.id)))
+        })
+        .collect();
+    if !rows.is_empty() {
+        items.push(page_list(s, rows));
+        items.push(Space::new().height(6).into());
+    }
+    if all.extensions > 0 {
+        items.push(line(None, "Eklentiler".into(), None, all.extensions, None));
+    }
+    items.push(line(None, "Aero'nun kendisi".into(), None, all.own, None));
+    items.push(Space::new().height(8).into());
+    if !s.can_sleep().is_empty() {
+        items.push(row![action("Arkadaki sekmeleri uyut", true, Message::SleepOthers)].into());
+        items.push(Space::new().height(8).into());
+    }
+    items.push(note("Uyuyan sekme bellek harcamaz, tıklayınca yeniden yüklenir."));
+    items
+}
+
 fn page_list<'a>(s: &Aero, rows: impl IntoIterator<Item = El<'a>>) -> El<'a> {
     let list = column(rows).width(Length::Fill).padding(Padding { right: 10.0, ..Padding::ZERO });
     container(smooth(scrollable(list))).max_height((s.size.height - 220.0).clamp(120.0, 420.0)).into()
@@ -1065,8 +1116,8 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(option("Yazdır   (Ctrl+P)".into(), Message::Shortcut(Shortcut::Print)));
             items.push(option("Ayarlar".into(), Message::OpenSettings));
             let asleep = s.tabs.iter().filter(|t| t.state == TabState::Sleeping).count();
-            let memory = if s.memory > 0 { format!("{} MB", s.memory / (1024 * 1024)) } else { "...".into() };
-            items.push(note(format!("Bellek: {memory}, uyuyan sekme: {asleep}")));
+            let memory = if s.memory > 0 { mb(s.memory) } else { "...".into() };
+            items.push(option(format!("Bellek: {memory}, uyuyan sekme: {asleep}"), Message::TogglePanel(Panel::Memory)));
             "Menü"
         }
         Panel::Profile => {
@@ -1163,6 +1214,10 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(option("Eklentileri yönet".into(), Message::OpenSettings));
             "Eklentiler"
         }
+        Panel::Memory => {
+            items = memory(s);
+            "Bellek"
+        }
         Panel::AddExtension => {
             items = s.offered.as_ref().map(offer).unwrap_or_default();
             "Eklenti eklensin mi?"
@@ -1203,6 +1258,9 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             if tab.is_some_and(|t| t.state == TabState::Live) {
                 let muted = s.views.get(&id).is_some_and(|v| v.muted);
                 items.push(option(if muted { "Sekmenin sesini aç" } else { "Sekmeyi sustur" }.into(), Message::Mute(id, !muted)));
+                if !s.tabs.is_shown(id) {
+                    items.push(option("Sekmeyi uyut".into(), Message::SleepNow(id)));
+                }
             }
             if s.tabs.partner(id).is_some() {
                 items.push(option("Yan yana görünümü bitir".into(), Message::EndSplit(id)));

@@ -10,6 +10,34 @@ use crate::translate::Translator;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Why a page may not be put to sleep.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Busy {
+    /// Camera or microphone is on.
+    Call,
+    Download,
+    /// Half-written text, or the page itself objects.
+    Text,
+    Sound,
+    NoAnswer,
+}
+
+/// Where the memory goes, in bytes.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct MemoryUse {
+    /// Tabs that share a process are given equal parts of it.
+    pub tabs: Vec<(TabId, u64)>,
+    pub extensions: u64,
+    /// The window, the graphics, the network and all else.
+    pub own: u64,
+}
+
+impl MemoryUse {
+    pub fn total(&self) -> u64 {
+        self.tabs.iter().map(|(_, bytes)| bytes).sum::<u64>() + self.extensions + self.own
+    }
+}
+
 /// An extension that should work.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct WantedExtension {
@@ -118,6 +146,10 @@ pub enum EngineEvent {
     Closed { tab: TabId },
     /// The view is gone after [`Engine::sleep_tab`]; the tab itself stays.
     Slept { tab: TabId },
+    /// The page stays, although the user asked for it to sleep.
+    StaysAwake { tab: TabId, why: Busy },
+    /// The answer to [`Engine::measure_tabs`].
+    Memory(MemoryUse),
     /// The language of a loaded page as two letters; empty if it cannot be told.
     Language { tab: TabId, code: String },
     /// Everything asked for so far is translated, or `error` says why not.
@@ -171,6 +203,7 @@ impl EngineEvent {
             | Blocked { tab, .. }
             | Closed { tab }
             | Slept { tab }
+            | StaysAwake { tab, .. }
             | Language { tab, .. }
             | Translated { tab, .. }
             | Reader { tab, .. }
@@ -179,7 +212,7 @@ impl EngineEvent {
             | FindResult { tab, .. }
             | ExtensionPopupSize { tab, .. }
             | PermissionAsked { tab, .. } => Some(*tab),
-            Shortcut(_) | Relaunched { .. } | ExtensionTab { .. } | ExtensionsSet { .. } | PopupClosed | Download(_) | PermissionGone { .. } => None,
+            Shortcut(_) | Relaunched { .. } | ExtensionTab { .. } | ExtensionsSet { .. } | Memory(_) | PopupClosed | Download(_) | PermissionGone { .. } => None,
         }
     }
 }
@@ -204,8 +237,12 @@ pub trait Engine: Send + Sync {
     /// user to stay; a second call forces a page that does not react.
     fn close_tab(&self, tab: TabId);
     /// Releases the tab's view to save memory, then reports `Slept`. Does
-    /// nothing if its page is in use: sound, camera, unsaved input.
-    fn sleep_tab(&self, tab: TabId);
+    /// nothing if its page is in use: sound, camera, unsaved input. With `asked`
+    /// it is the user who wants it: sound does not count, and a page that stays
+    /// is reported.
+    fn sleep_tab(&self, tab: TabId, asked: bool);
+    /// Finds out how much memory each tab takes, and reports `Memory`.
+    fn measure_tabs(&self);
     /// `next` moves on from the current match, otherwise a new search starts.
     fn find(&self, tab: TabId, text: &str, forward: bool, next: bool);
     fn stop_find(&self, tab: TabId);
