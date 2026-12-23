@@ -11,6 +11,8 @@ mod text;
 
 #[cfg(feature = "image")]
 mod raster;
+#[cfg(feature = "image")]
+pub use raster::prepare;
 
 #[cfg(feature = "svg")]
 mod vector;

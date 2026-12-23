@@ -11,18 +11,15 @@ use crate::view::El;
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, overlay, renderer};
 use iced::{Background, Border, Color, Element, Event, Length, Padding, Rectangle, Renderer, Size, Theme, Vector, window};
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// Used where the screen's own rate is not known.
 const FRAME: Duration = Duration::from_millis(8);
 /// A frame that took long (a picture had to be read) is not made up for with a jump.
-const LONGEST: Duration = Duration::from_millis(34);
+pub const LONGEST: Duration = Duration::from_millis(34);
 /// A look comes quickly and goes slowly.
 const LOOK_IN: Duration = Duration::from_millis(130);
-const LOOK_OUT: Duration = Duration::from_millis(260);
+pub const LOOK_OUT: Duration = Duration::from_millis(260);
 const PRESS: Duration = Duration::from_millis(70);
 
 /// CSS's cubic-bezier: from (0, 0) to (1, 1) with these two handles.
@@ -45,18 +42,18 @@ fn arrive(t: f32) -> f32 {
 }
 
 /// For looks that change in place.
-fn ease(t: f32) -> f32 {
+pub fn ease(t: f32) -> f32 {
     bezier(t, [0.3, 0.0, 0.2, 1.0])
 }
 
-fn passed(since: Instant, time: Duration) -> f32 {
+pub fn passed(since: Instant, time: Duration) -> f32 {
     (since.elapsed().as_secs_f32() / time.as_secs_f32()).min(1.0)
 }
 
 /// Asks for a frame right after the screen has shown the one before: one frame
 /// for each picture of the screen, at even distances. Where a frame takes longer
 /// than a picture stays, every second or third gets one.
-fn next_frame(shell: &mut Shell<'_, Message>) {
+pub fn next_frame(shell: &mut Shell<'_, Message>) {
     shell.request_redraw_at(Instant::now() + until_refresh().unwrap_or(FRAME));
 }
 
@@ -103,23 +100,23 @@ pub fn set_scale(scale: f32) {
 
 /// To whole pixels of the screen: text and icons that move together would else
 /// step at different moments.
-fn whole(v: Vector) -> Vector {
+pub fn whole(v: Vector) -> Vector {
     let s = SCALE.get();
     Vector::new((v.x * s).round() / s, (v.y * s).round() / s)
 }
 
 /// How far something is from where it belongs, on a spring that does not swing.
 #[derive(Clone, Copy, Default)]
-struct Spring {
-    off: f32,
-    speed: f32,
+pub struct Spring {
+    pub off: f32,
+    pub speed: f32,
 }
 
 impl Spring {
     /// Nine tenths of the way take about a quarter of a second.
     const PULL: f32 = 16.0;
 
-    fn step(&mut self, dt: f32) {
+    pub fn step(&mut self, dt: f32) {
         let push = self.speed + Self::PULL * self.off;
         let left = (-Self::PULL * dt).exp();
         self.off = (self.off + push * dt) * left;
@@ -129,12 +126,12 @@ impl Spring {
         }
     }
 
-    fn rests(&self) -> bool {
+    pub fn rests(&self) -> bool {
         self.off == 0.0 && self.speed == 0.0
     }
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
     // Each colour counts as much as it can be seen; else a faint white on its
     // way to a dark grey would light up in between.
     let (x, y) = (a.a * (1.0 - t), b.a * t);
@@ -193,6 +190,8 @@ macro_rules! as_content {
         }
     };
 }
+
+pub(crate) use as_content;
 
 // ---------- buttons ----------
 
@@ -630,7 +629,11 @@ impl Widget<Message, Theme, Renderer> for Appear<'_> {
         if t <= 0.0 {
             return;
         }
-        let draw = |r: &mut Renderer| self.content.as_widget().draw(&tree.children[0], r, theme, style, layout, cursor, viewport);
+        let way = whole(self.from * (1.0 - t));
+        // Its layers get its own bounds; the window's would move along, and all of
+        // the window would count as changed.
+        let Some(visible) = (*viewport - way).intersection(&layout.bounds()) else { return };
+        let draw = |r: &mut Renderer| self.content.as_widget().draw(&tree.children[0], r, theme, style, layout, cursor, &visible);
         let shown = self.visible(layout.bounds(), t);
         if let Some((_, surface, border)) = self.unfolds {
             // There from the start: behind it is a gap in the page.
@@ -640,7 +643,7 @@ impl Widget<Message, Theme, Renderer> for Appear<'_> {
             return draw(renderer);
         }
         let before = renderer.fade(t);
-        let moved = |r: &mut Renderer| r.with_translation(whole(self.from * (1.0 - t)), draw);
+        let moved = |r: &mut Renderer| r.with_translation(way, draw);
         match self.unfolds {
             Some(_) => renderer.with_layer(shown, moved),
             None => moved(renderer),
@@ -726,209 +729,6 @@ impl Widget<Message, Theme, Renderer> for OnHover<'_> {
             self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
             renderer.set_opacity(before);
         }
-    }
-}
-
-// ---------- tabs ----------
-
-/// Where each tab is and was. Kept by the app: iced knows widgets only by their
-/// place in a row, and the place is what changes.
-#[derive(Clone, Default)]
-pub struct Tracks(Rc<RefCell<All>>);
-
-#[derive(Default)]
-struct All {
-    tracks: HashMap<u64, Track>,
-    /// When the first one was drawn.
-    began: Option<Instant>,
-}
-
-struct Track {
-    /// Where it belongs.
-    bounds: Rectangle,
-    x: Spring,
-    y: Spring,
-    w: Spring,
-    last: Option<Instant>,
-    /// The window's size: with it, tabs change at once.
-    window: Size,
-    /// Fades in since then.
-    born: Option<Instant>,
-    bg: Color,
-    bg_before: Color,
-    bg_since: Option<Instant>,
-}
-
-impl Track {
-    fn end(&self) -> f32 {
-        self.bounds.x + self.x.off + self.bounds.width + self.w.off
-    }
-}
-
-impl Tracks {
-    pub fn place(&self, id: u64) -> Option<Rectangle> {
-        self.0.borrow().tracks.get(&id).map(|t| t.bounds)
-    }
-
-    pub fn forget(&self, id: u64) {
-        self.0.borrow_mut().tracks.remove(&id);
-    }
-}
-
-/// How a new one comes in.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Birth {
-    /// From no width at all, pushing the others aside.
-    Grows,
-    Fades,
-    /// It was always there.
-    Never,
-}
-
-/// A tab: slides to its place when that changes, and its background passes from
-/// one colour to the next.
-pub fn glide<'a>(id: u64, tracks: &Tracks, birth: Birth, colors: [Color; 2], radius: f32, content: impl Into<El<'a>>) -> El<'a> {
-    Element::new(Glide { content: content.into(), id, tracks: tracks.clone(), birth, colors, radius })
-}
-
-struct Glide<'a> {
-    content: El<'a>,
-    id: u64,
-    tracks: Tracks,
-    birth: Birth,
-    /// Background, and the same with the mouse on it.
-    colors: [Color; 2],
-    radius: f32,
-}
-
-const BORN: Duration = Duration::from_millis(320);
-
-impl Widget<Message, Theme, Renderer> for Glide<'_> {
-    fn tag(&self) -> tree::Tag {
-        // Its own kind, so that no other wrapper's tree is taken for it.
-        struct Mark;
-        tree::Tag::of::<Mark>()
-    }
-
-    as_content!();
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
-        let drawing = matches!(event, Event::Window(window::Event::RedrawRequested(_)));
-        if !drawing && !matches!(event, Event::Mouse(_)) {
-            return;
-        }
-        let bounds = layout.bounds();
-        let over = cursor.is_over(bounds);
-        let bg = self.colors[over as usize];
-        let now = Instant::now();
-        let mut all = self.tracks.0.borrow_mut();
-        // The tabs of the start are simply there.
-        let start = all.began.get_or_insert(now).elapsed() < Duration::from_millis(300);
-        if !all.tracks.contains_key(&self.id) {
-            let new = !start && self.birth != Birth::Never;
-            // Where the tab beside it ends at this moment.
-            let beside = all.tracks.values().filter(|t| t.bounds.y == bounds.y && t.bounds.x < bounds.x);
-            let beside = beside.max_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x)).map(|t| t.end() + bounds.x - t.bounds.x - t.bounds.width);
-            let (x, w) = match self.birth {
-                Birth::Grows if new => (beside.map_or(0.0, |end| end - bounds.x), -bounds.width),
-                Birth::Fades if new => (-14.0, 0.0),
-                _ => (0.0, 0.0),
-            };
-            let spring = |off| Spring { off, speed: 0.0 };
-            let track = Track {
-                bounds,
-                x: spring(x),
-                y: spring(0.0),
-                w: spring(w),
-                last: Some(now),
-                window: viewport.size(),
-                born: new.then_some(now),
-                bg,
-                bg_before: bg,
-                bg_since: None,
-            };
-            all.tracks.insert(self.id, track);
-        }
-        let Some(t) = all.tracks.get_mut(&self.id) else { return };
-        if t.bg != bg {
-            t.bg_before = mix(t.bg_before, t.bg, t.bg_since.map_or(1.0, |s| ease(passed(s, LOOK_OUT))));
-            t.bg = bg;
-            t.bg_since = Some(now);
-            shell.request_redraw();
-        }
-        if !drawing {
-            return;
-        }
-        if t.bounds != bounds {
-            t.x.off += t.bounds.x - bounds.x;
-            t.y.off += t.bounds.y - bounds.y;
-            t.w.off += t.bounds.width - bounds.width;
-            t.bounds = bounds;
-            t.last.get_or_insert(now);
-        }
-        if t.window != viewport.size() {
-            t.window = viewport.size();
-            (t.x, t.y, t.w) = Default::default();
-        }
-        if let Some(last) = t.last {
-            let dt = (now - last).min(LONGEST).as_secs_f32();
-            for spring in [&mut t.x, &mut t.y, &mut t.w] {
-                spring.step(dt);
-            }
-            let moves = !(t.x.rests() && t.y.rests() && t.w.rests());
-            t.last = moves.then_some(now);
-        }
-        let ended = |s: &mut Option<Instant>, time| {
-            if s.is_some_and(|s| passed(s, time) >= 1.0) {
-                *s = None;
-            }
-            s.is_none()
-        };
-        let still = [t.last.is_none(), ended(&mut t.born, BORN), ended(&mut t.bg_since, LOOK_OUT)];
-        if still.contains(&false) {
-            next_frame(shell);
-        }
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        let all = self.tracks.0.borrow();
-        let Some(t) = all.tracks.get(&self.id) else { return };
-        let bounds = layout.bounds();
-        let offset = whole(Vector::new(t.x.off, t.y.off));
-        let seen = t.born.map_or(1.0, |s| ease(passed(s, BORN)));
-        let bg = t.bg_since.map_or(t.bg, |s| mix(t.bg_before, t.bg, ease(passed(s, LOOK_OUT))));
-        let width = whole(Vector::new((bounds.width + t.w.off).max(0.0), 0.0)).x;
-        let shown = Rectangle { width, ..bounds };
-        let before = renderer.fade(seen);
-        renderer.with_translation(offset, |r| {
-            if bg.a > 0.0 {
-                let border = Border { radius: self.radius.into(), ..Border::default() };
-                r.fill_quad(renderer::Quad { bounds: shown, border, ..Default::default() }, bg);
-            }
-            let draw = |r: &mut Renderer| self.content.as_widget().draw(&tree.children[0], r, theme, style, layout, cursor, viewport);
-            if width < bounds.width { r.with_layer(shown, draw) } else { draw(r) }
-        });
-        renderer.set_opacity(before);
     }
 }
 

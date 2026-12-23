@@ -1,11 +1,12 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
-use crate::anim::{Birth, Loading, appear, button, glide, on_hover, part, smooth};
+use crate::anim::{Loading, appear, button, on_hover, part, smooth};
 use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, News, Panel};
 use crate::extensions::Extension;
 use crate::frame::{self, Part};
 use crate::permissions::{self, Choice};
 use crate::settings::TabLayout;
+use crate::strip::{self, Birth, glide};
 use crate::update::{self, State as UpdateState};
 use crate::{downloads, home, icons, settings_page, setup, theme};
 use aero_core::engine::{Download, DownloadState};
@@ -223,14 +224,13 @@ fn tab_width(s: &Aero) -> f32 {
     ideal.min(room / others - theme::TAB_GAP).max(theme::TAB_PINNED_W)
 }
 
-/// Press activates and starts a drag, middle click closes, right click opens
-/// the tab's actions; entering another tab while dragging swaps the two.
+/// Press activates and takes the tab in hand, middle click closes, right click
+/// opens the tab's actions.
 fn tab_mouse<'a>(t: &Tab, content: impl Into<El<'a>>) -> El<'a> {
     mouse_area(content)
         .on_press(Message::TabPressed(t.id))
         .on_middle_press(Message::CloseTab(t.id))
         .on_right_press(Message::TogglePanel(Panel::Tab(t.id)))
-        .on_enter(Message::TabEntered(t.id))
         .into()
 }
 
@@ -292,15 +292,15 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
         glide(if on { stack![tab_mouse(t, base), close, top_light(tab_w)].into() } else { stack![tab_mouse(t, base), on_hover(close)].into() })
     };
     // A hairline in the gap between two tabs that are not active.
-    let mut tabs = row![].align_y(Alignment::Center);
+    let mut tabs: Vec<strip::Piece> = Vec::new();
     let mut before: Option<&Tab> = None;
     for t in s.tabs.iter() {
         if let Some(b) = before {
             let line = Some(b.id) != active && Some(t.id) != active;
             let color = if line { theme::HAIRLINE } else { Color::TRANSPARENT };
-            tabs = tabs.push(container(fill(1.0, 18.0, color)).center_x(theme::TAB_GAP));
+            tabs.push((None, container(fill(1.0, 18.0, color)).center_x(theme::TAB_GAP).into()));
         }
-        tabs = tabs.push(tab(t));
+        tabs.push((Some((t.id, t.pinned)), tab(t)));
         before = Some(t);
     }
 
@@ -324,7 +324,7 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
         container(content).padding(Padding { top: theme::STRIP_PAD, right, left, bottom: 0.0 }).center_y(Length::Fill)
     };
     let plus = glide(NEW_TAB, &s.tracks, Birth::Never, [Color::TRANSPARENT; 2], 0.0, icon_btn(icons::plus(), Some(Message::NewTab)));
-    let left = row![brand, tabs, plus].spacing(5).align_y(Alignment::Center);
+    let left = row![brand, strip::row(&s.tracks, tabs), plus].spacing(5).align_y(Alignment::Center);
     let right = row![clock, icon_btn(icons::side(), Some(Message::SetLayout(TabLayout::Left)))].align_y(Alignment::Center);
     row![
         below(left, theme::STRIP_PAD, 0.0),
@@ -345,10 +345,10 @@ fn rail(s: &Aero) -> El<'_> {
         let color = tab_color(t, on);
         let colors = if on { [theme::tab_active_bg(); 2] } else { [Color::TRANSPARENT, theme::HOVER] };
         let tile = container(marked_icon(s, t, color)).center(theme::RAIL_TAB);
-        glide(t.id.0, &s.tracks, Birth::Fades, colors, theme::TAB_RADIUS, tab_mouse(t, tile))
+        (Some((t.id, t.pinned)), glide(t.id.0, &s.tracks, Birth::Fades, colors, theme::TAB_RADIUS, tab_mouse(t, tile)))
     });
     // More tabs than fit scroll with the wheel, without a scroll bar.
-    let list = scrollable(column(tabs).spacing(8).width(theme::RAIL_W).align_x(Alignment::Center))
+    let list = scrollable(container(strip::column(&s.tracks, 8.0, tabs)).center_x(theme::RAIL_W))
         .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::hidden()));
     container(
         column![
@@ -902,7 +902,8 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(option("Yazdır   (Ctrl+P)".into(), Message::Shortcut(Shortcut::Print)));
             items.push(option("Ayarlar".into(), Message::OpenSettings));
             let asleep = s.tabs.iter().filter(|t| t.state == TabState::Sleeping).count();
-            items.push(note(format!("Bellek: {} MB, uyuyan sekme: {asleep}", s.memory / (1024 * 1024))));
+            let memory = if s.memory > 0 { format!("{} MB", s.memory / (1024 * 1024)) } else { "...".into() };
+            items.push(note(format!("Bellek: {memory}, uyuyan sekme: {asleep}")));
             "Menü"
         }
         Panel::Profile => {

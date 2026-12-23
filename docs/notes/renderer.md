@@ -12,11 +12,12 @@
 
 - `src/region.rs`: köşesi yuvarlak kutular ve düz dolgular doğrudan piksele yazılır, `tiny-skia`'nın genel yol çizicisinden geçmez. Testleri de orada.
 - Yalnızca değişen bölgeler çizilir; üst üste binenler birleştirilir (`window/compositor.rs`).
-- Resimler istenen boyda bir kez ölçeklenip saklanır, aslı bellekten atılır (`raster.rs`).
+- Resimler istenen boyda bir kez ölçeklenip saklanır, aslı bellekten atılır (`raster.rs`). Büyük resimlerden en son görülen, ekranda değilken de kalır: duvar kâğıdı, yeni sekmede yeniden gerekir (2560x1395'te 14 MB).
+- `prepare`: duvar kâğıdını başka bir iş parçacığında okuyup boyuna getirir. Uygulama bunu pencere boyu değişince, bir sayfa öndeyken çağırır (`prepare_picture`); ilk yeni sekme böylece beklemez.
 - SVG simgeleri için sistem yazı tipleri yüklenmez (`vector.rs`).
 - Ekrana da yalnızca değişen bölgeler kopyalanır (`present_with_damage`). Saniyede bir ve Windows pencerenin bir yerini yeniden isteyince (`EXPOSED`, `frame.rs` içindeki `WM_PAINT`) tamamı gider.
 - 400 bin pikselden büyük boyamalar en çok dört iş parçacığına bölünür (`Canvas::each_row`).
-- `compositor::frame_time`: son karelerin ne kadar sürdüğü; `anim.rs` kareleri buna göre aralar.
+- `compositor::frame_time`: son beş karenin ortancası; `anim.rs` kareleri buna göre aralar. 0.2.3'te yavaşça azalan en büyük değerdi: tek yavaş kare, sonraki yarım saniyeyi de seyrekleştiriyordu.
 - `Renderer::fade` ve `set_opacity`: sonrasında çizilen her şeyi saydamlaştırır. `aero-app/src/anim.rs` bununla belirme yapar.
 
 ## iced yükseltilince
@@ -34,6 +35,20 @@ Bütün parçalar kendi karesini kendisi ister (`request_redraw_at`), uygulama d
 - Ölçüm (180 Hz ekran, 2560x1395 piksel pencere, kareler arası orta süre / çizim ve kopyalama): önce 11,1 / 2,8 ms, sonra 5,6 / 0,5 ms; web sayfası üstünde menü 5,6 / 1,7 ms. Tam pencere boyunca belirme 11 ms'de bir kare.
 - Menü açılırken `Message::PanelAt` her karede menünün yerini bildirir, sayfanın penceresinde o kadar boşluk açılır (`Aero::shape`). Sayfa bu yüzden artık gizlenmiyor.
 - Sayfalar arası geçiş (`aero-engine/src/runtime.rs`, `apply_visible`): gizlenmiş sayfanın penceresi ilk anda beyazdır. Bu yüzden yeni sayfa 60 ms (sekme kapanıyorsa 130 ms) çizdikten sonra gösterilir, eskisi o zamana kadar yerinde kalır. Seri ekran görüntüsüyle denendi.
+
+Kayan bir parçanın içi, `viewport` olarak kendi sınırlarını almalı. iced'in `stack`'i katmanlarını bu sınırla açar; pencerenin sınırı verilirse katman parçayla birlikte kayar ve her karede bütün pencere değişmiş sayılır (3,9 ms yerine 0,3 ms).
+
+## Sekmeler (`aero-app/src/strip.rs`)
+
+Basılan sekme `Tracks` içinde tutulur. İmleç 4 pikselden fazla gidince sekme elin altında kalır, ötekilerin üstünde çizilir ve en yakın yerin sahibi olur (`TabMoved`); ötekiler yayla yer açar. Bırakılınca yay onu yerine götürür. Sabitlenmiş sekmeler kendi aralarında kalır. Uygulama yalnızca sıra değişince haber alır.
+
+Sekme açıp kapatırken ölçülen (YouTube açık, altı eklenti, 180 Hz ekran):
+
+| Ne | 0.2.3 | 0.2.4 |
+| --- | --- | --- |
+| En yavaş kare | 50-60 ms | 13 ms |
+| Yavaş kareden sonra kare aralığı | yarım saniye boyunca 73'ten 38 ms'ye | 5,5-11,5 ms |
+| Sürüklerken bir kare | ölçülmedi, sekme yalnızca yer değiştiriyordu | 0,3-0,4 ms |
 
 ## Pencere çerçevesi (`aero-app/src/frame.rs`)
 

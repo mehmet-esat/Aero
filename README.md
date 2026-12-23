@@ -2,7 +2,7 @@
 
 A web browser for Windows 11 that aims to use little memory. The engine is Chromium, through CEF. The interface is written in Rust with iced and drawn without a web page of its own. The interface is in Turkish.
 
-**Status:** version 0.2.3.
+**Status:** version 0.2.4.
 
 ## Features
 
@@ -11,7 +11,7 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | First start | A setup page in six short steps: import from another browser, wallpaper and colour, place of the tabs, search and blocking, default browser. Every step can be skipped, no account is needed, and the settings open it again |
 | Memory | Tabs that are not used go to sleep, with a time limit and a memory budget you can set. Every few seconds, processes that hold memory they no longer touch hand it back to Windows |
 | Blocking | Advertisements and trackers, including those on YouTube. Can be turned off per site |
-| Tabs | In place of the title bar or on the left, restored at the next start. A sign shows which tab makes a sound, and a click on it mutes the tab |
+| Tabs | In place of the title bar or on the left, restored at the next start. A dragged tab stays under the mouse while the others make room, and pinned tabs keep to themselves. A sign shows which tab makes a sound, and a click on it mutes the tab |
 | Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves: from a visit, from the browser you imported from, or by asking a site on the bar for its icon. They are deleted with the history |
 | Translation | In place, with Google and no key, or with Gemini or DeepL and your own key. Google's address for this is not an official service and may stop working |
 | Passwords | Saving, filling in, and a page to view and delete saved ones, through Chromium's password manager |

@@ -12,7 +12,7 @@ use crate::settings::{Backdrop, ClockFont, SearchEngine, Settings, TabLayout};
 use crate::translate::{Keyed, Service};
 use crate::update::{self, State as UpdateState, Update};
 use crate::wallpaper::{self, Picture};
-use crate::{secret, site_icons, theme, view};
+use crate::{secret, site_icons, strip, theme, view};
 use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, ViewShape};
 use aero_core::filter::site_of;
 use aero_core::geometry::{PhysRect, logical_to_physical};
@@ -188,7 +188,7 @@ pub struct Aero {
     /// How much of the panel there is so far: the page leaves a gap for it.
     panel_rect: Option<(Panel, (f32, f32, f32, f32))>,
     /// Where the tabs are in the strip, and on their way to.
-    pub tracks: anim::Tracks,
+    pub tracks: strip::Tracks,
     pub extensions: Extensions,
     /// Other browsers to take bookmarks and history from.
     pub others: Vec<import::Source>,
@@ -210,8 +210,8 @@ pub struct Aero {
     closing: bool,
     pub suggestions: Vec<HistoryEntry>,
     pub suggestion: Option<usize>,
-    /// The tab being dragged along the strip.
-    pub drag: Option<TabId>,
+    /// Counts the reasons to bring the wallpaper to a new size; only the last one does.
+    resized: u32,
     /// The tab shown last, to notice when the user leaves it.
     shown: Option<TabId>,
     /// Memory of all of Aero's processes, as of the last look.
@@ -277,8 +277,8 @@ pub enum Message {
     NewTab,
     CloseTab(TabId),
     TabPressed(TabId),
-    TabEntered(TabId),
-    MouseReleased,
+    /// The tab in hand belongs to another place now.
+    TabMoved(TabId, usize),
     ShellPressed,
     AddressFocused(bool),
     WindowFocused,
@@ -383,6 +383,9 @@ pub enum Message {
     Imported(String, Option<Result<Arc<import::Found>, String>>),
     Tick,
     SleepTick,
+    SleepMeasured(u64),
+    Measured(u64),
+    PreparePicture(u32),
     CloseRequested,
     FinishClose,
 }
@@ -402,6 +405,11 @@ fn in_background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -
     let (done, result) = iced::futures::channel::oneshot::channel();
     std::thread::spawn(move || done.send(work()));
     Task::perform(result, Result::ok)
+}
+
+/// The memory of all of Aero. Asking every process takes longer than a frame.
+fn measure(tell: fn(u64) -> Message) -> Task<Message> {
+    in_background(|| process_tree_private_bytes(std::process::id())).map(move |bytes| tell(bytes.unwrap_or(0)))
 }
 
 /// Hands the engine's event receiver to the subscription stream.
@@ -532,7 +540,7 @@ impl Aero {
             backdrop_before: None,
             setup,
             panel_rect: None,
-            tracks: anim::Tracks::default(),
+            tracks: strip::Tracks::default(),
             extensions: Extensions::load(if private { Path::new("") } else { &profile }),
             others: if private { Vec::new() } else { import::sources() },
             imported: None,
@@ -549,7 +557,7 @@ impl Aero {
             closing: false,
             suggestions: Vec::new(),
             suggestion: None,
-            drag: None,
+            resized: 0,
             shown: None,
             memory: 0,
             find: None,
@@ -604,7 +612,6 @@ impl Aero {
                 iced::Event::Window(window::Event::Rescaled(f)) => Some(Message::Scale(f)),
                 iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocused),
                 iced::Event::Mouse(mouse::Event::ButtonPressed(_)) => Some(Message::ShellPressed),
-                iced::Event::Mouse(mouse::Event::ButtonReleased(_)) => Some(Message::MouseReleased),
                 iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     shell_key(&key, modifiers)
                 }
@@ -810,6 +817,23 @@ impl Aero {
     fn tell(&mut self, news: Option<News>) {
         self.news = news;
         self.sync_views();
+    }
+
+    /// The window has another size: when it stays so, the wallpaper follows.
+    fn prepare_soon(&mut self) -> Task<Message> {
+        self.resized += 1;
+        let n = self.resized;
+        Task::perform(tokio::time::sleep(Duration::from_millis(700)), move |()| Message::PreparePicture(n))
+    }
+
+    /// Reading the wallpaper takes several frames, so it is done before the
+    /// next new tab needs it, and not while that tab opens.
+    fn prepare_picture(&self) {
+        let shown = self.tabs.active().is_some_and(|t| t.state == TabState::NewTab) || self.setup.is_some();
+        let Some(picture) = home::full_picture(self, self.settings.backdrop).filter(|_| !shown) else { return };
+        let (_, _, w, h) = self.page_rect();
+        let size = ((w * self.scale).ceil() as u32 + 3, (h * self.scale).ceil() as u32 + 3);
+        std::thread::spawn(move || iced_tiny_skia::prepare(&picture, size));
     }
 
     /// Asks the sites on the new-tab page that have no icon yet for theirs.
@@ -1239,7 +1263,10 @@ impl Aero {
         let hidden = self.store.settings_with_prefix(HOME_HIDE).unwrap_or_default();
         let top = self.store.most_visited(300).unwrap_or_default();
         let sites = home::sites(&pins, &hidden.into_iter().map(|(site, _)| site).collect(), &top);
-        let icons = sites.iter().filter_map(|s| site_of(&s.url)).filter_map(|s| Some((s.clone(), site_icons::load(&self.profile, &s)?)));
+        // An icon already read is taken over: read again, it would be decoded again, too.
+        let mut known = std::mem::take(&mut self.home.icons);
+        let icons = sites.iter().filter_map(|s| site_of(&s.url));
+        let icons = icons.filter_map(|s| Some((s.clone(), known.remove(&s).or_else(|| site_icons::load(&self.profile, &s))?)));
         self.home = Home { icons: icons.collect(), sites, ..Default::default() };
     }
 
@@ -1351,10 +1378,6 @@ impl Aero {
 
     /// Lets tabs the user has not looked at for a while give their memory back.
     fn sleep_unused_tabs(&mut self) {
-        if self.created.is_empty() {
-            return;
-        }
-        self.memory = process_tree_private_bytes(std::process::id());
         let (now, active) = (Instant::now(), self.active_id());
         let activity: Vec<TabActivity> = self
             .tabs
@@ -1562,6 +1585,7 @@ impl Aero {
                 self.size = s;
                 self.maximized = self.hwnd.is_some_and(frame::is_maximized);
                 self.sync_views();
+                return self.prepare_soon();
             }
             Message::Engine(ev) => return self.on_engine(ev),
             Message::AddressInput(s) => {
@@ -1634,19 +1658,14 @@ impl Aero {
             Message::NewTab => return self.open_tab(None, true),
             Message::CloseTab(id) => return self.close_tab(id),
             Message::TabPressed(id) => {
-                self.drag = Some(id);
+                self.tracks.hold(id.0);
                 self.tabs.activate(id);
                 return self.show_active();
             }
-            Message::TabEntered(over) => {
-                if let Some(id) = self.drag.filter(|id| *id != over)
-                    && let Some(at) = self.tabs.index(over)
-                {
-                    self.tabs.move_to(id, at);
-                    self.session_dirty = true;
-                }
+            Message::TabMoved(id, to) => {
+                self.tabs.move_to(id, to);
+                self.session_dirty = true;
             }
-            Message::MouseReleased => self.drag = None,
             // Clicking one of our text fields does not by itself take the
             // keyboard away from the page's window.
             Message::ShellPressed => {
@@ -1699,9 +1718,6 @@ impl Aero {
                 }
                 self.picture_error = None;
                 self.close_popup();
-                if self.panel == Some(Panel::Menu) {
-                    self.memory = process_tree_private_bytes(std::process::id());
-                }
                 if self.panel == Some(Panel::History) {
                     self.history_query.clear();
                     self.load_history();
@@ -1719,6 +1735,9 @@ impl Aero {
                 }
                 self.close_suggestions();
                 self.sync_views();
+                if self.panel == Some(Panel::Menu) {
+                    return measure(Message::Measured);
+                }
                 if self.panel == Some(Panel::History) {
                     return operation::focus(HISTORY_ID);
                 }
@@ -1795,7 +1814,7 @@ impl Aero {
             }
             Message::SetLayout(l) => {
                 self.settings.tab_layout = l;
-                self.tracks = anim::Tracks::default();
+                self.tracks = strip::Tracks::default();
                 self.settings.save(&self.store);
                 self.drop_panel();
                 self.sync_views();
@@ -2106,13 +2125,18 @@ impl Aero {
                 self.clock = clock_text();
                 self.date = date_text();
                 if self.panel == Some(Panel::Menu) {
-                    self.memory = process_tree_private_bytes(std::process::id());
+                    return measure(Message::Measured);
                 }
             }
-            Message::SleepTick => {
+            Message::SleepTick if self.created.is_empty() => return self.update_due(),
+            Message::SleepTick => return Task::batch([measure(Message::SleepMeasured), self.update_due()]),
+            Message::SleepMeasured(bytes) => {
+                self.memory = bytes;
                 self.sleep_unused_tabs();
-                return self.update_due();
             }
+            Message::Measured(bytes) => self.memory = bytes,
+            Message::PreparePicture(n) if n == self.resized => self.prepare_picture(),
+            Message::PreparePicture(_) => {}
             Message::SetAutoUpdate(on) => {
                 self.settings.auto_update = on;
                 self.settings.save(&self.store);
@@ -2396,7 +2420,10 @@ impl Aero {
                 // Once per run is enough to follow a site that changes its icon.
                 if let Some(site) = site_of(&page).filter(|s| !self.private && !self.icons_saved.contains(s)) {
                     match site_icons::save(&self.profile, &site, &icon) {
-                        Ok(()) => _ = self.icons_saved.insert(site),
+                        Ok(()) => {
+                            self.home.icons.remove(&site);
+                            self.icons_saved.insert(site);
+                        }
                         Err(e) => eprintln!("site icons: {e}"),
                     }
                 }

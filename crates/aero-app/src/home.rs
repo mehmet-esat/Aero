@@ -137,6 +137,11 @@ pub fn picture<'a>(s: &Aero, b: Backdrop, small: bool, radius: f32) -> El<'a> {
     }
 }
 
+/// A wallpaper as a file.
+pub fn full_picture(s: &Aero, b: Backdrop) -> Option<image::Handle> {
+    if b == Backdrop::Own { s.own_picture.as_ref().map(|p| p.full.clone()) } else { built_in(b, false) }
+}
+
 /// The chosen picture. A new one fades in over the one before.
 pub fn backdrop<'a>(s: &Aero, radius: f32) -> El<'a> {
     let b = s.settings.backdrop;
