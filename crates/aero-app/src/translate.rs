@@ -1,5 +1,6 @@
-//! Who translates pages. Google needs no key and opens the page through its
-//! website translator; Gemini and DeepL translate in place with the user's key.
+//! Who translates pages, always in place. Google needs no key: it is the service
+//! behind Google's translate button for websites, which has no promise to stay.
+//! Gemini and DeepL work with the user's key.
 
 use aero_core::translate::Translator;
 use serde_json::{Value, json};
@@ -26,7 +27,7 @@ impl Service {
 
     pub fn about(self) -> &'static str {
         match self {
-            Service::Google => "Anahtar istemez. Sayfanın adresi Google’a gider; giriş istenen sayfalar çevrilemez.",
+            Service::Google => "Sayfayı yerinde çevirir, anahtar istemez. Sayfadaki yazılar Google’a gider.",
             Service::Gemini => "Sayfayı yerinde çevirir. Anahtar: aistudio.google.com. Sayfadaki yazılar Google’a gider.",
             Service::DeepL => "Sayfayı yerinde çevirir. Anahtar: deepl.com/pro-api. Sayfadaki yazılar DeepL’e gider.",
         }
@@ -36,6 +37,8 @@ impl Service {
 /// Languages to translate into: code, name, name for a language model.
 pub const TARGETS: [(&str, &str, &str); 3] =
     [("tr", "Türkçe", "Turkish"), ("en", "İngilizce", "English"), ("de", "Almanca", "German")];
+
+const GOOGLE: &str = "https://translate.googleapis.com/translate_a/t?client=gtx&sl=auto&format=html";
 
 pub struct Keyed {
     pub service: Service,
@@ -80,6 +83,10 @@ impl Keyed {
 
 /// The translated texts in a service's answer.
 fn texts_in(service: Service, answer: &Value) -> Option<Vec<String>> {
+    if service == Service::Google {
+        // Each text comes with the language it was in: [["Selam", "en"], ...]
+        return answer.as_array()?.iter().map(|t| Some(t[0].as_str()?.to_string())).collect();
+    }
     if service == Service::DeepL {
         return answer["translations"].as_array()?.iter().map(|t| Some(t["text"].as_str()?.to_string())).collect();
     }
@@ -92,14 +99,23 @@ impl Translator for Keyed {
     fn translate(&self, texts: &str) -> Result<String, String> {
         let name = self.service.name();
         let texts: Value = serde_json::from_str(texts).map_err(|e| e.to_string())?;
-        let (url, headers, body) = self.request(&texts);
-        let mut req = agent().post(url).header("Content-Type", "application/json");
-        for (k, v) in headers {
-            req = req.header(k, v);
-        }
-        let mut res = req.send(body.to_string()).map_err(|e| format!("{name} yanıt vermedi: {e}"))?;
+        let res = if self.service == Service::Google {
+            let list = texts.as_array().into_iter().flatten().filter_map(|t| Some(("q", t.as_str()?)));
+            agent().post(format!("{GOOGLE}&tl={}", self.target)).send_form(list)
+        } else {
+            let (url, headers, body) = self.request(&texts);
+            let mut req = agent().post(url).header("Content-Type", "application/json");
+            for (k, v) in headers {
+                req = req.header(k, v);
+            }
+            req.send(body.to_string())
+        };
+        let mut res = res.map_err(|e| format!("{name} yanıt vermedi: {e}"))?;
         match res.status().as_u16() {
             200..=299 => {}
+            400..=499 if self.service == Service::Google => {
+                return Err("Google şu an çeviri vermiyor. Biraz sonra yeniden dene ya da Ayarlar’dan başka bir çeviren seç.".into());
+            }
             400 | 401 | 403 => return Err(format!("{name} anahtarı kabul etmedi. Ayarlar’dan kontrol et.")),
             429 | 456 => return Err(format!("{name} kotan doldu.")),
             code => return Err(format!("{name} hata verdi ({code}).")),
@@ -148,5 +164,8 @@ mod tests {
         let gemini = json!({ "candidates": [{ "content": { "parts": [{ "text": "[\"Sel" }, { "text": "am\"]" }] } }] });
         assert_eq!(texts_in(Service::Gemini, &gemini), Some(vec!["Selam".to_string()]));
         assert_eq!(texts_in(Service::Gemini, &json!({ "error": 1 })), None);
+        let google = json!([["Selam", "en"], ["<x0>Dünya</x0>", "en"]]);
+        assert_eq!(texts_in(Service::Google, &google), Some(vec!["Selam".to_string(), "<x0>Dünya</x0>".to_string()]));
+        assert_eq!(texts_in(Service::Google, &json!({ "error": 1 })), None);
     }
 }

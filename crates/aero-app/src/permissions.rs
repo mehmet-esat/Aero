@@ -214,7 +214,7 @@ mod tests {
         fn set_visible(&self, _: TabId, _: bool) {}
         fn close_tab(&self, _: TabId) {}
         fn sleep_tab(&self, _: TabId) {}
-        fn release_idle(&self) {}
+        fn release_memory(&self) {}
         fn find(&self, _: TabId, _: &str, _: bool, _: bool) {}
         fn stop_find(&self, _: TabId) {}
         fn set_zoom(&self, _: TabId, _: f64) {}

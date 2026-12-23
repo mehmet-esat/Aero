@@ -497,9 +497,18 @@ fn notice_bar(s: &Aero) -> Option<El<'_>> {
 
 /// On an extension's page in the store, whose own button works only in Chrome.
 fn store_bar(s: &Aero) -> Option<El<'_>> {
-    let id = s.store_offer()?;
-    let what = if s.fetching { "Eklenti indiriliyor..." } else { "Bu eklenti Aero'ya eklenebilir." };
-    let add = (!s.fetching).then(|| action("Aero'ya ekle", true, Message::FetchExtension(id.to_string())));
+    let (what, add) = match s.store_offer() {
+        Some(_) if s.fetching => ("Eklenti indiriliyor...", None),
+        Some(id) => (
+            "Bu eklenti Aero'ya eklenebilir.",
+            Some(action("Aero'ya ekle", true, Message::FetchExtension(id.to_string()))),
+        ),
+        None if s.shows_restart() => (
+            "Eklenti eklendi. Aero yeniden başlayınca çalışır, sekmelerin geri açılır.",
+            Some(action("Yeniden başlat", true, Message::Restart)),
+        ),
+        None => return None,
+    };
     let line = row![
         icon(icons::puzzle(), theme::ICON, theme::accent()),
         container(text(what).size(13).wrapping(text::Wrapping::None)).clip(true).width(Length::Fill),

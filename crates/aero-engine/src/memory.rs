@@ -37,7 +37,7 @@ pub fn process_tree_private_bytes(root_pid: u32) -> u64 {
 
 /// Takes the memory of a process and everything it started out of RAM as far as
 /// it is not in use. Windows brings back what is touched again, which is quick
-/// but not free: for processes that have nothing to do.
+/// but not free: not to be done all the time, see `aero_core::sleep::Release`.
 pub fn release_process_tree(root_pid: u32) {
     for (pid, _) in tree(root_pid) {
         // SAFETY: the handle is checked and closed here.

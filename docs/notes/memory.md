@@ -34,6 +34,21 @@ Hepsi release, reklam engelleyici açık. "Önce" = 0.1.1 ve aynı bayraklarla d
 - Bedel: `--optimize-for-size` ile küçük bir JavaScript ölçümü %6 yavaşladı (30,8 → 32,6 ms geometrik ortalama). "Geri" sayfayı önbellekten yeniden yükler.
 - Denendi, işe yaramadı: `--enable-low-end-device-mode` (üstüne kazanç yok), `Memory.simulatePressureNotification` (0 MB), elle çöp toplama (8 MB).
 
+## 2026-12-23: gerçek kullanım koşulunda yeniden (0.2.1)
+
+Önceki ölçümler küçük pencerede yapılmıştı ve kullanıcının gördüğünü göstermiyordu. Bunlar 2560×1440 pencerede, tek kopya:
+
+| Senaryo | Çalışma kümesi | Ayrılan |
+|---|---|---|
+| YouTube 1080p oynuyor + GitHub sekmesi, 14. sn | 517 MB | 806 MB |
+| Aynısı, 36. sn (geri verme az önce yapıldı) | 138 MB | 799 MB |
+| Aynısı, 58. sn | 247 MB | 816 MB |
+| Aynısı, 69. sn (video 3581 karede 0 düşürdü) | **251 MB** | 797 MB |
+
+- Bunu yapan `aero_core::sleep::Release`: sayfa yüklendikten 20-30 sn sonra bütün süreçlerin dokunulmayan belleği Windows'a verilir. Yeniden yapılması için en az 3 dakika ve 100 MB artış gerekir.
+- **Ayrılan bellek düşmez.** Dokunulmayan sayfalar çalışma kümesinden çıkar; Windows onları boş yer oldukça RAM'de bekletir, yer gerekince sıkıştırır ya da diske yazar. Yani diğer programlara yer açılır ama Chromium'un istediği bellek azalmış olmaz.
+- Denendi, işe yaramadı (tam boy pencere, YouTube, 50. sn; ayarsız 535 MB): SkiaGraphite kapalı 549, `--max-semi-space-size=2` 532, ağ servisi ana süreçte 536, çöp toplama 429 → 423, bellek baskısı bildirimi 423 → 421.
+
 ## 5 site senaryosu (hedef ≤ 300 MB)
 
 `scripts/measure.ps1 -ProfileDir <klasör>`; varsayılan ayarlarla zaman içinde:

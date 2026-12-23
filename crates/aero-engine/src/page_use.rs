@@ -130,6 +130,7 @@ wrap_render_process_handler! {
                     context.eval(Some(&code), None, 0, Some(&mut None), Some(&mut None));
                 }
                 crate::input::watch_wheel(frame, context);
+                crate::store::take_over_button(frame, context);
             }
         }
 

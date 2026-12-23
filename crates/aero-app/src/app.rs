@@ -18,9 +18,9 @@ use aero_core::ids::TabId;
 use aero_core::omnibox::{Resolved, resolve, search_url};
 use aero_core::permission::Permission;
 use aero_core::shortcuts::{Mods, Shortcut, shortcut, vk};
-use aero_core::sleep::{TabActivity, tabs_to_sleep};
+use aero_core::sleep::{Release, TabActivity, tabs_to_sleep};
 use aero_core::tabs::{SETTINGS_URL, TabState, Tabs};
-use aero_core::translate::{google_original, google_page};
+use aero_core::translate::google_original;
 use aero_core::zoom::{Zoom, zoom_level, zoom_step};
 use aero_engine::{CefEngine, process_tree_private_bytes};
 use aero_store::{Bookmark, HistoryEntry, SessionTab, Store};
@@ -182,6 +182,7 @@ pub struct Aero {
     shown: Option<TabId>,
     /// Memory of all of Aero's processes, as of the last look.
     pub memory: u64,
+    release: Release,
     pub find: Option<Find>,
     /// What was searched for last, offered again.
     find_text: String,
@@ -477,6 +478,7 @@ impl Aero {
             drag: None,
             shown: None,
             memory: 0,
+            release: Release::default(),
             find: None,
             find_text: String::new(),
             shift: false,
@@ -572,7 +574,7 @@ impl Aero {
         }
         let (left, top) = self.page_origin();
         let bars = self.notice.is_some() as u32
-            + self.store_offer().is_some() as u32
+            + (self.store_offer().is_some() || self.shows_restart()) as u32
             + self.find.is_some() as u32
             + self.permissions.current(self.active_id()).is_some() as u32;
         let top = top + bars as f32 * theme::BAR_H;
@@ -621,6 +623,13 @@ impl Aero {
     pub fn store_offer(&self) -> Option<&str> {
         let tab = self.tabs.active().filter(|t| t.state.is_web() && !self.private)?;
         extensions::in_store(&tab.url).filter(|id| self.extensions.get(id).is_none())
+    }
+
+    /// The store's page in front is about an extension that starts with the next Aero.
+    pub fn shows_restart(&self) -> bool {
+        let tab = self.tabs.active().filter(|t| t.state.is_web() && !self.private);
+        let e = tab.and_then(|t| extensions::in_store(&t.url)).and_then(|id| self.extensions.get(id));
+        e.is_some_and(|e| e.on && !self.extensions.working().any(|w| w.id == e.id))
     }
 
     /// The toolbar has a button for extensions.
@@ -1053,11 +1062,12 @@ impl Aero {
             return Task::none();
         }
         let (service, target) = (self.settings.translator, self.settings.translate_to);
-        if service == Service::Google {
-            return google_page(&url, target).map_or(Task::none(), |u| self.navigate_active(u));
-        }
-        let Some(key) = self.translate_key() else {
-            return self.open_settings();
+        let key = match service {
+            Service::Google => String::new(),
+            _ => match self.translate_key() {
+                Some(key) => key,
+                None => return self.open_settings(),
+            },
         };
         self.views.entry(id).or_default().translated = true;
         self.engine.translate(id, Arc::new(Keyed { service, key, target: target.into() }));
@@ -1206,7 +1216,7 @@ impl Aero {
             .collect();
         if self.created.is_empty() {
             if self.memory > IDLE_BYTES {
-                self.engine.release_idle();
+                self.engine.release_memory();
             }
             return;
         }
@@ -1836,15 +1846,34 @@ impl Aero {
             }
             Message::Imported(name, found) => {
                 let found = found.unwrap_or_else(|| Err(format!("{name} okunamadı.")));
-                self.imported = Some(found.and_then(|f| match self.store.import(&f.bookmarks, &f.history) {
-                    Ok((marks, pages)) => Ok(format!("{name}: {marks} yeni yer imi ve {pages} yeni sayfa aktarıldı.")),
-                    Err(e) => Err(format!("{name} aktarılamadı: {e}")),
+                self.imported = Some(found.and_then(|f| {
+                    let (marks, pages) =
+                        self.store.import(&f.bookmarks, &f.history).map_err(|e| format!("{name} aktarılamadı: {e}"))?;
+                    let mut new = 0;
+                    for e in &f.extensions {
+                        self.extensions.add(e.clone())?;
+                        new += 1;
+                    }
+                    let mut said = format!("{name}: {marks} yeni yer imi, {pages} yeni sayfa ve {new} yeni eklenti aktarıldı.");
+                    if new > 0 {
+                        said += " Eklentiler Aero yeniden başlayınca çalışır; içlerindeki ayarlar aktarılmaz.";
+                    }
+                    if !f.left_out.is_empty() {
+                        said += &format!(" Chromium’un artık çalıştırmadığı eski eklentiler atlandı: {}.", f.left_out.join(", "));
+                    }
+                    Ok(said)
                 }));
                 self.bookmarks_changed(Ok(()));
             }
             Message::Tick => {
                 self.clock = clock_text();
                 self.date = date_text();
+                if !self.created.is_empty() {
+                    self.memory = process_tree_private_bytes(std::process::id());
+                    if self.release.due(Instant::now(), self.memory) {
+                        self.engine.release_memory();
+                    }
+                }
             }
             Message::SleepTick => {
                 self.sleep_unused_tabs();
@@ -1876,7 +1905,7 @@ impl Aero {
                 return self.handle(Message::CloseRequested);
             }
             Message::UpdateLoaded(Err(e)) => self.update = UpdateState::Failed(e),
-            Message::PagesGone if self.created.is_empty() => self.engine.release_idle(),
+            Message::PagesGone if self.created.is_empty() => self.engine.release_memory(),
             Message::PagesGone => {}
             Message::CloseRequested => {
                 if self.downloads.running() > 0 && !self.closing {
@@ -2022,6 +2051,7 @@ impl Aero {
                     v.blocked = 0;
                     v.progress = 0.0;
                 } else {
+                    self.release.page_loaded(Instant::now());
                     self.record_visit(tab);
                 }
             }
@@ -2124,6 +2154,14 @@ impl Aero {
                 }
                 self.engine.undo_translation(tab);
                 self.notice = Some(e);
+                self.sync_views();
+            }
+            EngineEvent::StoreButton { tab } if Some(tab) == self.active_id() => {
+                if let Some(id) = self.store_offer().map(str::to_string) {
+                    return self.handle(Message::FetchExtension(id));
+                }
+                // Aero has it already; its settings show it.
+                self.panel = Some(Panel::Extensions);
                 self.sync_views();
             }
             EngineEvent::PopupClosed => return self.finish_if_closed(),

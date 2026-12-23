@@ -15,6 +15,7 @@ mod permission;
 mod request;
 mod rules;
 mod runtime;
+mod store;
 mod stray;
 mod translate;
 mod ui_task;

@@ -1,6 +1,7 @@
-//! Bookmarks and history from the other browsers on this computer. All of them
-//! are built on Chromium and keep both in the same two files.
+//! Bookmarks, history and extensions from the other browsers on this computer. All of them
+//! are built on Chromium and keep them in the same places.
 
+use crate::extensions::{self, Extension};
 use aero_store::Visit;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,10 @@ pub struct Found {
     /// Address and title.
     pub bookmarks: Vec<(String, String)>,
     pub history: Vec<Visit>,
+    /// Copied and ready to be added.
+    pub extensions: Vec<Extension>,
+    /// Names of extensions Chromium no longer runs.
+    pub left_out: Vec<String>,
 }
 
 /// The profiles there is something to take from.
@@ -42,7 +47,7 @@ fn profiles(browser: &str, data: &Path) -> Vec<Source> {
         .flatten()
         .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
         .filter(|(name, _)| name == "Default" || name.starts_with("Profile "))
-        .filter(|(_, dir)| dir.join("Bookmarks").exists() || dir.join("History").exists())
+        .filter(|(_, dir)| ["Bookmarks", "History", "Extensions"].iter().any(|f| dir.join(f).exists()))
         .collect();
     all.sort();
     let one = all.len() == 1;
@@ -54,20 +59,22 @@ fn profiles(browser: &str, data: &Path) -> Vec<Source> {
         .collect()
 }
 
-/// Reads a profile without changing it. `spare` is a folder for a copy of the
-/// history, which the other browser keeps locked while it runs.
-pub fn read(from: &Source, spare: &Path) -> Result<Found, String> {
+/// Reads a profile without changing it. `own` is Aero's: the copied extensions
+/// go there, and a copy of the history, which the other browser keeps locked
+/// while it runs.
+pub fn read(from: &Source, own: &Path) -> Result<Found, String> {
     let bookmarks = std::fs::read_to_string(from.dir.join("Bookmarks")).unwrap_or_default();
     let history = from.dir.join("History");
     let mut visits = Vec::new();
     if history.exists() {
-        let copy = spare.join("import.db");
+        let copy = own.join("import.db");
         let read = std::fs::copy(&history, &copy).map_err(|e| e.to_string());
         let read = read.and_then(|_| aero_store::chromium_history(&copy).map_err(|e| e.to_string()));
         let _ = std::fs::remove_file(&copy);
         visits = read.map_err(|e| format!("{} geçmişi okunamadı, tarayıcıyı kapatıp yeniden dene. ({e})", from.name))?;
     }
-    Ok(Found { bookmarks: flat(&bookmarks), history: visits })
+    let (extensions, left_out) = extensions::from_browser(&from.dir, own);
+    Ok(Found { bookmarks: flat(&bookmarks), history: visits, extensions, left_out })
 }
 
 /// All bookmarks of the file in their order; Aero has no folders.

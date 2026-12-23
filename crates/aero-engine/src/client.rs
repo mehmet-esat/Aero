@@ -273,6 +273,7 @@ wrap_client! {
             let (shared, tab) = (&self.shared, self.tab);
             let mut frame = frame;
             (on_wheel(shared, message)
+                || crate::store::on_message(shared, tab, message)
                 || crate::translate::on_message(shared, tab, frame.as_deref_mut(), message)
                 || on_answer(shared, tab, frame, message)) as i32
         }

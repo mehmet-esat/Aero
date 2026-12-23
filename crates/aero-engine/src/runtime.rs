@@ -57,6 +57,14 @@ pub fn run_subprocess_if_needed(sandbox: &Sandbox) -> Option<i32> {
     Some(execute_process(Some(&main_args), Some(&mut app), sandbox.0))
 }
 
+/// Adds to the list in a switch that may already have one.
+fn add_to_switch(cl: &CommandLine, name: &str, value: &str, between: char) {
+    let name = CefString::from(name);
+    let before = CefString::from(&cl.switch_value(Some(&name))).to_string();
+    let all = if before.is_empty() { value.to_string() } else { format!("{before}{between}{value}") };
+    cl.append_switch_with_value(Some(&name), Some(&CefString::from(all.as_str())));
+}
+
 wrap_app! {
     struct AeroApp {
         ready: Arc<Mutex<Option<Sender<()>>>>,
@@ -91,17 +99,14 @@ wrap_app! {
                 Some(&CefString::from("4")),
             );
             // Pages left in a tab stayed loaded for the back button: 200 MB after five sites.
-            let features = CefString::from("disable-features");
-            let off = CefString::from(&cl.switch_value(Some(&features))).to_string();
-            let off = if off.is_empty() { "BackForwardCache".into() } else { format!("{off},BackForwardCache") };
-            cl.append_switch_with_value(Some(&features), Some(&CefString::from(off.as_str())));
+            add_to_switch(cl, "disable-features", "BackForwardCache", ',');
             // A playing video keeps up to 150 MB of itself otherwise. This is half a minute
             // of 4K; what Chromium itself uses on small devices.
             for (name, mb) in [("mse-video-buffer-size-limit-mb", "30"), ("mse-audio-buffer-size-limit-mb", "4")] {
                 cl.append_switch_with_value(Some(&CefString::from(name)), Some(&CefString::from(mb)));
             }
             // About 100 MB less on YouTube for 6 % slower scripts.
-            cl.append_switch_with_value(Some(&CefString::from("js-flags")), Some(&CefString::from("--optimize-for-size")));
+            add_to_switch(cl, "js-flags", "--optimize-for-size", ' ');
         }
 
         fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
@@ -579,13 +584,9 @@ impl Engine for CefEngine {
         self.with_browser(tab, move |b| sleep_if_unused(shared, tab, b));
     }
 
-    fn release_idle(&self) {
-        let shared = self.shared.clone();
-        on_ui(move || {
-            if shared.live_count() == 0 {
-                crate::memory::release_process_tree(std::process::id());
-            }
-        });
+    fn release_memory(&self) {
+        // Not on a thread that draws or answers.
+        std::thread::spawn(|| crate::memory::release_process_tree(std::process::id()));
     }
 
     fn find(&self, tab: TabId, text: &str, forward: bool, next: bool) {

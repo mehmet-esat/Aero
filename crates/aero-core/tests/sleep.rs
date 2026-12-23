@@ -1,5 +1,5 @@
 use aero_core::ids::TabId;
-use aero_core::sleep::{SleepPolicy, TabActivity, tabs_to_sleep};
+use aero_core::sleep::{Release, SleepPolicy, TabActivity, tabs_to_sleep};
 use std::time::{Duration, Instant};
 
 const MIB: u64 = 1024 * 1024;
@@ -65,4 +65,23 @@ fn switched_off_limits_never_select() {
     let n = now();
     let off = SleepPolicy { idle_after: Duration::MAX, budget_bytes: u64::MAX };
     assert!(tabs_to_sleep(&[tab(1, 90_000, n)], n, 9000 * MIB, &off).is_empty());
+}
+
+#[test]
+fn memory_is_released_once_a_page_has_settled() {
+    let start = Instant::now();
+    let at = |s| start + Duration::from_secs(s);
+    let mut r = Release::default();
+    assert!(!r.due(at(0), 430 * MIB), "no page yet");
+    r.page_loaded(at(5));
+    assert!(!r.due(at(15), 430 * MIB), "still starting");
+    assert!(r.due(at(30), 430 * MIB));
+    // Not again and again: only after three minutes, and only if it has grown.
+    assert!(!r.due(at(40), 200 * MIB));
+    assert!(!r.due(at(100), 400 * MIB));
+    assert!(!r.due(at(300), 280 * MIB));
+    assert!(r.due(at(310), 320 * MIB));
+    let mut small = Release::default();
+    small.page_loaded(at(0));
+    assert!(!small.due(at(60), 120 * MIB));
 }

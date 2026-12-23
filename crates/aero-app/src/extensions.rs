@@ -183,7 +183,7 @@ impl Extensions {
             std::fs::rename(&new.folder, &folder)
         })();
         moved.map_err(|e| format!("Eklenti yerine konamadı: {e}"))?;
-        let on = self.get(&new.id).is_none_or(|old| old.on);
+        let on = self.get(&new.id).map_or(new.on, |old| old.on);
         self.list.retain(|e| e.id != new.id);
         self.list.push(Extension { folder, on, ..new });
         self.list.sort_by_key(|e| e.name.to_lowercase());
@@ -278,7 +278,9 @@ pub fn from_folder(manifest: &Path, profile: &Path) -> Result<Extension, String>
         Ok(())
     }
     let from = manifest.parent().ok_or("Klasör bulunamadı.")?;
-    let to = staging(profile, "folder")?;
+    // More than one can be on its way.
+    let name = from.to_string_lossy().bytes().fold(0u32, |n, b| n.wrapping_mul(31).wrapping_add(u32::from(b)));
+    let to = staging(profile, &format!("folder-{name}"))?;
     copy(from, &to, &mut MAX_BYTES.clone()).map_err(|e| format!("Klasör kopyalanamadı: {e}"))?;
     // Without a key Chromium would make the id from the path. This one stays the
     // same for the same folder, so choosing it again replaces the extension.
@@ -286,6 +288,62 @@ pub fn from_folder(manifest: &Path, profile: &Path) -> Result<Extension, String>
     let key = key.unwrap_or_else(|| from.to_string_lossy().to_lowercase().into_bytes());
     set_key(&to, &key)?;
     describe(&to, &id_of(&key)?)
+}
+
+/// Every Chrome has these two, not by the user's choice: Docs offline and payments.
+const CHROMES_OWN: [&str; 2] = ["ghbmnnjooekpmoecnnnilnnbdlolhkhi", "nmmhkkegccagdldgiimedpiccmgmieda"];
+
+/// Copies the extensions in a profile of another browser, except those in the
+/// profile already. Also returns the names of those too old to run.
+pub fn from_browser(other: &Path, profile: &Path) -> (Vec<Extension>, Vec<String>) {
+    let have = read_list(&dir(profile));
+    let have = |id: &str| have["list"].as_array().is_some_and(|l| l.iter().any(|e| e["id"] == id));
+    // The newer browsers keep the list in the second file.
+    let settings: Vec<Value> = ["Preferences", "Secure Preferences"]
+        .iter()
+        .filter_map(|f| serde_json::from_str::<Value>(&std::fs::read_to_string(other.join(f)).ok()?).ok())
+        .map(|mut p| p["extensions"]["settings"].take())
+        .collect();
+    let folders = |p: &Path| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir());
+    let (mut new, mut old) = (Vec::new(), Vec::new());
+    for of_one in folders(&other.join("Extensions")) {
+        let id = of_one.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if !is_id(&id) || CHROMES_OWN.contains(&id.as_str()) || have(&id) {
+            continue;
+        }
+        // "1.2.3_0"; an update leaves the last version beside it for a while.
+        let number = |p: &Path| -> Vec<u32> {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            name.split('_').next().unwrap_or_default().split('.').filter_map(|n| n.parse().ok()).collect()
+        };
+        let Some(newest) = folders(&of_one).max_by_key(|p| number(p)) else { continue };
+        let Ok(manifest) = read_manifest(&newest) else { continue };
+        if manifest.get("theme").is_some() || manifest.get("app").is_some() {
+            continue;
+        }
+        if manifest["manifest_version"].as_u64() != Some(3) {
+            let words = words(&newest, manifest["default_locale"].as_str());
+            old.push(localize(manifest["name"].as_str().unwrap_or(&id), &words));
+            continue;
+        }
+        match from_folder(&newest.join("manifest.json"), profile) {
+            // Without the store's key it would be another extension.
+            Ok(mut e) if e.id == id => {
+                let state = settings.iter().map(|s| &s[&id]).find(|s| s.is_object());
+                let stopped = |s: &Value| {
+                    s["state"] == 0
+                        || s["disable_reasons"].as_array().is_some_and(|r| !r.is_empty())
+                        || s["disable_reasons"].as_u64().is_some_and(|r| r != 0)
+                };
+                e.on = !state.is_some_and(stopped);
+                e.from_store = manifest["update_url"].as_str().is_some_and(|u| u.contains("google.com/"));
+                new.push(e);
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("{id}: {e}"),
+        }
+    }
+    (new, old)
 }
 
 /// Checks a package of the store and unpacks it.
@@ -600,6 +658,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn extensions_of_another_browser_are_copied() {
+        let (p, other) = (profile("own"), profile("other"));
+        let made = unpack(CRX, ID, &staging(&p, ID).unwrap()).unwrap();
+        // As Chrome keeps it: the version folder, the key and the store's address.
+        let of_one = other.join("Extensions").join(ID);
+        std::fs::create_dir_all(&of_one).unwrap();
+        let mut m = read_manifest(&made.folder).unwrap();
+        m["update_url"] = "https://clients2.google.com/service/update2/crx".into();
+        std::fs::write(made.folder.join("manifest.json"), m.to_string()).unwrap();
+        std::fs::rename(&made.folder, of_one.join("1.2.0_0")).unwrap();
+        let old = other.join("Extensions").join("a".repeat(32)).join("1.0_0");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("manifest.json"), r#"{"name":"Eski","version":"1.0","manifest_version":2}"#).unwrap();
+
+        let (new, left_out) = from_browser(&other, &p);
+        assert_eq!(left_out, ["Eski"]);
+        assert_eq!(new.iter().map(|e| (e.id.as_str(), e.on, e.from_store)).collect::<Vec<_>>(), [(ID, true, true)]);
+        assert!(of_one.join("1.2.0_0").exists(), "the other browser keeps its own");
+
+        // Switched off there means switched off here.
+        let state = json!({ "extensions": { "settings": { ID: { "disable_reasons": [1] } } } });
+        std::fs::write(other.join("Secure Preferences"), state.to_string()).unwrap();
+        let (new, _) = from_browser(&other, &p);
+        assert!(!new[0].on);
+        let mut all = Extensions::load(&p);
+        all.add(new[0].clone()).unwrap();
+        assert!(!all.get(ID).unwrap().on);
+        assert!(from_browser(&other, &p).0.is_empty(), "already there");
+        for dir in [p, other] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

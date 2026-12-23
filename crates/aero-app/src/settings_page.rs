@@ -129,7 +129,7 @@ fn updates(s: &Aero) -> El<'_> {
         .into()
 }
 
-/// Bookmarks and history of another browser, if there is one.
+/// Bookmarks, history and extensions of another browser, if there is one.
 fn import(s: &Aero) -> Option<El<'_>> {
     if s.others.is_empty() {
         return None;
@@ -137,7 +137,7 @@ fn import(s: &Aero) -> Option<El<'_>> {
     let from = s.others.iter().map(|o| (o.name.as_str(), false, Message::Import(o.clone())));
     let mut all = column![item(
         "Başka tarayıcıdan aktar",
-        "Yer imleri ve geçmiş. Parolalar aktarılmaz, Gizlilik bölümündeki parola sayfası dosyadan alabilir.",
+        "Yer imleri, geçmiş ve eklentiler. Parolalar aktarılmaz, Gizlilik bölümündeki parola sayfası dosyadan alabilir.",
         row(from.map(|c| chips([c]))).spacing(6).wrap().into(),
     )]
     .spacing(8);

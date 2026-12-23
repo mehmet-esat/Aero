@@ -7,6 +7,42 @@ use std::time::{Duration, Instant};
 /// switching back and forth does not reload pages.
 const MIN_IDLE: Duration = Duration::from_secs(60);
 
+/// A page has used what it needs for starting by then.
+const SETTLE: Duration = Duration::from_secs(20);
+/// Below this there is little to win.
+const WORTH: u64 = 150 << 20;
+/// Later releases need this much new memory, and this much time in between.
+const GROWN: u64 = 100 << 20;
+const AGAIN: Duration = Duration::from_secs(180);
+
+/// When to hand untouched memory back to Windows. Starting a page takes far more
+/// than running it: a video page holds 430 MB and keeps touching under 200.
+#[derive(Default, Debug)]
+pub struct Release {
+    loaded: Option<Instant>,
+    released: Option<Instant>,
+    /// Memory at the first look after a release.
+    floor: Option<u64>,
+}
+
+impl Release {
+    pub fn page_loaded(&mut self, now: Instant) {
+        self.loaded = Some(now);
+    }
+
+    /// To be asked every few seconds. `true` means: release now.
+    pub fn due(&mut self, now: Instant, total: u64) -> bool {
+        let settled = self.loaded.is_some_and(|l| now.saturating_duration_since(l) >= SETTLE);
+        let floor = *self.floor.get_or_insert(total);
+        let grown = total > floor + GROWN && self.released.is_some_and(|r| now.saturating_duration_since(r) >= AGAIN);
+        if total < WORTH || !(settled || grown) {
+            return false;
+        }
+        *self = Release { loaded: None, released: Some(now), floor: None };
+        true
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct TabActivity {
     pub id: TabId,
