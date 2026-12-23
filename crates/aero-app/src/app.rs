@@ -1,12 +1,13 @@
 //! The browser window: state, messages, and keeping CEF views in place.
 
 use crate::adfilter::AdFilter;
+use crate::anim;
 use crate::downloads::{self, Downloads};
 use crate::extensions::{self, Extension, Extensions};
 use crate::home::{self, Home};
 use crate::import;
 use crate::permissions::{self, Choice, Permissions};
-use crate::settings::{Backdrop, SearchEngine, Settings, TabLayout};
+use crate::settings::{Backdrop, ClockFont, SearchEngine, Settings, TabLayout};
 use crate::translate::{Keyed, Service};
 use crate::update::{self, State as UpdateState, Update};
 use crate::wallpaper::{self, Picture};
@@ -66,6 +67,9 @@ pub struct TabView {
     pub icon: Option<iced::widget::image::Handle>,
     /// Requests blocked on the current page.
     pub blocked: u32,
+    /// The page makes a sound right now.
+    pub sound: bool,
+    pub muted: bool,
     /// The page's language, if it could be told.
     pub lang: String,
     /// The page has been translated in place.
@@ -89,7 +93,7 @@ impl TabView {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Panel {
     Menu,
     Personalize,
@@ -159,6 +163,10 @@ pub struct Aero {
     /// The address being typed for a new site on the new-tab page.
     pub site_input: String,
     pub panel: Option<Panel>,
+    /// How much of the panel there is so far: the page leaves a gap for it.
+    panel_rect: Option<(Panel, (f32, f32, f32, f32))>,
+    /// Where the tabs are in the strip, and on their way to.
+    pub tracks: anim::Tracks,
     pub extensions: Extensions,
     /// Other browsers to take bookmarks and history from.
     pub others: Vec<import::Source>,
@@ -256,6 +264,9 @@ pub enum Message {
     SaveSession,
     TogglePanel(Panel),
     ClosePanel,
+    PanelAt(iced::Rectangle),
+    Mute(TabId, bool),
+    ClearSite(String),
     SetLayout(TabLayout),
     SetSleepMinutes(u32),
     SetMemoryLimit(u32),
@@ -270,6 +281,7 @@ pub enum Message {
     PicturePicked(Option<Result<Picture, String>>),
     SetHomeSites(bool),
     SetHomeClock(bool),
+    SetClockFont(ClockFont),
     SiteInput(String),
     SiteAdd,
     PinSite(String, String),
@@ -462,6 +474,8 @@ impl Aero {
             picture_error: None,
             site_input: String::new(),
             panel: None,
+            panel_rect: None,
+            tracks: anim::Tracks::default(),
             extensions: Extensions::load(if private { Path::new("") } else { &profile }),
             others: if private { Vec::new() } else { import::sources() },
             imported: None,
@@ -560,7 +574,7 @@ impl Aero {
     }
 
     /// Where the page area starts, below the toolbar.
-    fn page_origin(&self) -> (f32, f32) {
+    pub fn page_origin(&self) -> (f32, f32) {
         match self.settings.tab_layout {
             TabLayout::Top => (theme::PAGE_PAD, theme::STRIP_H + theme::NAV_H),
             TabLayout::Left => (theme::RAIL_W, theme::NAV_H),
@@ -587,14 +601,13 @@ impl Aero {
     }
 
     /// Shows the active tab's CEF view in the page area and hides all others.
-    /// A panel or an error page is drawn by iced, so the view hides for those.
+    /// An error page is drawn by iced, so the view hides for that.
     fn sync_views(&self) {
         let (x, y, w, h) = self.page_rect();
         let rect = logical_to_physical(x, y, w, h, self.scale as f64);
         let active = self.active_id();
         for id in &self.created {
             let show = Some(*id) == active
-                && self.panel.is_none()
                 && self.views.get(id).is_some_and(|v| v.error.is_none());
             if show {
                 self.engine.set_bounds(*id, rect);
@@ -735,12 +748,16 @@ impl Aero {
         (self.fullscreen.is_some() && self.fullscreen_hint).then_some((x, theme::HINT_TOP, theme::HINT_W, theme::HINT_H))
     }
 
-    /// The page's rounded corners, and the gap the suggestion list shows through.
+    /// The page's rounded corners, and the gap a panel or the suggestion list shows through.
     fn shape(&self, page: PhysRect) -> ViewShape {
         let px = |v: f32| (v * self.scale).round() as i32;
         let full = self.fullscreen.is_some();
         let (over, over_radius) = if full {
             (self.hint_rect(), theme::HINT_RADIUS)
+        } else if self.panel.is_some() {
+            // Not the place of the panel before.
+            let at = self.panel_rect.as_ref().filter(|(p, _)| self.panel.as_ref() == Some(p));
+            (at.map(|(_, r)| *r), theme::PANEL_RADIUS)
         } else if self.popup.is_some() {
             (self.popup_rect(), theme::POPUP_RADIUS)
         } else {
@@ -1173,6 +1190,7 @@ impl Aero {
 
     fn remove_tab(&mut self, id: TabId) -> Task<Message> {
         self.views.remove(&id);
+        self.tracks.forget(id.0);
         if self.shown == Some(id) {
             self.close_find(id);
         }
@@ -1546,6 +1564,9 @@ impl Aero {
                 if self.panel == Some(Panel::History) {
                     self.history_query.clear();
                     self.load_history();
+                }
+                if self.panel.is_some() {
+                    // The next click into the page takes it back, which closes the panel.
                     self.focus_shell();
                 }
                 if self.panel == Some(Panel::Bookmarks) {
@@ -1564,6 +1585,25 @@ impl Aero {
                     self.site_input.clear();
                     return operation::focus(home::SITE_ID);
                 }
+            }
+            Message::PanelAt(r) => {
+                self.panel_rect = self.panel.clone().map(|p| (p, (r.x, r.y, r.width, r.height)));
+                self.sync_views();
+            }
+            Message::Mute(id, on) => {
+                if let Some(v) = self.views.get_mut(&id) {
+                    v.muted = on;
+                    self.engine.set_muted(id, on);
+                }
+                if self.panel == Some(Panel::Tab(id)) {
+                    return self.handle(Message::ClosePanel);
+                }
+            }
+            Message::ClearSite(site) => {
+                if let Some(id) = self.active_page() {
+                    self.engine.clear_site(id, &site);
+                }
+                return self.handle(Message::ClosePanel);
             }
             Message::ClosePanel => {
                 if self.panel == Some(Panel::Downloads) {
@@ -1637,6 +1677,10 @@ impl Aero {
             }
             Message::SetHomeClock(on) => {
                 self.settings.home_clock = on;
+                self.settings.save(&self.store);
+            }
+            Message::SetClockFont(f) => {
+                self.settings.clock_font = f;
                 self.settings.save(&self.store);
             }
             Message::SiteInput(s) => self.site_input = s,
@@ -2074,9 +2118,19 @@ impl Aero {
                 let v = self.views.entry(tab).or_default();
                 v.lang.clear();
                 v.translated = false;
+                v.sound = false;
+                if v.muted {
+                    // The view may be a new one, after a sleep.
+                    self.engine.set_muted(tab, true);
+                }
                 let failed = v.error.take().is_some();
                 if failed || self.notice.take().is_some() {
                     self.sync_views();
+                }
+            }
+            EngineEvent::Sound { tab, on } => {
+                if let Some(v) = self.views.get_mut(&tab) {
+                    v.sound = on;
                 }
             }
             EngineEvent::Blocked { tab, count } => {
@@ -2088,6 +2142,10 @@ impl Aero {
             EngineEvent::PageFocused { tab } if Some(tab) == self.active_id() => {
                 self.page_focus = true;
                 self.close_popup();
+                // A click beside the panel.
+                if self.panel.as_ref().is_some_and(|p| *p != Panel::Quit) {
+                    return self.handle(Message::ClosePanel);
+                }
                 if self.editing {
                     self.reset_address();
                 }
@@ -2130,8 +2188,8 @@ impl Aero {
             EngineEvent::Slept { tab } => {
                 self.created.remove(&tab);
                 if let Some(v) = self.views.get_mut(&tab) {
-                    let (visited, left) = (std::mem::take(&mut v.visited), v.left);
-                    *v = TabView { visited, left, ..Default::default() };
+                    let (visited, left, muted) = (std::mem::take(&mut v.visited), v.left, v.muted);
+                    *v = TabView { visited, left, muted, ..Default::default() };
                 }
                 if let Some(t) = self.tabs.get_mut(tab) {
                     t.state = TabState::Sleeping;

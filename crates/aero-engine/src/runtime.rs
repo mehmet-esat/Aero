@@ -632,6 +632,19 @@ impl Engine for CefEngine {
         });
     }
 
+    fn set_muted(&self, tab: TabId, muted: bool) {
+        self.with_browser(tab, move |b| {
+            if let Some(h) = b.host() {
+                h.set_audio_muted(muted as i32);
+            }
+        });
+    }
+
+    fn clear_site(&self, tab: TabId, site: &str) {
+        let (shared, site) = (self.shared.clone(), site.to_string());
+        self.with_browser(tab, move |b| crate::site_data::clear(&shared, &b, site));
+    }
+
     fn print(&self, tab: TabId) {
         self.with_browser(tab, |b| {
             if let Some(h) = b.host() {

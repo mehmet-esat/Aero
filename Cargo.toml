@@ -1,9 +1,10 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 
@@ -23,3 +24,7 @@ debug = false
 lto = "thin"
 codegen-units = 1
 panic = "abort"
+
+# iced's software renderer, made fast enough for a large window: docs/notes/renderer.md
+[patch.crates-io]
+iced_tiny_skia = { path = "vendor/iced_tiny_skia" }

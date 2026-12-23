@@ -106,8 +106,8 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut MediaAccessCallback>,
         ) -> i32 {
-            // Screen sharing needs a picker Aero does not have; refusing here
-            // makes sites say so. Popup windows have no place for the question.
+            // For screen sharing Chromium's own box asks what to share. Popup
+            // windows have no place for our question.
             let bits = requested_permissions;
             if is_popup(browser) || bits == 0 || bits & !(AUDIO | VIDEO) != 0 {
                 return 0;

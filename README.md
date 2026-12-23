@@ -2,28 +2,30 @@
 
 A web browser for Windows 11 that aims to use little memory. The engine is Chromium, through CEF. The interface is written in Rust with iced and drawn without a web page of its own. The interface is in Turkish.
 
-**Status:** version 0.2.0.
+**Status:** version 0.2.1.
 
 ## Features
 
 | Area | What is included |
 | --- | --- |
-| Memory | Tabs that are not used go to sleep, with a time limit and a memory budget you can set |
+| Memory | Tabs that are not used go to sleep, with a time limit and a memory budget you can set. Memory that open pages have not touched lately is handed back to Windows |
 | Blocking | Advertisements and trackers, including those on YouTube. Can be turned off per site |
-| Tabs | On top or on the left, restored at the next start |
-| Home page | A clock, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves and are deleted with the history |
-| Translation | Google by default, or in place with Gemini or DeepL and your own key |
+| Tabs | On top or on the left, restored at the next start. A sign shows which tab makes a sound, and a click on it mutes the tab |
+| Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves and are deleted with the history |
+| Translation | In place, with Google and no key, or with Gemini or DeepL and your own key. Google's address for this is not an official service and may stop working |
 | Passwords | Saving, filling in, and a page to view and delete saved ones, through Chromium's password manager |
 | Extensions | Chrome extensions from the Chrome Web Store or from a folder. The package signature is checked and the requested permissions are listed in Turkish before anything is installed |
 | Private window | A second window whose cookies, cache and history stay in memory and disappear when it closes. Downloads and bookmarks are kept |
-| Import | Bookmarks and history from Chrome, Edge, Brave and Vivaldi |
+| Import | Bookmarks, history and extensions from Chrome, Edge, Brave and Vivaldi. What an extension has stored is not carried over, and Manifest V2 extensions are left out |
+| Site data | Cookies and stored data, deleted for one site from the shield menu, or for all with a time range |
+| Screen sharing | A tab, a window or a screen, chosen in Chromium's own dialog |
 | Updates | Looks once a day at [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases) for a new version, and installs it after you agree |
 | Everyday tools | Bookmarks, history, downloads, find in page, zoom, printing, site permissions, full screen, developer tools |
 | Security | Pages run in Chromium's sandbox. Translation keys are encrypted for your Windows account |
 
 ## Measurements
 
-Version 0.2.0 with the sandbox on. Memory is the sum of the private working sets of all processes, the value Task Manager shows.
+Measured with version 0.2.0 and the sandbox on. Memory is the sum of the private working sets of all processes, the value Task Manager shows.
 
 | Scenario | Result |
 | --- | --- |
@@ -80,6 +82,8 @@ To try a build without touching your own profile, start it with `aero.exe --prof
 
 The home page, the settings and sleeping tabs are drawn by the application, so they need no renderer process.
 
+`vendor/iced_tiny_skia` is a changed copy of iced's software renderer that draws only what changed. The reasons are in [docs/notes/renderer.md](docs/notes/renderer.md).
+
 ## Keyboard shortcuts
 
 | Keys | Action |
@@ -97,8 +101,8 @@ The home page, the settings and sleeping tabs are drawn by the application, so t
 
 ## Documentation
 
-The notes in `docs/` are in Turkish: measurements, CEF findings, release steps and the design checklist.
+The notes in `docs/` are in Turkish: measurements, CEF findings, the renderer, release steps and the design checklist.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Chromium and CEF come with their own licences (`Chromium-CREDITS.html`). Filter lists such as EasyList are downloaded from their source at first start.
+MIT, see [LICENSE](LICENSE). The copy of `iced_tiny_skia` is also under MIT, by Héctor Ramón and the iced contributors. Chromium and CEF come with their own licences (`Chromium-CREDITS.html`). Filter lists such as EasyList are downloaded from their source at first start.

@@ -49,9 +49,44 @@ impl SearchEngine {
     }
 }
 
+/// How the big clock on the new-tab page looks. All of them come with Windows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ClockFont {
+    #[default]
+    Modern,
+    Heavy,
+    Narrow,
+    Classic,
+}
+
+impl ClockFont {
+    pub const ALL: [ClockFont; 4] = [ClockFont::Modern, ClockFont::Heavy, ClockFont::Narrow, ClockFont::Classic];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ClockFont::Modern => "Modern",
+            ClockFont::Heavy => "Kalın",
+            ClockFont::Narrow => "Dar",
+            ClockFont::Classic => "Klasik",
+        }
+    }
+
+    pub fn font(self) -> iced::Font {
+        use iced::font::Weight;
+        let (family, weight) = match self {
+            ClockFont::Modern => ("Segoe UI", Weight::Semibold),
+            ClockFont::Heavy => ("Segoe UI", Weight::Black),
+            // A variable font: found by its normal weight only.
+            ClockFont::Narrow => ("Bahnschrift", Weight::Normal),
+            ClockFont::Classic => ("Georgia", Weight::Normal),
+        };
+        iced::Font { weight, ..iced::Font::with_name(family) }
+    }
+}
+
 /// The new-tab page's picture. `scripts/backdrops.py` draws the first, `scripts/photos.py`
 /// fetches the others.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Backdrop {
     #[default]
     Orbit,
@@ -166,6 +201,7 @@ const ACCENT: &str = "look.accent";
 const DIM: &str = "look.dim";
 const HOME_SITES: &str = "home.sites";
 const HOME_CLOCK: &str = "home.clock";
+const CLOCK_FONT: &str = "home.clock_font";
 const TRANSLATOR: &str = "translate.service";
 const TRANSLATE_TO: &str = "translate.to";
 const CLOCK: &str = "look.clock";
@@ -204,6 +240,7 @@ pub struct Settings {
     /// What the new-tab page shows.
     pub home_sites: bool,
     pub home_clock: bool,
+    pub clock_font: ClockFont,
 }
 
 impl Default for Settings {
@@ -223,6 +260,7 @@ impl Default for Settings {
             translate_to: "tr",
             home_sites: true,
             home_clock: true,
+            clock_font: ClockFont::default(),
         }
     }
 }
@@ -236,6 +274,7 @@ impl Settings {
         let flag = |key, default: bool| store.get_setting(key).ok().flatten().map_or(default, |v| v == "1");
         let search = store.get_setting(SEARCH).ok().flatten();
         let backdrop = store.get_setting(BACKDROP).ok().flatten();
+        let clock_font = store.get_setting(CLOCK_FONT).ok().flatten();
         let translator = store.get_setting(TRANSLATOR).ok().flatten();
         let to = store.get_setting(TRANSLATE_TO).ok().flatten();
         let d = Settings::default();
@@ -251,6 +290,7 @@ impl Settings {
             accent: store.get_setting(ACCENT).ok().flatten().filter(|a| theme::ACCENTS.iter().any(|(n, _)| n == a)),
             home_sites: flag(HOME_SITES, d.home_sites),
             home_clock: flag(HOME_CLOCK, d.home_clock),
+            clock_font: ClockFont::ALL.into_iter().find(|f| clock_font.as_deref() == Some(f.name())).unwrap_or_default(),
             clock: flag(CLOCK, d.clock),
             translator: Service::ALL.into_iter().find(|t| translator.as_deref() == Some(t.name())).unwrap_or(d.translator),
             translate_to: TARGETS.iter().find(|t| to.as_deref() == Some(t.0)).map_or(d.translate_to, |t| t.0),
@@ -276,6 +316,7 @@ impl Settings {
             (ACCENT, self.accent.as_deref().unwrap_or("")),
             (HOME_SITES, flag(self.home_sites)),
             (HOME_CLOCK, flag(self.home_clock)),
+            (CLOCK_FONT, self.clock_font.name()),
             (TRANSLATOR, self.translator.name()),
             (TRANSLATE_TO, self.translate_to),
             (CLOCK, flag(self.clock)),
@@ -332,6 +373,7 @@ mod tests {
             translate_to: "en",
             home_sites: false,
             home_clock: false,
+            clock_font: ClockFont::Classic,
         };
         s.save(&store);
         assert_eq!(Settings::load(&store, nowhere), s);

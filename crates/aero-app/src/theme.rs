@@ -156,6 +156,10 @@ pub const HINT_RADIUS: f32 = 14.0;
 
 // An extension's popup: as large as its page asks, this large until it does
 pub const POPUP_RADIUS: f32 = 12.0;
+pub const PANEL_RADIUS: f32 = 16.0;
+pub const PANEL_W: f32 = 380.0;
+/// Between a panel and what it hangs from.
+pub const PANEL_GAP: f32 = 6.0;
 pub const POPUP_GAP: f32 = 6.0;
 pub const POPUP_START: (f32, f32) = (320.0, 200.0);
 
@@ -171,7 +175,6 @@ pub const PAGE_BORDER: Color = HAIRLINE;
 
 // New-tab page (article)
 pub const PANEL_BORDER: Color = rgba(0xffffff, 0.125); // #ffffff20
-pub const BACKDROP: Color = rgba(0x061118, 0.5);
 pub const MUTED_TEXT: Color = rgb(0xcccccc);
 
 #[cfg(test)]

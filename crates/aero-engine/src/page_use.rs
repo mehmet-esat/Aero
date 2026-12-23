@@ -6,9 +6,11 @@
 
 use crate::client::{Shared, is_popup, uf};
 use crate::ui_task::post_ui_after;
+use aero_core::engine::EngineEvent;
 use aero_core::ids::TabId;
 use cef::*;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -17,10 +19,19 @@ const MESSAGE: &str = "aero.page-use";
 /// Frames that take longer than this are left out; the main frame must answer.
 const ANSWER_MS: i64 = 1000;
 
+/// How often a page that sounds is asked whether it still does.
+const LISTEN_MS: i64 = 1500;
+const LISTEN_ANSWER_MS: i64 = 400;
+
 const PLAYING: i32 = 1;
 /// Has a player, but it is paused or muted.
 const SILENT: i32 = 2;
 const TYPED: i32 = 4;
+/// Runs a Web Audio context, which may or may not sound. From `sound.js`.
+const MIXER: i32 = 8;
+
+/// Tells that a page starts to sound.
+const SOUND: &str = "aero.sound";
 
 const PROBE: &str = "(()=>{let r=0;\
 for(const m of document.querySelectorAll('video,audio'))r|=!m.paused&&!m.ended&&!m.muted&&m.volume>0?1:2;\
@@ -33,8 +44,12 @@ return r})()";
 pub struct PageUse {
     /// Camera or microphone is on.
     pub capturing: bool,
-    /// Made a sound since it loaded. CEF reports the start of sound, not its end.
-    pub sounded: bool,
+    /// The shell shows that it sounds.
+    sounds: bool,
+    /// Which run of `listen` is the current one.
+    listener: u32,
+    /// Answers to `listen`.
+    heard: Option<Answers>,
     /// Answers to the question being asked now.
     asked: Option<Answers>,
     /// Being closed to sleep, not because the user closed the tab.
@@ -57,10 +72,19 @@ struct Answers {
 
 impl PageUse {
     fn answer(&mut self, main: bool, bits: i32) {
-        if let Some(a) = &mut self.asked {
+        for a in [&mut self.asked, &mut self.heard].into_iter().flatten() {
             a.main |= main;
             a.bits |= bits;
         }
+    }
+
+    /// Another page loads.
+    pub fn new_page(&mut self) {
+        self.sounds = false;
+    }
+
+    fn still_sounds(&mut self) -> bool {
+        self.heard.take().is_some_and(|a| a.bits & PLAYING != 0)
     }
 
     /// The user came back to the tab.
@@ -71,16 +95,14 @@ impl PageUse {
     /// Ends the question: may the page go?
     fn may_sleep(&mut self) -> bool {
         let Some(a) = self.asked.take().filter(|a| a.main) else { return false };
-        // Sound without a visible player may still be playing (Web Audio), or be
-        // a chat's notification; those tabs stay.
-        let unknown_sound = self.sounded && a.bits & SILENT == 0;
+        // Web Audio alone is a game or an instrument. Next to a paused player it
+        // only runs along: YouTube evens out the loudness with it.
+        let unknown_sound = a.bits & MIXER != 0 && a.bits & SILENT == 0;
         !self.capturing && self.downloads.is_empty() && !unknown_sound && a.bits & (PLAYING | TYPED) == 0
     }
 }
 
-/// Closes the tab's view if its page turns out not to be in use.
-pub fn sleep_if_unused(shared: Arc<Shared>, tab: TabId, browser: Browser) {
-    shared.page_use(tab, |u| u.asked = Some(Answers::default()));
+fn ask(browser: &Browser) {
     let mut ids = CefStringList::new();
     browser.frame_identifiers(Some(&mut ids));
     for id in ids {
@@ -90,6 +112,57 @@ pub fn sleep_if_unused(shared: Arc<Shared>, tab: TabId, browser: Browser) {
             frame.send_process_message(ProcessId::RENDERER, Some(&mut msg));
         }
     }
+}
+
+/// `sound.js` says when a page starts to sound; from then on it is asked.
+pub fn on_sound(shared: &Arc<Shared>, tab: TabId, browser: &Browser, message: &mut ProcessMessage) -> bool {
+    if uf(&message.name()) != SOUND {
+        return false;
+    }
+    let run = shared.page_use(tab, |u| {
+        let new = !std::mem::replace(&mut u.sounds, true);
+        u.listener += new as u32;
+        new.then_some(u.listener)
+    });
+    if let Some(run) = run {
+        shared.send(EngineEvent::Sound { tab, on: true });
+        listen(shared.clone(), tab, browser.clone(), run);
+    }
+    true
+}
+
+fn listen(shared: Arc<Shared>, tab: TabId, browser: Browser, run: u32) {
+    post_ui_after(LISTEN_MS, move || {
+        let current = shared.page_use(tab, |u| {
+            let current = u.sounds && u.listener == run;
+            u.heard = current.then(Answers::default);
+            current
+        });
+        if !current || browser.is_valid() == 0 {
+            return;
+        }
+        ask(&browser);
+        post_ui_after(LISTEN_ANSWER_MS, move || {
+            let on = shared.page_use(tab, |u| {
+                if !u.sounds || u.listener != run {
+                    return None;
+                }
+                u.sounds = u.still_sounds();
+                Some(u.sounds)
+            });
+            match on {
+                Some(true) => listen(shared, tab, browser, run),
+                Some(false) => shared.send(EngineEvent::Sound { tab, on: false }),
+                None => {}
+            }
+        });
+    });
+}
+
+/// Closes the tab's view if its page turns out not to be in use.
+pub fn sleep_if_unused(shared: Arc<Shared>, tab: TabId, browser: Browser) {
+    shared.page_use(tab, |u| u.asked = Some(Answers::default()));
+    ask(&browser);
     post_ui_after(ANSWER_MS, move || {
         let go = shared.page_use(tab, |u| {
             u.sleeping = u.may_sleep();
@@ -113,6 +186,44 @@ pub fn on_answer(shared: &Shared, tab: TabId, frame: Option<&mut Frame>, message
     true
 }
 
+thread_local! {
+    /// What `sound.js` gave back in each frame of this renderer.
+    static WATCHES: RefCell<HashMap<String, (V8Context, V8Value)>> = RefCell::default();
+}
+
+fn watch_sound(frame: &mut Frame, context: &mut V8Context) {
+    let mut watch = None;
+    let code = CefString::from(include_str!("sound.js"));
+    context.eval(Some(&code), None, 0, Some(&mut watch), Some(&mut None));
+    let send = v8_value_create_function(Some(&CefString::from("send")), Some(&mut SoundStarts::new(frame.clone())));
+    let ask = watch.filter(|w| w.is_function() != 0).and_then(|w| w.execute_function(None, Some(&[send])));
+    if let Some(ask) = ask.filter(|a| a.is_function() != 0) {
+        WATCHES.with_borrow_mut(|w| w.insert(uf(&frame.identifier()), (context.clone(), ask)));
+    }
+}
+
+wrap_v8_handler! {
+    struct SoundStarts {
+        frame: Frame,
+    }
+
+    impl V8Handler {
+        fn execute(
+            &self,
+            _name: Option<&CefString>,
+            _object: Option<&mut V8Value>,
+            _arguments: Option<&[Option<V8Value>]>,
+            _retval: Option<&mut Option<V8Value>>,
+            _exception: Option<&mut CefString>,
+        ) -> i32 {
+            if let Some(mut m) = process_message_create(Some(&CefString::from(SOUND))) {
+                self.frame.send_process_message(ProcessId::BROWSER, Some(&mut m));
+            }
+            1
+        }
+    }
+}
+
 wrap_render_process_handler! {
     pub struct AeroRenderer {}
 
@@ -130,6 +241,7 @@ wrap_render_process_handler! {
                     context.eval(Some(&code), None, 0, Some(&mut None), Some(&mut None));
                 }
                 crate::input::watch_wheel(frame, context);
+                watch_sound(frame, context);
                 crate::store::take_over_button(frame, context);
             }
         }
@@ -138,10 +250,17 @@ wrap_render_process_handler! {
             &self,
             _browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
-            _context: Option<&mut V8Context>,
+            context: Option<&mut V8Context>,
         ) {
             if let Some(f) = frame {
                 crate::translate::forget(f);
+                // The frame's next page may have started already.
+                WATCHES.with_borrow_mut(|w| {
+                    let key = uf(&f.identifier());
+                    if w.get_mut(&key).is_some_and(|(c, _)| context.is_some_and(|gone| c.is_same(Some(gone)) != 0)) {
+                        w.remove(&key);
+                    }
+                });
             }
         }
 
@@ -163,7 +282,9 @@ wrap_render_process_handler! {
             if let Some(context) = frame.v8_context() {
                 context.eval(Some(&CefString::from(PROBE)), None, 0, Some(&mut value), Some(&mut None));
             }
-            let bits = value.map_or(0, |v| v.int_value());
+            let watch = WATCHES.with_borrow(|w| w.get(&uf(&frame.identifier())).cloned());
+            let heard = watch.and_then(|(mut c, f)| f.execute_function_with_context(Some(&mut c), None, Some(&[])));
+            let bits = value.map_or(0, |v| v.int_value()) | heard.map_or(0, |v| v.int_value());
             if let Some(mut reply) = process_message_create(Some(&CefString::from(MESSAGE))) {
                 if let Some(list) = reply.argument_list() {
                     list.set_int(0, bits);
@@ -171,24 +292,6 @@ wrap_render_process_handler! {
                 frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
             }
             1
-        }
-    }
-}
-
-wrap_audio_handler! {
-    pub struct AeroAudio {
-        shared: Arc<Shared>,
-        tab: TabId,
-    }
-
-    impl AudioHandler {
-        /// Called when a silent page starts to sound. Returning 0 declines the
-        /// capture CEF offers, which leaves playback alone.
-        fn audio_parameters(&self, browser: Option<&mut Browser>, _params: Option<&mut AudioParameters>) -> i32 {
-            if !is_popup(browser) {
-                self.shared.page_use(self.tab, |u| u.sounded = true);
-            }
-            0
         }
     }
 }
@@ -255,9 +358,20 @@ mod tests {
     }
 
     #[test]
-    fn past_sound_needs_a_paused_player() {
-        assert!(!sleeps(|u| u.sounded = true, 0, 0));
-        assert!(sleeps(|u| u.sounded = true, 0, SILENT));
+    fn web_audio_needs_a_paused_player_beside_it() {
+        assert!(!sleeps(|_| {}, MIXER, 0));
+        assert!(sleeps(|_| {}, MIXER, SILENT));
+    }
+
+    #[test]
+    fn sound_ends_with_its_player() {
+        let after = |bits| {
+            let mut u = PageUse { heard: Some(Answers::default()), ..Default::default() };
+            u.answer(false, bits);
+            u.still_sounds()
+        };
+        assert!(after(PLAYING) && after(PLAYING | SILENT));
+        assert!(!after(SILENT) && !after(MIXER) && !after(0));
     }
 
     #[test]

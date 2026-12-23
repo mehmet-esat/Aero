@@ -221,6 +221,8 @@ mod tests {
         fn translate(&self, _: TabId, _: std::sync::Arc<dyn aero_core::translate::Translator>) {}
         fn undo_translation(&self, _: TabId) {}
         fn exit_fullscreen(&self, _: TabId) {}
+        fn set_muted(&self, _: TabId, _: bool) {}
+        fn clear_site(&self, _: TabId, _: &str) {}
         fn print(&self, _: TabId) {}
         fn open_dev_tools(&self, _: TabId) {}
         fn set_download_dir(&self, _: PathBuf) {}

@@ -11,6 +11,7 @@ mod input;
 mod memory;
 mod menu;
 mod page_use;
+mod site_data;
 mod permission;
 mod request;
 mod rules;

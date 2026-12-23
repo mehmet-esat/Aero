@@ -77,6 +77,8 @@ pub enum EngineEvent {
     /// Also comes after `LoadError`, for the engine's own error page.
     LoadEnd { tab: TabId, http_status: i32 },
     Fullscreen { tab: TabId, on: bool },
+    /// The page started to make a sound, or stopped.
+    Sound { tab: TabId, on: bool },
     Crashed { tab: TabId },
     /// A browser shortcut was pressed while a page had the keyboard.
     Shortcut(Shortcut),
@@ -125,6 +127,7 @@ impl EngineEvent {
             | LoadStart { tab }
             | LoadEnd { tab, .. }
             | Fullscreen { tab, .. }
+            | Sound { tab, .. }
             | Crashed { tab }
             | PageFocused { tab }
             | Blocked { tab, .. }
@@ -174,6 +177,10 @@ pub trait Engine: Send + Sync {
     fn translate(&self, tab: TabId, by: Arc<dyn Translator>);
     fn undo_translation(&self, tab: TabId);
     fn exit_fullscreen(&self, tab: TabId);
+    fn set_muted(&self, tab: TabId, muted: bool);
+    /// Deletes the cookies of `site` and what the tab's page has stored, then
+    /// loads the page anew.
+    fn clear_site(&self, tab: TabId, site: &str);
     fn print(&self, tab: TabId);
     /// Opens Chromium's developer tools in a window of their own.
     fn open_dev_tools(&self, tab: TabId);

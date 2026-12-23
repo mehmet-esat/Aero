@@ -1,5 +1,6 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
+use crate::anim::{Loading, appear, button, glide, smooth};
 use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, Panel};
 use crate::extensions::Extension;
 use crate::permissions::{self, Choice};
@@ -11,7 +12,7 @@ use aero_core::shortcuts::Shortcut;
 use aero_core::tabs::{Tab, TabState};
 use iced::widget::svg::Handle;
 use iced::widget::{
-    Space, button, column, container, hover, image, mouse_area, opaque, progress_bar, row, scrollable, space, stack, svg, text, text_input,
+    Space, column, container, hover, image, mouse_area, opaque, progress_bar, row, scrollable, space, stack, svg, text, text_input,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Shadow, font};
 
@@ -28,9 +29,7 @@ pub fn view(s: &Aero) -> El<'_> {
         TabLayout::Left => row![rail(s), column![nav_bar(s), bars(s), page]].into(),
     };
     let over = match &s.panel {
-        // At the side, with the page left bright: it shows each choice at once.
-        Some(Panel::Personalize) => Some(beside(panel(s, Panel::Personalize))),
-        Some(p) => Some(modal(panel(s, p.clone()))),
+        Some(p) => Some(placed(s, p)),
         None => fullscreen_hint(s).or_else(|| suggestions(s)),
     };
     // Always a stack: a different root widget would reset the state of every
@@ -57,8 +56,10 @@ pub fn btn_style(active_bg: Option<Color>) -> impl Fn(&iced::Theme, button::Stat
             button::Status::Pressed => Some(theme::PRESSED),
             _ => None,
         };
+        // One with a colour of its own gets a little lighter.
+        let own = active_bg.map(|c| bg.map_or(c, |over| Color { a: c.a.max(over.a), ..theme::mix(c, Color::WHITE, over.a * 2.0) }));
         button::Style {
-            background: active_bg.or(bg).map(Background::Color),
+            background: own.or(bg).map(Background::Color),
             text_color: theme::NAV_TEXT,
             border: Border { radius: theme::BTN_RADIUS.into(), ..Border::default() },
             shadow: Shadow::default(),
@@ -115,6 +116,30 @@ fn tab_icon<'a>(s: &Aero, t: &Tab, color: Color) -> El<'a> {
         },
     };
     icon(line, 16.0, color)
+}
+
+/// The sign of a tab that sounds or is muted.
+fn sound_sign(s: &Aero, t: &Tab) -> Option<(iced::widget::svg::Handle, bool)> {
+    let v = s.views.get(&t.id)?;
+    match v.muted {
+        true => Some((icons::muted(), true)),
+        false => v.sound.then(|| (icons::sound(), false)),
+    }
+}
+
+/// For tabs without room for a title: the sign sits on the icon's corner.
+fn marked_icon<'a>(s: &Aero, t: &Tab, color: Color) -> El<'a> {
+    let Some((sign, _)) = sound_sign(s, t) else { return tab_icon(s, t, color) };
+    let sign = container(icon(sign, 10.0, theme::go_text())).padding(2).style(|_| container::Style {
+        background: Some(Background::Color(theme::accent())),
+        border: Border { radius: 7.0.into(), ..Border::default() },
+        ..Default::default()
+    });
+    stack![
+        container(tab_icon(s, t, color)).center(28),
+        container(sign).width(28).height(28).align_x(Alignment::End).align_y(Alignment::End)
+    ]
+    .into()
 }
 
 /// A text field with things drawn over its ends. The field itself is the whole
@@ -182,14 +207,6 @@ fn tab_mouse<'a>(t: &Tab, content: impl Into<El<'a>>) -> El<'a> {
         .into()
 }
 
-fn tab_bg(color: Color) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(Background::Color(color)),
-        border: Border { radius: theme::TAB_RADIUS.into(), ..Border::default() },
-        ..Default::default()
-    }
-}
-
 pub fn fill<'a>(w: impl Into<Length>, h: f32, color: Color) -> El<'a> {
     container(Space::new())
         .width(w)
@@ -204,19 +221,17 @@ fn top_light<'a>(tab_w: f32) -> El<'a> {
     container(line).padding(Padding { left: theme::TAB_RADIUS, ..Padding::ZERO }).into()
 }
 
-fn tab_strip(s: &Aero) -> El<'_> {
+fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
     let active = s.active_id();
     let tab_w = tab_width(s);
-    let tab = |t: &Tab| -> El<'_> {
+    let tab = |t: &'a Tab| -> El<'a> {
         let on = Some(t.id) == active;
         let color = tab_color(t, on);
-        let bg = tab_bg(if on { theme::tab_active_bg() } else { Color::TRANSPARENT });
-        let hover_bg = tab_bg(if on { Color::TRANSPARENT } else { Color { a: 0.035, ..Color::WHITE } });
+        let colors = if on { [theme::tab_active_bg(); 2] } else { [Color::TRANSPARENT, Color { a: 0.05, ..Color::WHITE }] };
+        let glide = |content: El<'a>| glide(t.id.0, &s.tracks, colors, theme::TAB_RADIUS, content);
         if t.pinned || tab_w < theme::TAB_ICON_ONLY_W {
             let w = if t.pinned { theme::TAB_PINNED_W } else { tab_w };
-            let base = container(tab_icon(s, t, color)).center_x(w).center_y(theme::TAB_H).style(bg);
-            let over = container(Space::new()).width(w).height(theme::TAB_H).style(hover_bg);
-            return hover(tab_mouse(t, base), over);
+            return glide(tab_mouse(t, container(marked_icon(s, t, color)).center_x(w).center_y(theme::TAB_H)));
         }
         let label = row![
             tab_icon(s, t, color),
@@ -225,11 +240,16 @@ fn tab_strip(s: &Aero) -> El<'_> {
         .spacing(11)
         .align_y(Alignment::Center);
         // The inner container clips the title short of the close button.
-        let base = container(container(label).clip(true).width(Length::Fill))
+        let sound = sound_sign(s, t).map(|(sign, muted)| {
+            button(icon(sign, 14.0, if muted { color } else { theme::accent() }))
+                .padding(4)
+                .on_press(Message::Mute(t.id, !muted))
+                .style(btn_style(None))
+        });
+        let base = container(row![container(label).clip(true).width(Length::Fill), sound].align_y(Alignment::Center))
             .padding(Padding { top: 0.0, right: 34.0, bottom: 0.0, left: 11.0 })
             .width(tab_w)
-            .center_y(theme::TAB_H)
-            .style(bg);
+            .center_y(theme::TAB_H);
         let close = container(
             button(icon(icons::x(), 14.0, color)).padding(6).on_press(Message::CloseTab(t.id)).style(btn_style(None)),
         )
@@ -237,10 +257,9 @@ fn tab_strip(s: &Aero) -> El<'_> {
         .height(theme::TAB_H)
         .align_x(Alignment::End)
         .align_y(Alignment::Center)
-        .padding(Padding { right: 4.0, ..Padding::ZERO })
-        .style(hover_bg);
+        .padding(Padding { right: 4.0, ..Padding::ZERO });
         // The close button shows on the active tab and on hover, as in the design.
-        if on { stack![tab_mouse(t, base), close, top_light(tab_w)].into() } else { hover(tab_mouse(t, base), close) }
+        glide(if on { stack![tab_mouse(t, base), close, top_light(tab_w)].into() } else { hover(tab_mouse(t, base), close) })
     };
     // A hairline in the gap between two tabs that are not active.
     let mut tabs = row![].align_y(Alignment::Center);
@@ -288,9 +307,9 @@ fn rail(s: &Aero) -> El<'_> {
     let tabs = s.tabs.iter().map(|t| {
         let on = Some(t.id) == active;
         let color = tab_color(t, on);
-        let tile = |bg| container(tab_icon(s, t, color)).center(theme::RAIL_TAB).style(tab_bg(bg));
-        let base = tab_mouse(t, tile(if on { theme::tab_active_bg() } else { Color::TRANSPARENT }));
-        if on { base } else { hover(base, tile(theme::HOVER)) }
+        let colors = if on { [theme::tab_active_bg(); 2] } else { [Color::TRANSPARENT, theme::HOVER] };
+        let tile = container(marked_icon(s, t, color)).center(theme::RAIL_TAB);
+        glide(t.id.0, &s.tracks, colors, theme::TAB_RADIUS, tab_mouse(t, tile))
     });
     // More tabs than fit scroll with the wheel, without a scroll bar.
     let list = scrollable(column(tabs).spacing(8).width(theme::RAIL_W).align_x(Alignment::Center))
@@ -380,20 +399,15 @@ fn nav_bar(s: &Aero) -> El<'_> {
     )
     .padding([0, 5])
     .center_y(theme::NAV_H);
-    stack![bar].push(loading_bar(v.loading, v.progress)).into()
-}
-
-/// How far the page has loaded, along the bottom of the toolbar.
-fn loading_bar<'a>(loading: bool, progress: f32) -> Option<El<'a>> {
-    let done = (progress.clamp(0.03, 1.0) * 1000.0) as u16;
-    loading.then(|| {
-        let line = row![
-            fill(Length::FillPortion(done), theme::LOADING_H, theme::accent()),
-            fill(Length::FillPortion(1001 - done), theme::LOADING_H, Color::TRANSPARENT),
-        ];
-        let inset = theme::PAGE_PAD + theme::PAGE_RADIUS;
-        container(line).padding([0.0, inset]).height(Length::Fill).align_y(Alignment::End).into()
-    })
+    let line = Loading {
+        key: s.active_id().map_or(0, |id| id.0),
+        on: v.loading,
+        done: v.progress,
+        height: theme::LOADING_H,
+        inset: theme::PAGE_PAD + theme::PAGE_RADIUS,
+        color: theme::accent(),
+    };
+    stack![bar, line].into()
 }
 
 /// Content blocking on this site, with the number of blocked requests.
@@ -471,7 +485,8 @@ fn suggestions(s: &Aero) -> Option<El<'_>> {
         border: Border { radius: theme::SUGGEST_RADIUS.into(), width: 1.0, color: theme::PANEL_BORDER },
         ..Default::default()
     });
-    Some(container(opaque(list)).padding(Padding { top: y, left: x, ..Padding::ZERO }).into())
+    let list = appear("suggestions", (0.0, -4.0), 110, opaque(list));
+    Some(container(list).padding(Padding { top: y, left: x, ..Padding::ZERO }).into())
 }
 
 // ---------- bars between toolbar and page ----------
@@ -482,7 +497,7 @@ fn bars(s: &Aero) -> El<'_> {
 }
 
 fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
-    container(content)
+    container(appear("bar", (0.0, -10.0), 180, content))
         .width(Length::Fill)
         .center_y(theme::BAR_H)
         .padding(Padding { right: theme::PAGE_PAD + 4.0, left: theme::PAGE_PAD + 10.0, ..Padding::ZERO })
@@ -581,10 +596,11 @@ fn fullscreen_hint(s: &Aero) -> Option<El<'_>> {
 fn page_area(s: &Aero) -> El<'_> {
     let tab = s.tabs.active();
     let error = s.active_id().and_then(|id| s.views.get(&id)).and_then(|v| v.error.clone());
+    let id = s.active_id();
     let inner: El = match (tab.map(|t| t.state), error) {
-        (Some(TabState::NewTab), _) | (None, _) => home::view(s),
-        (Some(TabState::Settings), _) => settings_page::view(s),
-        (_, Some((url, why))) => error_page(url, why),
+        (Some(TabState::NewTab), _) | (None, _) => appear(("home", id), (0.0, 0.0), 220, home::view(s)).into(),
+        (Some(TabState::Settings), _) => appear(("settings", id), (0.0, 14.0), 220, settings_page::view(s)).into(),
+        (_, Some((url, why))) => appear(("error", id), (0.0, 10.0), 220, error_page(url, why)).into(),
         _ => Space::new().width(Length::Fill).height(Length::Fill).into(),
     };
     let pad = match s.settings.tab_layout {
@@ -635,18 +651,26 @@ fn error_page<'a>(url: String, why: String) -> El<'a> {
 
 // ---------- panels (the design's <dialog>) ----------
 
-fn modal<'a>(content: El<'a>) -> El<'a> {
-    let backdrop = mouse_area(container(Space::new().width(Length::Fill).height(Length::Fill)).style(|_| {
-        container::Style { background: Some(Background::Color(theme::BACKDROP)), ..Default::default() }
-    }))
-    .on_press(Message::ClosePanel);
-    stack![opaque(backdrop), container(opaque(content)).center(Length::Fill)].into()
-}
-
-fn beside<'a>(content: El<'a>) -> El<'a> {
+/// A panel hangs from the button that opened it. The page stays in view, with a
+/// gap for the panel (see `Aero::shape`).
+fn placed<'a>(s: &'a Aero, p: &Panel) -> El<'a> {
+    let (left, top) = s.page_origin();
+    let content = appear(p, (0.0, -8.0), 170, opaque(panel(s, p.clone()))).unfold(Message::PanelAt);
+    let all = |x, y| container(content).width(Length::Fill).height(Length::Fill).align_x(x).align_y(y);
+    let top = top + theme::PANEL_GAP;
+    let place = match p {
+        Panel::Tab(id) => {
+            let at = s.tracks.place(id.0).unwrap_or_default();
+            let (x, y) = if s.settings.tab_layout == TabLayout::Left { (left, at.y) } else { (at.x, at.y + at.height + 4.0) };
+            let x = x.min(s.size.width - theme::PANEL_W - theme::PANEL_GAP).max(theme::PANEL_GAP);
+            all(Alignment::Start, Alignment::Start).padding(Padding { top: y, left: x, ..Padding::ZERO })
+        }
+        Panel::HomeSite(_) | Panel::AddSite => all(Alignment::Center, Alignment::End).padding(Padding { bottom: 128.0, ..Padding::ZERO }),
+        Panel::AddExtension | Panel::Quit => all(Alignment::Center, Alignment::Start).padding(Padding { top, ..Padding::ZERO }),
+        _ => all(Alignment::End, Alignment::Start).padding(Padding { top, right: theme::PAGE_PAD + theme::PANEL_GAP, ..Padding::ZERO }),
+    };
     let away = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::ClosePanel);
-    let content = container(opaque(content)).width(Length::Fill).height(Length::Fill).align_x(Alignment::End).align_y(Alignment::Center);
-    stack![opaque(away), content.padding(Padding { right: 22.0, ..Padding::ZERO })].into()
+    stack![opaque(away), place].into()
 }
 
 fn option<'a>(label: String, on: Message) -> El<'a> {
@@ -741,7 +765,7 @@ fn extension_row<'a>(e: &'a Extension, works: bool) -> El<'a> {
 
 fn page_list<'a>(s: &Aero, rows: impl IntoIterator<Item = El<'a>>) -> El<'a> {
     let list = column(rows).width(Length::Fill).padding(Padding { right: 10.0, ..Padding::ZERO });
-    container(scrollable(list)).max_height((s.size.height - 220.0).clamp(120.0, 420.0)).into()
+    container(smooth(scrollable(list))).max_height((s.size.height - 220.0).clamp(120.0, 420.0)).into()
 }
 
 fn download_row(d: &Download) -> El<'_> {
@@ -764,6 +788,8 @@ fn download_row(d: &Download) -> El<'_> {
 }
 
 fn panel(s: &Aero, p: Panel) -> El<'_> {
+    // The others have a list of their own inside where they get long.
+    let long = p == Panel::Personalize;
     let mut items: Vec<El> = Vec::new();
     let title = match p {
         Panel::Menu => {
@@ -795,7 +821,7 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                 items.push(note("Bu oturumda indirme yok."));
             }
             let rows = column(s.downloads.list.iter().map(download_row)).width(Length::Fill);
-            items.push(container(scrollable(rows).spacing(8)).max_height(340).into());
+            items.push(container(smooth(scrollable(rows).spacing(8))).max_height(340).into());
             if s.downloads.list.len() > s.downloads.running() {
                 items.push(option("Bitenleri listeden kaldır".into(), Message::ClearDownloads));
             }
@@ -873,6 +899,10 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(note(tab.map(tab_title).unwrap_or_default()));
             let pin = if pinned { "Sabitlemeyi kaldır" } else { "Sekmeyi sabitle" };
             items.push(option(pin.into(), Message::Pin(id, !pinned)));
+            if tab.is_some_and(|t| t.state == TabState::Live) {
+                let muted = s.views.get(&id).is_some_and(|v| v.muted);
+                items.push(option(if muted { "Sekmenin sesini aç" } else { "Sekmeyi sustur" }.into(), Message::Mute(id, !muted)));
+            }
             items.push(option("Sekmeyi kapat   (Ctrl+W)".into(), Message::CloseTab(id)));
             "Sekme"
         }
@@ -888,30 +918,31 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             }));
             if s.settings.adblock {
                 let label = if on { "Bu sitede kapat" } else { "Bu sitede aç" };
-                items.push(option(label.into(), Message::SetBlocking(site, !on)));
+                items.push(option(label.into(), Message::SetBlocking(site.clone(), !on)));
             } else {
                 items.push(option("Ayarları aç".into(), Message::OpenSettings));
             }
-            "Reklam ve izleyici engelleme"
+            items.push(Space::new().height(10).into());
+            items.push(note("Çerezler ve bu sayfanın sakladıkları silinir, sitedeki oturumun kapanır."));
+            items.push(option("Bu sitenin verilerini sil".into(), Message::ClearSite(site)));
+            "Bu site"
         }
     };
 
     let close = button(icon(icons::x(), 18.0, Color::WHITE)).padding(6).on_press(Message::ClosePanel).style(btn_style(None));
+    let all = scrollable(column(items).spacing(2)).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::hidden()));
     container(
         column![
             row![text(title).size(19).font(SEMIBOLD), space::horizontal(), close].align_y(Alignment::Center),
             Space::new().height(14),
-            container(scrollable(column(items).spacing(2)).direction(scrollable::Direction::Vertical(
-                scrollable::Scrollbar::hidden(),
-            )))
-            .max_height((s.size.height - 130.0).max(160.0)),
+            container(if long { smooth(all) } else { all.into() }).max_height((s.size.height - 200.0).max(160.0)),
         ]
-        .width(352),
+        .width(theme::PANEL_W - 40.0),
     )
-    .padding(24)
+    .padding(20)
     .style(|_| container::Style {
         background: Some(Background::Color(theme::panel_bg())),
-        border: Border { radius: 20.0.into(), width: 1.0, color: theme::PANEL_BORDER },
+        border: Border { radius: theme::PANEL_RADIUS.into(), width: 1.0, color: theme::PANEL_BORDER },
         text_color: Some(Color::WHITE),
         ..Default::default()
     })

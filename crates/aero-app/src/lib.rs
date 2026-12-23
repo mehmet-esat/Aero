@@ -3,6 +3,7 @@
 //! DLL named like itself and calls [`RunWinMain`].
 
 mod adfilter;
+mod anim;
 mod app;
 mod cli;
 mod downloads;

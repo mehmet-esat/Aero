@@ -2,19 +2,19 @@
 //! goes to as a bar of icons. All of it comes from the profile's own history;
 //! nothing is fetched.
 
+use crate::anim::{appear, button};
 use crate::app::{Aero, Message, NEWTAB_SEARCH_ID, Panel};
-use crate::settings::{Backdrop, TabLayout};
+use crate::settings::{Backdrop, ClockFont, TabLayout};
 use crate::view::{El, Field, SEMIBOLD, btn_style, field, icon, note, small_field};
 use crate::{icons, theme};
 use aero_core::filter::site_of;
 use aero_core::omnibox::{Resolved, resolve};
 use aero_store::{HistoryEntry, fold};
-use iced::widget::{Space, button, column, container, image, mouse_area, row, space, stack, svg, text, text_input, tooltip};
-use iced::{Alignment, Background, Border, Color, ContentFit, Font, Length, Padding, font, gradient};
+use iced::widget::{Space, column, container, image, mouse_area, row, space, stack, svg, text, text_input, tooltip};
+use iced::{Alignment, Background, Border, Color, ContentFit, Length, Padding, gradient};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-const LIGHT: Font = Font { weight: font::Weight::Light, ..Font::with_name("Segoe UI") };
 pub const MAX_SITES: usize = 10;
 pub const MAX_PAGES: usize = 5;
 pub const SITE_ID: &str = "home-site";
@@ -207,7 +207,7 @@ pub fn view(s: &Aero) -> El<'_> {
     let at = layout(s.size.width, s.size.height, s.settings.home_clock);
     let clock = at.clock.map(|size| {
         column![
-            on_photo(&s.clock, size, LIGHT, 2.0),
+            on_photo(&s.clock, size, s.settings.clock_font.font(), 2.0),
             Space::new().height(14),
             container(on_photo(&s.date, 16.0, SEMIBOLD, 1.0)).center_y(DATE_H),
             Space::new().height(34),
@@ -243,7 +243,10 @@ pub fn view(s: &Aero) -> El<'_> {
         .align_x(Alignment::End)
         .align_y(Alignment::End)
         .padding(18);
-    stack![picture(s, b, false, radius)].push(veil).push(middle).push(dock).push(corner).into()
+    // A new picture comes in over the plain page; what stands on it rises a little.
+    let middle = appear("middle", (0.0, 16.0), 420, middle);
+    let dock = dock.map(|d| appear("dock", (0.0, 22.0), 420, d));
+    stack![appear(b, (0.0, 0.0), 260, picture(s, b, false, radius))].push(veil).push(middle).push(dock).push(corner).into()
 }
 
 /// The field in the middle; Enter and the arrow do the same.
@@ -408,7 +411,7 @@ pub fn personalize(s: &Aero) -> Vec<El<'_>> {
         .filter(|b| *b != Backdrop::Own || s.own_picture.is_some())
         .map(|b| {
             let on = st.backdrop == b;
-            let face = container(picture(s, b, true, 9.0)).width(110).height(66).padding(3).style(move |_| container::Style {
+            let face = container(picture(s, b, true, 9.0)).width(107).height(64).padding(3).style(move |_| container::Style {
                 border: Border { radius: 12.0.into(), width: 2.0, color: if on { theme::accent() } else { Color::TRANSPARENT } },
                 ..Default::default()
             });
@@ -416,7 +419,7 @@ pub fn personalize(s: &Aero) -> Vec<El<'_>> {
             button(column![face, label].spacing(5).align_x(Alignment::Center)).padding(0).on_press(Message::SetBackdrop(b)).style(word_style).into()
         })
         .collect();
-    let choose = container(icon(icons::plus(), 20.0, Color::WHITE)).center_x(110).center_y(66).style(|_| container::Style {
+    let choose = container(icon(icons::plus(), 20.0, Color::WHITE)).center_x(107).center_y(64).style(|_| container::Style {
         background: Some(Background::Color(theme::HOVER)),
         border: Border { radius: 12.0.into(), ..Border::default() },
         ..Default::default()
@@ -469,6 +472,10 @@ pub fn personalize(s: &Aero) -> Vec<El<'_>> {
         ("Saat", st.home_clock, Message::SetHomeClock(!st.home_clock)),
         ("Siteler", st.home_sites, Message::SetHomeSites(!st.home_sites)),
     ]));
+    if st.home_clock {
+        items.push(head("Saatin yazı tipi").into());
+        items.push(crate::settings_page::chips(ClockFont::ALL.map(|f| (f.name(), st.clock_font == f, Message::SetClockFont(f)))));
+    }
     items.push(head("Sekme çubuğu").into());
     items.push(crate::settings_page::chips(
         [("Üstte", TabLayout::Top), ("Solda", TabLayout::Left)].map(|(n, l)| (n, st.tab_layout == l, Message::SetLayout(l))),

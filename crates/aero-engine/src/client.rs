@@ -3,7 +3,7 @@
 use crate::download::{AeroDownloads, Downloads};
 use crate::input::{AeroFocus, AeroKeyboard, on_wheel};
 use crate::menu::AeroMenu;
-use crate::page_use::{AeroAudio, AeroDialogs, PageUse, on_answer};
+use crate::page_use::{AeroDialogs, PageUse, on_answer, on_sound};
 use crate::permission::{AeroPermissions, Asks};
 use crate::request::AeroRequest;
 use aero_core::engine::{EngineEvent, PopupKind, ViewShape};
@@ -239,10 +239,6 @@ wrap_client! {
             Some(AeroRequest::new(self.shared.clone(), self.tab))
         }
 
-        fn audio_handler(&self) -> Option<AudioHandler> {
-            Some(AeroAudio::new(self.shared.clone(), self.tab))
-        }
-
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
             Some(AeroDialogs::new(self.shared.clone(), self.tab))
         }
@@ -266,13 +262,11 @@ wrap_client! {
             _source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
-            if is_popup(browser) {
-                return 0;
-            }
-            let Some(message) = message else { return 0 };
+            let (Some(browser), Some(message)) = (browser.filter(|b| b.is_popup() == 0), message) else { return 0 };
             let (shared, tab) = (&self.shared, self.tab);
             let mut frame = frame;
             (on_wheel(shared, message)
+                || on_sound(shared, tab, browser, message)
                 || crate::store::on_message(shared, tab, message)
                 || crate::translate::on_message(shared, tab, frame.as_deref_mut(), message)
                 || on_answer(shared, tab, frame, message)) as i32
@@ -461,7 +455,7 @@ wrap_load_handler! {
                 self.shared.reset_blocked(self.tab);
                 self.shared.drop_asks(self.tab);
                 self.shared.set_translator(self.tab, None);
-                self.shared.page_use(self.tab, |u| u.sounded = false);
+                self.shared.page_use(self.tab, PageUse::new_page);
                 self.shared.send(EngineEvent::LoadStart { tab: self.tab });
             }
             // Even an empty script creates the page's context: hiding ads and Ctrl+wheel

@@ -46,7 +46,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aero-adblock"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "adblock",
  "aero-core",
@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "aero-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aero-adblock",
  "aero-core",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "aero-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "psl",
  "url",
@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "aero-engine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aero-core",
  "cef",
@@ -93,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "aero-store"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rusqlite",
 ]
@@ -1398,12 +1398,9 @@ dependencies = [
 [[package]]
 name = "iced_tiny_skia"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c267596d742714b1853cc10c3983a367762816fc4836bd3b79f76ce76787d6f8"
 dependencies = [
  "bytemuck",
  "cosmic-text",
- "iced_debug",
  "iced_graphics",
  "kurbo 0.10.4",
  "log",

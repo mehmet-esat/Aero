@@ -1,5 +1,6 @@
 //! `aero://settings`, drawn by the shell so that it costs no renderer process.
 
+use crate::anim::{button, smooth};
 use crate::app::{Aero, Message, Panel};
 use crate::permissions;
 use crate::settings::{MEMORY_CHOICES, SLEEP_CHOICES, SearchEngine, TabLayout};
@@ -7,11 +8,13 @@ use crate::theme;
 use crate::translate::{Service, TARGETS};
 use crate::update::{self, State as UpdateState};
 use crate::view::{El, SEMIBOLD, btn_style, extension_icon, note, small_field};
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::widget::{column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
 /// Chromium's own page for them.
 const PASSWORDS_URL: &str = "chrome://password-manager/passwords";
+/// Chromium's own: with a time range, and it knows all that sites can store.
+const CLEAR_URL: &str = "chrome://settings/clearBrowserData";
 
 pub fn view(s: &Aero) -> El<'_> {
     let st = &s.settings;
@@ -92,6 +95,11 @@ pub fn view(s: &Aero) -> El<'_> {
                 chips([("Parolaları aç", false, Message::Open(PASSWORDS_URL.into()))]),
             ),
             item(
+                "Çerezler ve site verileri",
+                "Neyin, ne kadar geriye doğru silineceğini açılan sayfada seçersin. Çerezler silinince sitelerdeki oturumların kapanır.",
+                chips([("Silinecekleri seç", false, Message::Open(CLEAR_URL.into()))]),
+            ),
+            item(
                 "Ziyaret geçmişi",
                 "Adres önerileri de sıfırlanır. Çerezler ve yer imleri kalır.",
                 chips([(clear, s.clear_asked, Message::ClearHistory)]),
@@ -103,10 +111,11 @@ pub fn view(s: &Aero) -> El<'_> {
     .spacing(18)
     .max_width(760);
 
-    scrollable(container(page).center_x(Length::Fill).padding(Padding { top: 34.0, right: 30.0, bottom: 40.0, left: 30.0 }))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+    smooth(
+        scrollable(container(page).center_x(Length::Fill).padding(Padding { top: 34.0, right: 30.0, bottom: 40.0, left: 30.0 }))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
 }
 
 fn updates(s: &Aero) -> El<'_> {
