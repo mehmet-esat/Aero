@@ -7,6 +7,7 @@ mod app;
 mod cli;
 mod downloads;
 mod extensions;
+mod import;
 mod home;
 mod icons;
 mod permissions;

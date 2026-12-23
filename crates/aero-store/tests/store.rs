@@ -111,3 +111,31 @@ fn recent_is_newest_first_and_forgets_single_pages() {
     s.remove_visit("https://a.test/").unwrap();
     assert_eq!(s.recent(10).unwrap().len(), 1);
 }
+
+#[test]
+fn takes_in_another_browsers_history_once() {
+    let file = std::env::temp_dir().join(format!("aero-chromium-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch(
+        "CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, typed_count INTEGER,
+                            last_visit_time INTEGER, hidden INTEGER);
+         INSERT INTO urls VALUES (1, 'https://a.com/', 'Şirket', 7, 0, 13344473601000000, 0),
+                                 (2, 'chrome://settings/', 'x', 3, 0, 13344473602000000, 0),
+                                 (3, 'https://frame.com/', 'x', 3, 0, 13344473602000000, 1);",
+    )
+    .unwrap();
+    drop(db);
+    let history = aero_store::chromium_history(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!((history[0].visits, history[0].last_unix), (7, 1_700_000_001));
+
+    let s = aero_store::Store::open_in_memory().unwrap();
+    s.add_bookmark("https://a.com/", "Benim adım").unwrap();
+    let marks = [("https://a.com/".to_string(), "A".to_string()), ("https://b.com/".to_string(), "B".to_string())];
+    assert_eq!(s.import(&marks, &history).unwrap(), (1, 1));
+    assert_eq!(s.import(&marks, &history).unwrap(), (0, 0));
+    assert_eq!(s.bookmarks().unwrap()[0].title, "Benim adım");
+    assert_eq!(s.suggest("sirket", 5).unwrap()[0].visits, 7);
+}

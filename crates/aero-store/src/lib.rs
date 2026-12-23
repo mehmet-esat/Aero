@@ -1,6 +1,6 @@
 //! The profile database: history, bookmarks, the open tabs and settings.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::Path;
 
 pub type Result<T> = rusqlite::Result<T>;
@@ -25,6 +25,31 @@ pub struct SessionTab {
     pub title: String,
     pub pinned: bool,
     pub active: bool,
+}
+
+/// A visited page as another browser knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Visit {
+    pub url: String,
+    pub title: String,
+    pub visits: i64,
+    pub last_unix: i64,
+}
+
+/// The most recent pages in the history file of a browser built on Chromium.
+pub fn chromium_history(file: &Path) -> Result<Vec<Visit>> {
+    // From 1601, where Chromium's clock starts, to 1970.
+    const EPOCH: i64 = 11_644_473_600;
+    let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.prepare(
+        "SELECT url, title, visit_count, last_visit_time FROM urls
+         WHERE hidden = 0 AND visit_count > 0 AND (url LIKE 'http://%' OR url LIKE 'https://%')
+         ORDER BY last_visit_time DESC LIMIT 20000",
+    )?
+    .query_map([], |r| {
+        Ok(Visit { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)?, last_unix: r.get::<_, i64>(3)? / 1_000_000 - EPOCH })
+    })?
+    .collect()
 }
 
 pub struct Store {
@@ -69,6 +94,34 @@ impl Store {
             )?
             .execute(params![url, title, url_key(url), fold(title), at_unix])?;
         Ok(())
+    }
+
+    /// Takes in what another browser has. Doing it again changes nothing.
+    /// Returns how many bookmarks and pages are new.
+    pub fn import(&self, bookmarks: &[(String, String)], history: &[Visit]) -> Result<(usize, usize)> {
+        let count = |table: &str| -> Result<usize> {
+            self.db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).map(|n| n as usize)
+        };
+        let before = (count("bookmarks")?, count("history")?);
+        let tx = self.db.unchecked_transaction()?;
+        {
+            let mut add = tx.prepare("INSERT OR IGNORE INTO bookmarks (url, title) VALUES (?1, ?2)")?;
+            for (url, title) in bookmarks {
+                add.execute(params![url, title])?;
+            }
+            let mut add = tx.prepare(
+                "INSERT INTO history (url, title, url_key, title_key, visits, last_visit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT (url) DO UPDATE SET
+                    visits = max(visits, excluded.visits),
+                    last_visit = max(last_visit, excluded.last_visit)",
+            )?;
+            for v in history {
+                add.execute(params![v.url, v.title, url_key(&v.url), fold(&v.title), v.visits, v.last_unix])?;
+            }
+        }
+        tx.commit()?;
+        Ok((count("bookmarks")? - before.0, count("history")? - before.1))
     }
 
     /// Updates the title of an address that has been visited; ignores others.

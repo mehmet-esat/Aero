@@ -4,6 +4,7 @@ use crate::adfilter::AdFilter;
 use crate::downloads::{self, Downloads};
 use crate::extensions::{self, Extension, Extensions};
 use crate::home::{self, Home};
+use crate::import;
 use crate::permissions::{Choice, Permissions};
 use crate::settings::{Backdrop, SearchEngine, Settings, TabLayout};
 use crate::translate::{Keyed, Service};
@@ -151,6 +152,10 @@ pub struct Aero {
     pub site_input: String,
     pub panel: Option<Panel>,
     pub extensions: Extensions,
+    /// Other browsers to take bookmarks and history from.
+    pub others: Vec<import::Source>,
+    /// How the last import went.
+    pub imported: Option<Result<String, String>>,
     /// Unpacked and waiting for the user's yes.
     pub offered: Option<Extension>,
     /// An extension is on its way from the store.
@@ -303,6 +308,8 @@ pub enum Message {
     ExtensionOptions(String),
     ExtensionUpdates(Vec<Extension>),
     Restart,
+    Import(import::Source),
+    Imported(String, Option<Result<Arc<import::Found>, String>>),
     Tick,
     SleepTick,
     /// A moment after the last page was closed.
@@ -420,6 +427,8 @@ impl Aero {
             site_input: String::new(),
             panel: None,
             extensions: Extensions::load(&profile),
+            others: import::sources(),
+            imported: None,
             offered: None,
             fetching: false,
             popup: None,
@@ -1740,6 +1749,20 @@ impl Aero {
             Message::Restart => {
                 RESTART.store(true, Ordering::Relaxed);
                 return self.handle(Message::CloseRequested);
+            }
+            Message::Import(from) => {
+                let (profile, name) = (self.profile.clone(), from.name.clone());
+                self.imported = Some(Ok(format!("{name} okunuyor...")));
+                return in_background(move || import::read(&from, &profile).map(Arc::new))
+                    .map(move |found| Message::Imported(name.clone(), found));
+            }
+            Message::Imported(name, found) => {
+                let found = found.unwrap_or_else(|| Err(format!("{name} okunamadı.")));
+                self.imported = Some(found.and_then(|f| match self.store.import(&f.bookmarks, &f.history) {
+                    Ok((marks, pages)) => Ok(format!("{name}: {marks} yeni yer imi ve {pages} yeni sayfa aktarıldı.")),
+                    Err(e) => Err(format!("{name} aktarılamadı: {e}")),
+                }));
+                self.bookmarks_changed(Ok(()));
             }
             Message::Tick => {
                 self.clock = clock_text();

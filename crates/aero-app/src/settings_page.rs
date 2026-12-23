@@ -9,6 +9,9 @@ use crate::view::{El, SEMIBOLD, btn_style, extension_icon, note, small_field};
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
+/// Chromium's own page for them.
+const PASSWORDS_URL: &str = "chrome://password-manager/passwords";
+
 pub fn view(s: &Aero) -> El<'_> {
     let st = &s.settings;
     let on_off = |on: bool, msg: fn(bool) -> Message| chips([("Açık", on, msg(true)), ("Kapalı", !on, msg(false))]);
@@ -61,7 +64,7 @@ pub fn view(s: &Aero) -> El<'_> {
                 "Bağlantıların Aero'da açılması için Windows ayarlarında Aero'yu seç.",
                 chips([("Windows ayarlarını aç", false, Message::ChooseDefaultBrowser)]),
             ),
-        ].spacing(18)),
+        ].spacing(18).push(import(s))),
         section("Görünüm", column![
             item(
                 "Ana sayfa ve renkler",
@@ -79,11 +82,18 @@ pub fn view(s: &Aero) -> El<'_> {
         section("Engelleme", blocking),
         section("Eklentiler", extensions(s)),
         section("Site izinleri", asked),
-        section("Gizlilik", item(
-            "Ziyaret geçmişi",
-            "Adres önerileri de sıfırlanır. Çerezler ve yer imleri kalır.",
-            chips([(clear, s.clear_asked, Message::ClearHistory)]),
-        )),
+        section("Gizlilik", column![
+            item(
+                "Kayıtlı parolalar",
+                "Sitelerde kaydettiğin parolaları gör, değiştir ya da sil.",
+                chips([("Parolaları aç", false, Message::Open(PASSWORDS_URL.into()))]),
+            ),
+            item(
+                "Ziyaret geçmişi",
+                "Adres önerileri de sıfırlanır. Çerezler ve yer imleri kalır.",
+                chips([(clear, s.clear_asked, Message::ClearHistory)]),
+            ),
+        ].spacing(18)),
         note(format!("Aero {} · Chromium {}", env!("CARGO_PKG_VERSION"), aero_engine::CHROMIUM)),
     ]
     .spacing(18)
@@ -93,6 +103,26 @@ pub fn view(s: &Aero) -> El<'_> {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// Bookmarks and history of another browser, if there is one.
+fn import(s: &Aero) -> Option<El<'_>> {
+    if s.others.is_empty() {
+        return None;
+    }
+    let from = s.others.iter().map(|o| (o.name.as_str(), false, Message::Import(o.clone())));
+    let mut all = column![item(
+        "Başka tarayıcıdan aktar",
+        "Yer imleri ve geçmiş. Parolalar aktarılmaz, Gizlilik bölümündeki parola sayfası dosyadan alabilir.",
+        row(from.map(|c| chips([c]))).spacing(6).wrap().into(),
+    )]
+    .spacing(8);
+    match &s.imported {
+        Some(Ok(how)) => all = all.push(text(how).size(12).color(theme::accent())),
+        Some(Err(why)) => all = all.push(text(why).size(12).color(theme::DENIED_TEXT)),
+        None => {}
+    }
+    Some(all.into())
 }
 
 fn extensions(s: &Aero) -> El<'_> {
