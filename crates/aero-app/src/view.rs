@@ -1,8 +1,9 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
-use crate::anim::{Loading, appear, button, glide, smooth};
+use crate::anim::{Loading, appear, button, glide, part, smooth};
 use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, Panel};
 use crate::extensions::Extension;
+use crate::frame::{self, Part};
 use crate::permissions::{self, Choice};
 use crate::settings::TabLayout;
 use crate::update::State as UpdateState;
@@ -21,6 +22,7 @@ pub type El<'a> = Element<'a, Message>;
 pub const SEMIBOLD: Font = Font { weight: font::Weight::Semibold, ..Font::with_name("Segoe UI") };
 
 pub fn view(s: &Aero) -> El<'_> {
+    frame::set_covered(s.panel.is_some());
     let page = page_area(s);
     let body: El = match s.settings.tab_layout {
         // The page's own window covers everything.
@@ -185,13 +187,35 @@ fn shows_clock(s: &Aero) -> bool {
     s.settings.clock && !s.is_narrow()
 }
 
+/// Minimize, maximize and close; Windows' own are gone with its title bar.
+fn window_buttons<'a>(s: &Aero, h: f32) -> El<'a> {
+    let one = |sign, on, hover: Color, pressed: Color| {
+        let face = container(icon(sign, 24.0, Color::WHITE)).center_x(theme::CAPTION_BTN_W).center_y(h);
+        button(face).padding(0).on_press(on).style(move |_: &iced::Theme, status| button::Style {
+            background: match status {
+                button::Status::Hovered => Some(Background::Color(hover)),
+                button::Status::Pressed => Some(Background::Color(pressed)),
+                _ => None,
+            },
+            ..Default::default()
+        })
+    };
+    let size = if s.maximized { icons::restore() } else { icons::maximize() };
+    row![
+        one(icons::minimize(), Message::Minimize, theme::HOVER, theme::PRESSED),
+        part(Part::Maximize, one(size, Message::Maximize, theme::HOVER, theme::PRESSED)),
+        one(icons::close(), Message::CloseRequested, theme::CLOSE_HOVER, Color { a: 0.8, ..theme::CLOSE_HOVER }),
+    ]
+    .into()
+}
+
 /// Tabs shrink together once they no longer fit side by side.
 fn tab_width(s: &Aero) -> f32 {
     let pinned = s.tabs.iter().filter(|t| t.pinned).count() as f32;
     let others = (s.tabs.len() as f32 - pinned).max(1.0);
     let logo = if s.is_narrow() { 0.0 } else { theme::STRIP_LOGO_W };
     let clock = if shows_clock(s) { theme::STRIP_CLOCK_W } else { 0.0 };
-    let room = s.size.width - theme::STRIP_BUTTONS_W - logo - clock - pinned * (theme::TAB_PINNED_W + theme::TAB_GAP);
+    let room = s.size.width - theme::STRIP_BUTTONS_W - theme::CAPTION_W - theme::GRAB_W - logo - clock - pinned * (theme::TAB_PINNED_W + theme::TAB_GAP);
     let ideal = (s.size.width * 0.15).clamp(theme::TAB_MIN_W, theme::TAB_MAX_W);
     ideal.min(room / others - theme::TAB_GAP).max(theme::TAB_PINNED_W)
 }
@@ -274,8 +298,15 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
         before = Some(t);
     }
 
-    let brand = (!s.is_narrow()).then(|| {
-        container(svg(icons::logo()).width(24).height(24)).padding(Padding { left: 6.0, right: 14.0, ..Padding::ZERO })
+    // Also when it is left out, so that Windows does not take a tab for it.
+    let brand = part(Part::Logo, if s.is_narrow() {
+        Space::new().into()
+    } else {
+        El::from(
+            container(svg(icons::logo()).width(24).height(24))
+                .padding(Padding { left: 6.0, right: 14.0, ..Padding::ZERO })
+                .center_y(Length::Fill),
+        )
     });
     // The new-tab page has a large clock of its own. The place is kept, so tabs do not move.
     let big = s.settings.home_clock && s.tabs.active().is_some_and(|t| t.state == TabState::NewTab);
@@ -283,19 +314,17 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
     let clock = shows_clock(s).then(|| {
         container(text(time).size(13).color(theme::CLOCK_TEXT)).padding(Padding { right: 10.0, ..Padding::ZERO })
     });
-    container(
-        row![
-            brand,
-            tabs,
-            icon_btn(icons::plus(), Some(Message::NewTab)),
-            space::horizontal(),
-            clock,
-            icon_btn(icons::side(), Some(Message::SetLayout(TabLayout::Left))),
-        ]
-        .spacing(5)
-        .align_y(Alignment::Center),
-    )
-    .padding(Padding { top: theme::STRIP_PAD, right: theme::STRIP_PAD, bottom: 0.0, left: theme::STRIP_PAD })
+    let below = |content, left, right| {
+        container(content).padding(Padding { top: theme::STRIP_PAD, right, left, bottom: 0.0 }).center_y(Length::Fill)
+    };
+    let left = row![brand, tabs, icon_btn(icons::plus(), Some(Message::NewTab))].spacing(5).align_y(Alignment::Center);
+    let right = row![clock, icon_btn(icons::side(), Some(Message::SetLayout(TabLayout::Left)))].align_y(Alignment::Center);
+    row![
+        below(left, theme::STRIP_PAD, 0.0),
+        part(Part::Beside, Space::new().width(Length::Fill).height(Length::Fill)),
+        below(right, 0.0, theme::STRIP_PAD),
+        window_buttons(s, theme::STRIP_H),
+    ]
     .height(theme::STRIP_H)
     .into()
 }
@@ -316,7 +345,7 @@ fn rail(s: &Aero) -> El<'_> {
         .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::hidden()));
     container(
         column![
-            container(svg(icons::logo()).width(24).height(24)).padding(Padding { bottom: 15.0, ..Padding::ZERO }),
+            part(Part::Logo, container(svg(icons::logo()).width(24).height(24)).padding(Padding { bottom: 15.0, ..Padding::ZERO })),
             container(list).max_height(s.size.height - 180.0),
             icon_btn(icons::plus(), Some(Message::NewTab)),
             space::vertical(),
@@ -372,15 +401,24 @@ fn nav_bar(s: &Aero) -> El<'_> {
         } else {
             text(&s.initials).size(11).font(SEMIBOLD).color(theme::go_text()).into()
         };
-        let face = container(who).center(28).style(|_| {
-            container::Style {
-                background: Some(Background::Color(theme::go_bg())),
+        let face = button(container(who).center(28)).padding(0).on_press(Message::TogglePanel(Panel::Profile));
+        container(face.style(|_, status| {
+            let lighter = match status {
+                button::Status::Hovered => 0.25,
+                button::Status::Pressed => 0.45,
+                _ => 0.0,
+            };
+            button::Style {
+                background: Some(Background::Color(theme::mix(theme::go_bg(), Color::WHITE, lighter))),
                 border: Border { radius: 14.0.into(), ..Border::default() },
                 ..Default::default()
             }
-        });
-        container(face).padding([0, 7])
+        }))
+        .padding([0, 7])
     });
+    let on_left = s.settings.tab_layout == TabLayout::Left;
+    let grab = on_left.then(|| part(Part::Beside, Space::new().width(theme::GRAB_W).height(theme::NAV_H)));
+    let caption = on_left.then(|| window_buttons(s, theme::NAV_H));
 
     let bar = container(
         row![
@@ -393,11 +431,13 @@ fn nav_bar(s: &Aero) -> El<'_> {
             icon_btn(icons::dots(), Some(Message::TogglePanel(Panel::Menu))),
             download_button(s),
             avatar,
+            grab,
+            caption,
         ]
         .spacing(2)
         .align_y(Alignment::Center),
     )
-    .padding([0, 5])
+    .padding(Padding { left: 5.0, right: if on_left { 0.0 } else { 5.0 }, ..Padding::ZERO })
     .center_y(theme::NAV_H);
     let line = Loading {
         key: s.active_id().map_or(0, |id| id.0),
@@ -815,6 +855,37 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             let asleep = s.tabs.iter().filter(|t| t.state == TabState::Sleeping).count();
             items.push(note(format!("Bellek: {} MB, uyuyan sekme: {asleep}", s.memory / (1024 * 1024))));
             "Menü"
+        }
+        Panel::Profile => {
+            let who: El = if s.private {
+                icon(icons::private(), 22.0, theme::go_text())
+            } else {
+                text(&s.initials).size(15).font(SEMIBOLD).color(theme::go_text()).into()
+            };
+            let face = container(who).center(40).style(|_| container::Style {
+                background: Some(Background::Color(theme::go_bg())),
+                border: Border { radius: 20.0.into(), ..Border::default() },
+                ..Default::default()
+            });
+            let (name, about) = match s.private {
+                true => ("Gizli pencere", "Kapanınca geçmiş ve çerezler silinir."),
+                false => (s.user.as_str(), "Kayıtların yalnızca bu bilgisayarda."),
+            };
+            let name = column![text(name).size(15).font(SEMIBOLD), note(about)].spacing(3);
+            items.push(row![face, name].spacing(12).align_y(Alignment::Center).into());
+            items.push(Space::new().height(10).into());
+            if !s.private {
+                items.push(option("Parolalar".into(), Message::OpenOwn(settings_page::PASSWORDS_URL)));
+            }
+            items.push(option("Yer imleri".into(), Message::TogglePanel(Panel::Bookmarks)));
+            items.push(option("Geçmiş   (Ctrl+H)".into(), Message::TogglePanel(Panel::History)));
+            items.push(option("Tarama verilerini temizle".into(), Message::OpenOwn(settings_page::CLEAR_URL)));
+            if !s.private {
+                items.push(option("Gizli pencere   (Ctrl+Shift+N)".into(), Message::Shortcut(Shortcut::NewPrivate)));
+            }
+            items.push(option("Renk ve duvar kâğıdı".into(), Message::TogglePanel(Panel::Personalize)));
+            items.push(option("Ayarlar".into(), Message::OpenSettings));
+            "Profil"
         }
         Panel::Downloads => {
             if s.downloads.list.is_empty() {

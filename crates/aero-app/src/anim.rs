@@ -2,6 +2,7 @@
 //! frame only while something moves; the app does not hear of it.
 
 use crate::app::Message;
+use crate::frame::{self, Part};
 use crate::view::El;
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, overlay, renderer};
@@ -570,6 +571,48 @@ impl Widget<Message, Theme, Renderer> for Glide<'_> {
         let before = renderer.fade(seen);
         if offset == Vector::ZERO { draw(renderer) } else { renderer.with_translation(offset, draw) }
         renderer.set_opacity(before);
+    }
+}
+
+/// Tells Windows where a part of the window is that it takes care of.
+pub fn part<'a>(part: Part, content: impl Into<El<'a>>) -> El<'a> {
+    Element::new(Marked { content: content.into(), part })
+}
+
+struct Marked<'a> {
+    content: El<'a>,
+    part: Part,
+}
+
+impl Widget<Message, Theme, Renderer> for Marked<'_> {
+    as_content!();
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        frame::set_part(self.part, layout.bounds());
+        self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
     }
 }
 

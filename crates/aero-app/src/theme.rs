@@ -114,6 +114,12 @@ pub const TAB_GAP: f32 = 3.0;
 pub const NARROW_W: f32 = 700.0;
 /// Strip width taken by the + and layout buttons, the logo and the clock.
 pub const STRIP_BUTTONS_W: f32 = 110.0;
+/// Each of the window's own three buttons, as wide as everywhere in Windows.
+pub const CAPTION_BTN_W: f32 = 46.0;
+pub const CAPTION_W: f32 = 3.0 * CAPTION_BTN_W;
+/// Always left empty beside the tabs, to move the window by.
+pub const GRAB_W: f32 = 30.0;
+pub const CLOSE_HOVER: Color = rgb(0xc42b1c);
 pub const STRIP_LOGO_W: f32 = 52.0;
 pub const STRIP_CLOCK_W: f32 = 58.0;
 pub const TAB_MAX_W: f32 = 230.0;
@@ -137,6 +143,8 @@ pub const ADDR_RADIUS: f32 = 20.0;
 // ICON + 16 wide, 2 px apart, inside 5 px padding, with 9 px around the field.
 pub const ADDR_LEFT: f32 = 5.0 + 3.0 * (ICON + 16.0 + 2.0) + 9.0;
 pub const ADDR_RIGHT: f32 = 9.0 + 3.0 * (ICON + 16.0 + 2.0) + 5.0;
+/// With the tabs on the left, the window's buttons are here.
+pub const NAV_CAPTION_W: f32 = GRAB_W + CAPTION_W + 2.0 * 2.0 - 5.0;
 pub const AVATAR_W: f32 = 2.0 + 42.0;
 /// The button for extensions, there only with some.
 pub const PUZZLE_W: f32 = 2.0 + ICON + 16.0;

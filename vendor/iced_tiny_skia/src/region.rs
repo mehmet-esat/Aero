@@ -14,14 +14,20 @@ pub struct Region {
     pub y1: i32,
 }
 
+/// Tooltips are drawn into an endless rectangle, and iced's scaling turns
+/// endless into "not a number"; as a pixel that would be 0 and hide everything.
+fn end(v: f32) -> i32 {
+    if v.is_nan() { i32::MAX } else { v as i32 }
+}
+
 impl Region {
     /// The pixels whose centers are inside.
     pub fn inside(r: Rectangle) -> Self {
         Self {
             x0: r.x.round() as i32,
             y0: r.y.round() as i32,
-            x1: (r.x + r.width).round() as i32,
-            y1: (r.y + r.height).round() as i32,
+            x1: end((r.x + r.width).round()),
+            y1: end((r.y + r.height).round()),
         }
     }
 
@@ -30,8 +36,8 @@ impl Region {
         Self {
             x0: r.x.floor() as i32,
             y0: r.y.floor() as i32,
-            x1: (r.x + r.width).ceil() as i32,
-            y1: (r.y + r.height).ceil() as i32,
+            x1: end((r.x + r.width).ceil()),
+            y1: end((r.y + r.height).ceil()),
         }
     }
 
@@ -314,6 +320,15 @@ mod tests {
                 let inside = (3..12).contains(&x) && (2..7).contains(&y);
                 assert_eq!(part[i], if inside { whole[i] } else { 0xFF00_0000 }, "{x},{y}");
             }
+        }
+    }
+
+    #[test]
+    fn endless_stays_endless_when_scaled() {
+        use crate::core::{Size, Transformation};
+        let all = Rectangle::with_size(Size::INFINITE) * Transformation::scale(1.5);
+        for r in [Region::inside(all), Region::around(all)] {
+            assert_eq!(r.and(ALL), Some(ALL), "{r:?}");
         }
     }
 

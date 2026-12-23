@@ -43,6 +43,23 @@ pub fn star_full() -> Handle {
     color_svg(r#"<path fill="white" d="M12 2L15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z"/>"#)
 }
 
+// The window's buttons, as Windows 11 draws them: 10 pixels, thin, at size 24.
+pub fn minimize() -> Handle {
+    line("M7 12.5H17", 1.0)
+}
+
+pub fn maximize() -> Handle {
+    line("M7.5 7.5H16.5V16.5H7.5Z", 1.0)
+}
+
+pub fn restore() -> Handle {
+    line("M7.5 9.5H14.5V16.5H7.5ZM9.5 9.5V7.5H16.5V14.5H14.5", 1.0)
+}
+
+pub fn close() -> Handle {
+    line("M7.5 7.5L16.5 16.5M16.5 7.5L7.5 16.5", 1.1)
+}
+
 /// A hat and glasses: a private window.
 pub fn private() -> Handle {
     line("M3.5 11h17M7 11l1.4-5.5h7.2L17 11M10 16.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM19 16.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM10 16.5h4", 1.7)

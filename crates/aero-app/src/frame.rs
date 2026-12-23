@@ -1,0 +1,196 @@
+//! The window without Windows' title bar: the tabs are in its place, with the
+//! window's three buttons beside them. Windows still has the frame around it,
+//! and with it the shadow, moving, resizing, snapping and the list of layouts
+//! over the maximize button; it only has to be told what is where.
+
+use iced::Rectangle;
+use std::cell::Cell;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+/// Parts of the window that Windows takes care of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// Empty room beside the tabs: moves the window.
+    Beside,
+    /// The logo: moves the window too.
+    Logo,
+    Maximize,
+}
+
+thread_local! {
+    /// Where the parts were drawn last. Windows asks on the thread that draws.
+    static PARTS: Cell<[Rectangle; 3]> = const { Cell::new([Rectangle { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }; 3]) };
+    /// Something is open that a click anywhere closes, so the shell needs the clicks.
+    static COVERED: Cell<bool> = const { Cell::new(false) };
+    /// The mouse is on the maximize button, which for Windows is not in the window.
+    static ON_MAXIMIZE: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn set_part(part: Part, bounds: Rectangle) {
+    let mut all = PARTS.get();
+    all[part as usize] = bounds;
+    PARTS.set(all);
+}
+
+pub fn set_covered(covered: bool) {
+    COVERED.set(covered);
+}
+
+/// Takes the title bar away. To be called on the window's own thread.
+pub fn install(hwnd: isize) {
+    let hwnd = hwnd as HWND;
+    // SAFETY: our own window, on its own thread; `frame` lives as long as the program.
+    unsafe {
+        SetWindowSubclass(hwnd, Some(frame), 2, 0);
+        let same = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, same | SWP_FRAMECHANGED);
+    }
+}
+
+pub fn is_maximized(hwnd: isize) -> bool {
+    // SAFETY: a question about our own window.
+    unsafe { IsZoomed(hwnd as HWND) != 0 }
+}
+
+/// What a point inside the window is to Windows. `edge` is how much of the top
+/// resizes the window, in the same logical pixels as all else.
+fn hit(x: f32, y: f32, width: f32, edge: f32, parts: &[Rectangle; 3], covered: bool) -> u32 {
+    let at = iced::Point::new(x, y);
+    if y < edge {
+        // Corners reach further along the edge, as everywhere in Windows.
+        return match () {
+            _ if x < 2.0 * edge => HTTOPLEFT,
+            _ if x >= width - 2.0 * edge => HTTOPRIGHT,
+            _ => HTTOP,
+        };
+    }
+    let [beside, logo, maximize] = parts;
+    match () {
+        _ if maximize.contains(at) => HTMAXBUTTON,
+        _ if !covered && (beside.contains(at) || logo.contains(at)) => HTCAPTION,
+        _ => HTCLIENT,
+    }
+}
+
+fn point(l: LPARAM) -> POINT {
+    POINT { x: l as i16 as i32, y: (l >> 16) as i16 as i32 }
+}
+
+fn pack(p: POINT) -> LPARAM {
+    ((p.y & 0xFFFF) << 16 | (p.x & 0xFFFF)) as LPARAM
+}
+
+unsafe extern "system" fn frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    // SAFETY: Windows calls this with its own arguments; only Win32 calls on the
+    // same window follow, and the pointer of WM_NCCALCSIZE is valid by contract.
+    unsafe {
+        let pass = |msg, w, l| DefSubclassProc(h, msg, w, l);
+        // In full screen there is no frame to take care of.
+        let framed = GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME != 0;
+        if !framed {
+            return pass(msg, w, l);
+        }
+        let dpi = GetDpiForWindow(h).max(96);
+        let scale = dpi as f32 / 96.0;
+        let to_client = |l| {
+            let mut p = point(l);
+            ScreenToClient(h, &mut p);
+            p
+        };
+        match msg {
+            WM_NCCALCSIZE if w != 0 => {
+                let area = l as *mut RECT;
+                let top = (*area).top;
+                let result = pass(msg, w, l);
+                if result == 0 {
+                    // A maximized window reaches beyond the screen by its frame.
+                    let beyond = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    (*area).top = top + if IsZoomed(h) != 0 { beyond } else { 0 };
+                }
+                result
+            }
+            WM_NCHITTEST => {
+                let known = pass(msg, w, l);
+                if known != HTCLIENT as LRESULT {
+                    return known;
+                }
+                let p = to_client(l);
+                let mut inside = RECT::default();
+                GetClientRect(h, &mut inside);
+                let edge = if IsZoomed(h) != 0 { 0.0 } else { 5.0 };
+                let (x, y, width) = (p.x as f32 / scale, p.y as f32 / scale, inside.right as f32 / scale);
+                hit(x, y, width, edge, &PARTS.get(), COVERED.get()) as LRESULT
+            }
+            // The list of layouts needs the button to be Windows' own; the shell
+            // hears of the mouse on it all the same.
+            WM_NCMOUSEMOVE if w == HTMAXBUTTON as usize => {
+                ON_MAXIMIZE.set(true);
+                pass(WM_MOUSEMOVE, 0, pack(to_client(l)));
+                let mut until = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE | TME_NONCLIENT,
+                    hwndTrack: h,
+                    dwHoverTime: 0,
+                };
+                TrackMouseEvent(&mut until);
+                pass(msg, w, l)
+            }
+            WM_NCMOUSEMOVE | WM_NCMOUSELEAVE if ON_MAXIMIZE.replace(false) => {
+                pass(WM_MOUSELEAVE, 0, 0);
+                pass(msg, w, l)
+            }
+            WM_MOUSELEAVE if ON_MAXIMIZE.get() => 0,
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if w == HTMAXBUTTON as usize => {
+                pass(WM_LBUTTONDOWN, 1, pack(to_client(l)));
+                0
+            }
+            WM_NCLBUTTONUP if w == HTMAXBUTTON as usize => {
+                pass(WM_LBUTTONUP, 0, pack(to_client(l)));
+                0
+            }
+            // Maximized, the tabs begin a little below the edge of the screen;
+            // a click right at the edge still means the tab under it.
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
+                if IsZoomed(h) != 0 =>
+            {
+                let mut p = point(l);
+                let tabs = ((crate::theme::STRIP_PAD + 1.0) * scale) as i32;
+                if (0..tabs).contains(&p.y) {
+                    p.y = tabs;
+                }
+                pass(msg, w, pack(p))
+            }
+            _ => pass(msg, w, l),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_top_of_the_window_acts_like_a_title_bar() {
+        let part = |x, width| Rectangle { x, y: 0.0, width, height: 46.0 };
+        let parts = [part(400.0, 300.0), part(0.0, 40.0), part(850.0, 46.0)];
+        let hit = |x, y, edge, covered| super::hit(x, y, 1000.0, edge, &parts, covered);
+        assert_eq!((hit(500.0, 20.0, 5.0, false), hit(20.0, 20.0, 5.0, false)), (HTCAPTION, HTCAPTION));
+        assert_eq!((hit(200.0, 20.0, 5.0, false), hit(500.0, 60.0, 5.0, false)), (HTCLIENT, HTCLIENT), "a tab, the toolbar");
+        assert_eq!(hit(860.0, 20.0, 5.0, true), HTMAXBUTTON);
+        assert_eq!(hit(500.0, 20.0, 5.0, true), HTCLIENT, "the click closes what is open");
+        assert_eq!((hit(500.0, 2.0, 5.0, false), hit(3.0, 2.0, 5.0, false), hit(998.0, 2.0, 5.0, false)), (HTTOP, HTTOPLEFT, HTTOPRIGHT));
+        assert_eq!(hit(500.0, 0.0, 0.0, false), HTCAPTION, "maximized: no edge to pull");
+    }
+
+    #[test]
+    fn points_left_of_and_above_the_screen_survive() {
+        let p = point(pack(POINT { x: -595, y: -2160 }));
+        assert_eq!((p.x, p.y), (-595, -2160));
+    }
+}

@@ -30,7 +30,7 @@ Hepsi release, reklam engelleyici açık. "Önce" = 0.1.1 ve aynı bayraklarla d
 | Son sekme kapandıktan 6 / 21 sn sonra (öncesinde 389 MB'lık YouTube) | 181-435 MB | 23 / 51 MB | bekleyen süreçlerin belleği Windows'a geri verilir (`release_idle`) |
 
 - "Önce" sütunundaki 4K ölçümünde `--optimize-for-size` zaten açıktı.
-- `release_idle` belleği silmez: çalışma kümesinden çıkarır, Windows gerekirse sıkıştırır ya da diske yazar. "Ayrılan" (commit) değer aynı kalır. Yalnızca hiç sayfa yokken yapılır.
+- `release_idle` (0.2.2'den beri `memory::keep_small`) belleği silmez: çalışma kümesinden çıkarır, Windows gerekirse sıkıştırır ya da diske yazar. "Ayrılan" (commit) değer aynı kalır. Yalnızca hiç sayfa yokken yapılır.
 - Bedel: `--optimize-for-size` ile küçük bir JavaScript ölçümü %6 yavaşladı (30,8 → 32,6 ms geometrik ortalama). "Geri" sayfayı önbellekten yeniden yükler.
 - Denendi, işe yaramadı: `--enable-low-end-device-mode` (üstüne kazanç yok), `Memory.simulatePressureNotification` (0 MB), elle çöp toplama (8 MB).
 
@@ -45,7 +45,7 @@ Hepsi release, reklam engelleyici açık. "Önce" = 0.1.1 ve aynı bayraklarla d
 | Aynısı, 58. sn | 247 MB | 816 MB |
 | Aynısı, 69. sn (video 3581 karede 0 düşürdü) | **251 MB** | 797 MB |
 
-- Bunu yapan `aero_core::sleep::Release`: sayfa yüklendikten 20-30 sn sonra bütün süreçlerin dokunulmayan belleği Windows'a verilir. Yeniden yapılması için en az 3 dakika ve 100 MB artış gerekir.
+- Bunu yapan `aero_core::sleep::Release`: 0.2.1'de sayfa yüklendikten 20-30 sn sonra bütün süreçlere birden uygulanıyordu. 0.2.2'de süreç başınadır, aşağıya bak.
 - **Ayrılan bellek düşmez.** Dokunulmayan sayfalar çalışma kümesinden çıkar; Windows onları boş yer oldukça RAM'de bekletir, yer gerekince sıkıştırır ya da diske yazar. Yani diğer programlara yer açılır ama Chromium'un istediği bellek azalmış olmaz.
 - Denendi, işe yaramadı (tam boy pencere, YouTube, 50. sn; ayarsız 535 MB): SkiaGraphite kapalı 549, `--max-semi-space-size=2` 532, ağ servisi ana süreçte 536, çöp toplama 429 → 423, bellek baskısı bildirimi 423 → 421.
 
@@ -97,3 +97,34 @@ Notlar:
 | 58 sn | 256 MB | 783 MB |
 
 Ayrılan miktar düşmüyor: sayfanın yüklerken kullandığı, sonra dokunmadığı bellek Windows'a geri veriliyor, Chromium'un kendi ayırdığı küçülmüyor.
+
+## 0.2.2: "bazen 400-500'e fırlıyor"
+
+Neden: sayfa açılırken kod çalışır, resimler çözülür, video tamponu dolar; altı eklentinin her biri de kendi sürecini açar (toplam 150 MB). Bunlar 0.2.1'de sayfa açıldıktan 20-30 sn sonrasına kadar geri verilmiyordu.
+
+YouTube 1080p + kullanıcının altı eklentisi, 2560 piksel genişlik, tek pencere (çalışma kümesi / ayrılan, MB):
+
+| Açılıştan sonra | 0.2.1 kuralı | 0.2.2 |
+| --- | --- | --- |
+| 9 sn | 599 / 1364 | 507 / 1100 |
+| 16 sn | 607 / 1109 | 90 / 968 |
+| 28-33 sn | 618 / 929 | 291 / 911 |
+| 37-44 sn | 233 / 856 | 268 / 840 (ara derleme) |
+
+- **Geri verme artık süreç başına** (`aero_core::sleep::Release`, 5 sn'de bir `aero_engine::memory::keep_small`). Son 5 sn'de işlemciyi %3'ten az kullanan süreç ilk 5 sn'den sonra, çalışan süreç 10 sn'den sonra; ikisi de sonra en az 20 sn arayla ve 10 / 60 MB büyüdükçe. Video 2142 karede 0 düşürdü.
+- Kararlı durumdaki değer aynı kaldı (270-290 MB). Değişen, tepenin süresi: yaklaşık 30 sn yerine 10-15 sn. Sürekli kaydırıp video değiştirirken toplam yine 300-560 MB arasında gezer.
+- **`SkiaGraphite` kapalı:** ayrılan bellek yaklaşık 300 MB az (1071 ve 1133 → 776 ve 705; uzun kullanımda 1460-1500 → 1215). Çalışma kümesi aynı. Kaydırmada kareler arası orta süre iki durumda 5,6 ms, p99 50-61 ve 67-78 ms, düşen kare 0 ve 10'a karşı 1 ve 3. 0.2.1'de yalnızca çalışma kümesine bakıldığı için "işe yaramadı" denmişti.
+- **Geri tuşu:** çıkılan son sayfa 2 dakika saklanır (`BackForwardCacheSize`, `BackForwardCacheTimeToLiveControl`). Yerel sayfada geri dönüş 74 → 19 ms. Bedeli saklanan sayfanın ayrılan belleği; çalışma kümesi 5 sn sonra birkaç MB. Ömrün gerçekten dolduğu 8 sn'lik denemeyle görüldü.
+- `--optimize-for-size` yeniden ölçüldü: 25 sn'de fark yok, uzun kullanımda sayfanın süreci 336 / 343 yerine 361 / 359 MB. Bırakıldı.
+- Etkisi olmadı: `--force-gpu-mem-available-mb=160` ve `256`, `--num-raster-threads=2`, `--disable-spare-renderer` olmadan gezinme (101 → 92 ms, ölçüm oynaması içinde; CEF bir süreci zaten hazır tutuyor).
+- Açılış, boş yeni sekme, orta değer: 0.2.1 517 ms, 0.2.2 477 ms (aynı profil, arka arkaya).
+
+0.2.2'nin öbür ölçümleri (çalışma kümesi; tek tur):
+
+| Senaryo | 0.2.0 | 0.2.2 |
+| --- | --- | --- |
+| Boş yeni sekme | 76,8 MB (40. sn) | 32 MB (21. sn; 5. sn'de 82) |
+| 5 site senaryosu, 30 / 60 / 90 / 120. sn | 431 / 387 / 344 / 316 (26 / 52 / 78 / 104. sn) | 59 / 36 / 78 / 67 MB |
+
+- Bu senaryoda sayfalara kimse dokunmaz, yani en iyi durumdur: duran sayfaların belleği geri verilmiştir, dokununca bir kısmı döner.
+- Yan etkisi: toplam artık 300 MB bütçesini az aşar, bu yüzden sekmeler bütçeden değil çoğunlukla 10 dakikalık süreden uyur. O zamana kadar ayrılan bellekleri durur.

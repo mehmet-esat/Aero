@@ -1,5 +1,5 @@
 use aero_core::ids::TabId;
-use aero_core::sleep::{Release, SleepPolicy, TabActivity, tabs_to_sleep};
+use aero_core::sleep::{Look, Release, SleepPolicy, TabActivity, tabs_to_sleep};
 use std::time::{Duration, Instant};
 
 const MIB: u64 = 1024 * 1024;
@@ -67,21 +67,41 @@ fn switched_off_limits_never_select() {
     assert!(tabs_to_sleep(&[tab(1, 90_000, n)], n, 9000 * MIB, &off).is_empty());
 }
 
+/// Looks at one process every five seconds: (memory in MiB, share of a processor in %).
+fn releases(looks: &[(u64, u32)]) -> Vec<usize> {
+    let (start, mut r, mut cpu) = (Instant::now(), Release::default(), Duration::ZERO);
+    let mut out = Vec::new();
+    for (i, &(mib, share)) in looks.iter().enumerate() {
+        cpu += Duration::from_millis(50) * share;
+        let look = Look { pid: 7, started: 1, cpu, bytes: mib * MIB };
+        if !r.due(start + Duration::from_secs(5) * i as u32, &[look]).is_empty() {
+            out.push(i);
+        }
+    }
+    out
+}
+
 #[test]
-fn memory_is_released_once_a_page_has_settled() {
-    let start = Instant::now();
-    let at = |s| start + Duration::from_secs(s);
-    let mut r = Release::default();
-    assert!(!r.due(at(0), 430 * MIB), "no page yet");
-    r.page_loaded(at(5));
-    assert!(!r.due(at(15), 430 * MIB), "still starting");
-    assert!(r.due(at(30), 430 * MIB));
-    // Not again and again: only after three minutes, and only if it has grown.
-    assert!(!r.due(at(40), 200 * MIB));
-    assert!(!r.due(at(100), 400 * MIB));
-    assert!(!r.due(at(300), 280 * MIB));
-    assert!(r.due(at(310), 320 * MIB));
-    let mut small = Release::default();
-    small.page_loaded(at(0));
-    assert!(!small.due(at(60), 120 * MIB));
+fn resting_processes_give_memory_back_soon() {
+    // At the first rest, then only once it has grown again, and not at once.
+    assert_eq!(releases(&[(40, 50), (40, 50), (40, 0), (5, 0), (12, 0), (30, 0), (30, 0), (6, 0)]), [2, 6]);
+    assert!(releases(&[(9, 0); 9]).is_empty(), "too little to win");
+}
+
+#[test]
+fn busy_processes_give_memory_back_less_often() {
+    let mut looks = vec![(300, 80); 3];
+    looks.extend([(150, 40); 2]);
+    looks.extend([(220, 40); 3]);
+    assert_eq!(releases(&looks), [2, 6]);
+    assert!(releases(&[(55, 80); 9]).is_empty());
+}
+
+#[test]
+fn a_new_process_with_an_old_id_starts_anew() {
+    let (start, mut r) = (Instant::now(), Release::default());
+    let look = |started, s| Look { pid: 7, started, cpu: Duration::ZERO, bytes: 90 * MIB + s };
+    assert!(r.due(start, &[look(1, 0)]).is_empty());
+    assert!(r.due(start + Duration::from_secs(60), &[look(2, 0)]).is_empty());
+    assert_eq!(r.due(start + Duration::from_secs(65), &[look(2, 0)]), [7]);
 }

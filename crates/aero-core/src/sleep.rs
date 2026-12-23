@@ -1,45 +1,73 @@
 //! Which background tabs give their memory back.
 
 use crate::ids::TabId;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// Over budget, a tab left more recently than this still stays loaded, so
 /// switching back and forth does not reload pages.
 const MIN_IDLE: Duration = Duration::from_secs(60);
 
-/// A page has used what it needs for starting by then.
-const SETTLE: Duration = Duration::from_secs(20);
-/// Below this there is little to win.
-const WORTH: u64 = 150 << 20;
-/// Later releases need this much new memory, and this much time in between.
-const GROWN: u64 = 100 << 20;
-const AGAIN: Duration = Duration::from_secs(180);
+/// A process that hardly works gives back what it holds beyond this.
+const RESTING_GROWN: u64 = 10 << 20;
+/// One at work touches much of its memory all the time: only for more.
+const BUSY_GROWN: u64 = 60 << 20;
+/// Starting takes far more than running, so the first time comes early.
+const RESTING_FIRST: Duration = Duration::from_secs(5);
+const BUSY_FIRST: Duration = Duration::from_secs(10);
+const AGAIN: Duration = Duration::from_secs(20);
 
-/// When to hand untouched memory back to Windows. Starting a page takes far more
-/// than running it: a video page holds 430 MB and keeps touching under 200.
+/// One look at one process.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub pid: u32,
+    /// When it started; tells apart two processes that had the same id.
+    pub started: u64,
+    /// Processor time since then.
+    pub cpu: Duration,
+    /// Memory in use, as Task Manager counts it.
+    pub bytes: u64,
+}
+
+/// When to hand the untouched memory of a process back to Windows. A video page
+/// holds 600 MB while it starts and keeps touching about 200.
 #[derive(Default, Debug)]
-pub struct Release {
-    loaded: Option<Instant>,
-    released: Option<Instant>,
-    /// Memory at the first look after a release.
+pub struct Release(HashMap<u32, Known>);
+
+#[derive(Debug)]
+struct Known {
+    last: Look,
+    looked: Instant,
+    released: Instant,
+    /// Memory at the first look after the last release; 0 before the first one.
     floor: Option<u64>,
 }
 
 impl Release {
-    pub fn page_loaded(&mut self, now: Instant) {
-        self.loaded = Some(now);
+    /// To be asked every few seconds with all processes; answers whose memory to release.
+    pub fn due(&mut self, now: Instant, looks: &[Look]) -> Vec<u32> {
+        self.0.retain(|pid, k| looks.iter().any(|l| l.pid == *pid && l.started == k.last.started));
+        looks.iter().filter(|l| self.look(now, l)).map(|l| l.pid).collect()
     }
 
-    /// To be asked every few seconds. `true` means: release now.
-    pub fn due(&mut self, now: Instant, total: u64) -> bool {
-        let settled = self.loaded.is_some_and(|l| now.saturating_duration_since(l) >= SETTLE);
-        let floor = *self.floor.get_or_insert(total);
-        let grown = total > floor + GROWN && self.released.is_some_and(|r| now.saturating_duration_since(r) >= AGAIN);
-        if total < WORTH || !(settled || grown) {
-            return false;
+    fn look(&mut self, now: Instant, l: &Look) -> bool {
+        let first = Known { last: *l, looked: now, released: now, floor: Some(0) };
+        let k = self.0.entry(l.pid).or_insert(first);
+        let (time, cpu) = (now.saturating_duration_since(k.looked), l.cpu.saturating_sub(k.last.cpu));
+        (k.last, k.looked) = (*l, now);
+        let resting = cpu * 33 < time;
+        let grown = if resting { RESTING_GROWN } else { BUSY_GROWN };
+        let wait = match k.floor {
+            Some(0) if resting => RESTING_FIRST,
+            Some(0) => BUSY_FIRST,
+            _ => AGAIN,
+        };
+        let floor = *k.floor.get_or_insert(l.bytes.max(1));
+        let due = l.bytes > floor + grown && now.saturating_duration_since(k.released) >= wait;
+        if due {
+            (k.released, k.floor) = (now, None);
         }
-        *self = Release { loaded: None, released: Some(now), floor: None };
-        true
+        due
     }
 }
 

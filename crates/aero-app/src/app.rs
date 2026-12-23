@@ -4,6 +4,7 @@ use crate::adfilter::AdFilter;
 use crate::anim;
 use crate::downloads::{self, Downloads};
 use crate::extensions::{self, Extension, Extensions};
+use crate::frame;
 use crate::home::{self, Home};
 use crate::import;
 use crate::permissions::{self, Choice, Permissions};
@@ -19,7 +20,7 @@ use aero_core::ids::TabId;
 use aero_core::omnibox::{Resolved, resolve, search_url};
 use aero_core::permission::Permission;
 use aero_core::shortcuts::{Mods, Shortcut, shortcut, vk};
-use aero_core::sleep::{Release, TabActivity, tabs_to_sleep};
+use aero_core::sleep::{TabActivity, tabs_to_sleep};
 use aero_core::tabs::{SETTINGS_URL, TabState, Tabs};
 use aero_core::translate::google_original;
 use aero_core::zoom::{Zoom, zoom_level, zoom_step};
@@ -44,8 +45,6 @@ const MAX_SUGGESTIONS: usize = 6;
 /// name) and took off it.
 const HOME_PIN: &str = "home.pin.";
 const HOME_HIDE: &str = "home.hide.";
-/// Without any page, Aero holds more than this only by habit.
-const IDLE_BYTES: u64 = 90 * 1024 * 1024;
 const MAX_HISTORY: usize = 100;
 /// Settings key prefix; the rest of the key is the site.
 const ADBLOCK_OFF: &str = "adblock.disabled.";
@@ -96,6 +95,8 @@ impl TabView {
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Panel {
     Menu,
+    /// What is the user's own (the round button).
+    Profile,
     Personalize,
     /// Actions for one tab (right click).
     Tab(TabId),
@@ -190,7 +191,6 @@ pub struct Aero {
     shown: Option<TabId>,
     /// Memory of all of Aero's processes, as of the last look.
     pub memory: u64,
-    release: Release,
     pub find: Option<Find>,
     /// What was searched for last, offered again.
     find_text: String,
@@ -204,6 +204,8 @@ pub struct Aero {
     pub history_query: String,
     /// Two letters of the Windows user name.
     pub initials: String,
+    pub user: String,
+    pub maximized: bool,
     /// Percent per site; sites at 100 % are left out.
     zoom: HashMap<String, u32>,
     /// The tab that fills the screen.
@@ -303,6 +305,10 @@ pub enum Message {
     /// From the bookmarks panel, which stays open.
     DropBookmark(i64),
     OpenInTab(String),
+    /// One of Chromium's own pages, in a tab in front.
+    OpenOwn(&'static str),
+    Minimize,
+    Maximize,
     CancelDownload(u32),
     ShowDownload(PathBuf),
     ClearDownloads,
@@ -339,8 +345,6 @@ pub enum Message {
     Imported(String, Option<Result<Arc<import::Found>, String>>),
     Tick,
     SleepTick,
-    /// A moment after the last page was closed.
-    PagesGone,
     CloseRequested,
     FinishClose,
 }
@@ -386,7 +390,8 @@ pub fn run(
             min_size: Some(Size::new(560.0, 400.0)),
             exit_on_close_request: false,
             icon: window_icon(),
-            visible: crate::cli::Cli::from_env().test_window.is_none(),
+            // Shown once it has its frame, see `GotHwnd`.
+            visible: false,
             ..Default::default()
         })
         .run()
@@ -492,7 +497,6 @@ impl Aero {
             drag: None,
             shown: None,
             memory: 0,
-            release: Release::default(),
             find: None,
             find_text: String::new(),
             shift: false,
@@ -502,6 +506,8 @@ impl Aero {
             history: Vec::new(),
             history_query: String::new(),
             initials: initials(&std::env::var("USERNAME").unwrap_or_default()),
+            user: std::env::var("USERNAME").unwrap_or_default(),
+            maximized: false,
             zoom,
             fullscreen: None,
             before_fullscreen: None,
@@ -737,7 +743,8 @@ impl Aero {
         let x = left + theme::ADDR_LEFT;
         let avatar = if self.is_narrow() { 0.0 } else { theme::AVATAR_W };
         let puzzle = if self.shows_puzzle() { theme::PUZZLE_W } else { 0.0 };
-        let w = self.size.width - x - theme::ADDR_RIGHT - avatar - puzzle;
+        let caption = if self.settings.tab_layout == TabLayout::Left { theme::NAV_CAPTION_W } else { 0.0 };
+        let w = self.size.width - x - theme::ADDR_RIGHT - avatar - puzzle - caption;
         let h = self.suggestions.len() as f32 * theme::SUGGEST_ROW_H + 2.0 * theme::SUGGEST_PAD;
         Some((x, self.page_origin().1 + 1.0, w, h))
     }
@@ -1209,16 +1216,11 @@ impl Aero {
         self.handle(Message::ClosePanel)
     }
 
-    /// Chromium's processes keep what the last page needed. They get time to clean up first.
-    fn pages_gone(&self) -> Task<Message> {
-        match self.created.is_empty() {
-            true => Task::perform(tokio::time::sleep(Duration::from_secs(3)), |()| Message::PagesGone),
-            false => Task::none(),
-        }
-    }
-
     /// Lets tabs the user has not looked at for a while give their memory back.
     fn sleep_unused_tabs(&mut self) {
+        if self.created.is_empty() {
+            return;
+        }
         self.memory = process_tree_private_bytes(std::process::id());
         let (now, active) = (Instant::now(), self.active_id());
         let activity: Vec<TabActivity> = self
@@ -1232,12 +1234,6 @@ impl Aero {
                 sleeping: !self.created.contains(&t.id),
             })
             .collect();
-        if self.created.is_empty() {
-            if self.memory > IDLE_BYTES {
-                self.engine.release_memory();
-            }
-            return;
-        }
         for id in tabs_to_sleep(&activity, now, self.memory, &self.settings.sleep_policy()) {
             // A tab the engine finds in use goes to the back of the queue.
             if let Some(v) = self.views.get_mut(&id) {
@@ -1410,14 +1406,16 @@ impl Aero {
             Message::GotHwnd(h) => {
                 self.hwnd = Some(h);
                 allow_child_views(h);
+                frame::install(h);
                 if let Some(at) = crate::cli::Cli::from_env().test_window {
                     test_window(h, at);
                 }
+                let show = self.window.map_or_else(Task::none, |id| window::set_mode(id, window::Mode::Windowed));
                 let live = self.tabs.iter().filter(|t| t.state == TabState::Live && Some(t.id) != self.active_id());
                 for t in live.cloned().collect::<Vec<_>>() {
                     self.ensure_view(t.id, &t.url);
                 }
-                return self.show_active();
+                return Task::batch([show, self.show_active()]);
             }
             Message::Scale(s) => {
                 self.scale = s;
@@ -1425,6 +1423,7 @@ impl Aero {
             }
             Message::Resized(s) => {
                 self.size = s;
+                self.maximized = self.hwnd.is_some_and(frame::is_maximized);
                 self.sync_views();
             }
             Message::Engine(ev) => return self.on_engine(ev),
@@ -1767,6 +1766,12 @@ impl Aero {
                 self.panel = None;
                 return self.open_tab(Some(url), false);
             }
+            Message::OpenOwn(url) => {
+                self.panel = None;
+                return self.open_tab(Some(url.to_string()), true);
+            }
+            Message::Minimize => return self.window.map_or_else(Task::none, |id| window::minimize(id, true)),
+            Message::Maximize => return self.window.map_or_else(Task::none, window::toggle_maximize),
             Message::CancelDownload(id) => self.engine.cancel_download(id),
             Message::ShowDownload(path) => downloads::show_in_folder(&path),
             Message::ClearDownloads => self.downloads.clear_finished(),
@@ -1912,11 +1917,8 @@ impl Aero {
             Message::Tick => {
                 self.clock = clock_text();
                 self.date = date_text();
-                if !self.created.is_empty() {
+                if self.panel == Some(Panel::Menu) {
                     self.memory = process_tree_private_bytes(std::process::id());
-                    if self.release.due(Instant::now(), self.memory) {
-                        self.engine.release_memory();
-                    }
                 }
             }
             Message::SleepTick => {
@@ -1949,8 +1951,6 @@ impl Aero {
                 return self.handle(Message::CloseRequested);
             }
             Message::UpdateLoaded(Err(e)) => self.update = UpdateState::Failed(e),
-            Message::PagesGone if self.created.is_empty() => self.engine.release_memory(),
-            Message::PagesGone => {}
             Message::CloseRequested => {
                 if self.downloads.running() > 0 && !self.closing {
                     self.panel = Some(Panel::Quit);
@@ -2095,7 +2095,6 @@ impl Aero {
                     v.blocked = 0;
                     v.progress = 0.0;
                 } else {
-                    self.release.page_loaded(Instant::now());
                     self.record_visit(tab);
                 }
             }
@@ -2180,8 +2179,7 @@ impl Aero {
             EngineEvent::Closed { tab } => {
                 let known = self.created.remove(&tab);
                 if known && !self.closing {
-                    let gone = self.pages_gone();
-                    return Task::batch([self.remove_tab(tab), gone]);
+                    return self.remove_tab(tab);
                 }
                 return self.finish_if_closed();
             }

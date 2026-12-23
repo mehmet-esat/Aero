@@ -101,14 +101,19 @@ wrap_app! {
                 Some(&CefString::from("renderer-process-limit")),
                 Some(&CefString::from("4")),
             );
-            // Pages left in a tab stayed loaded for the back button: 200 MB after five sites.
-            add_to_switch(cl, "disable-features", "BackForwardCache", ',');
+            // The page just left stays loaded for two minutes, so that going back is
+            // instant. Chromium keeps six for ten minutes: 200 MB after five sites.
+            let back = "BackForwardCacheSize:cache_size/1/foreground_cache_size/1,\
+                        BackForwardCacheTimeToLiveControl:time_to_live_seconds/120";
+            add_to_switch(cl, "enable-features", back, ',');
+            // The new way of drawing asks for 300 MB more and is no smoother here.
+            add_to_switch(cl, "disable-features", "SkiaGraphite", ',');
             // A playing video keeps up to 150 MB of itself otherwise. This is half a minute
             // of 4K; what Chromium itself uses on small devices.
             for (name, mb) in [("mse-video-buffer-size-limit-mb", "30"), ("mse-audio-buffer-size-limit-mb", "4")] {
                 cl.append_switch_with_value(Some(&CefString::from(name)), Some(&CefString::from(mb)));
             }
-            // About 100 MB less on YouTube for 6 % slower scripts.
+            // 20 to 100 MB less on YouTube for 6 % slower scripts.
             add_to_switch(cl, "js-flags", "--optimize-for-size", ' ');
         }
 
@@ -251,6 +256,7 @@ pub fn init(
     }
     let shared = Arc::new(Shared::new(tx, context.flatten()));
     crate::rules::serve(shared.clone());
+    crate::memory::keep_small();
     Ok((CefEngine { shared }, rx))
 }
 
@@ -638,11 +644,6 @@ impl Engine for CefEngine {
     fn sleep_tab(&self, tab: TabId) {
         let shared = self.shared.clone();
         self.with_browser(tab, move |b| sleep_if_unused(shared, tab, b));
-    }
-
-    fn release_memory(&self) {
-        // Not on a thread that draws or answers.
-        std::thread::spawn(|| crate::memory::release_process_tree(std::process::id()));
     }
 
     fn find(&self, tab: TabId, text: &str, forward: bool, next: bool) {

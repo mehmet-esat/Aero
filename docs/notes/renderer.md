@@ -29,3 +29,13 @@ Bütün parçalar kendi karesini kendisi ister (`request_redraw_at`), uygulama d
 - `button`: durumlar arasında renk geçişi. `appear`: belirme ve küçük kayma. `glide`: sekmelerin yerine kayması. `smooth`: tekerlek adımını harekete çevirme. `Loading`: yükleme çizgisi.
 - Menü açılırken `Message::PanelAt` her karede menünün yerini bildirir, sayfanın penceresinde o kadar boşluk açılır (`Aero::shape`). Sayfa bu yüzden artık gizlenmiyor.
 - Sayfalar arası geçiş (`aero-engine/src/runtime.rs`, `apply_visible`): gizlenmiş sayfanın penceresi ilk anda beyazdır. Bu yüzden yeni sayfa 60 ms (sekme kapanıyorsa 130 ms) çizdikten sonra gösterilir, eskisi o zamana kadar yerinde kalır. Seri ekran görüntüsüyle denendi.
+
+## Pencere çerçevesi (`aero-app/src/frame.rs`)
+
+Windows'un başlık çubuğu yok, sekmeler en üstte. winit'e göre pencere hâlâ çerçeveli (`decorations: true`); gölge, kenardan boyutlandırma, yaslama ve büyütme düğmesindeki düzen listesi böyle kalıyor.
+
+- `WM_NCCALCSIZE` üst çerçeveyi kaldırır; büyütülmüş pencere ekranın dışına taştığı kadar içeri alınır.
+- `WM_NCHITTEST` neyin ne olduğunu söyler: üst kenar boyutlandırır, sekmelerin yanındaki boşluk ve logo taşır, büyütme düğmesi `HTMAXBUTTON`'dır. Yerler çizerken kaydedilir (`anim::part`).
+- `HTMAXBUTTON` üstündeki fare iletileri pencereye gelmez, elle iletilir.
+- Pencere görünmeden açılır, çerçeve kurulunca gösterilir; yoksa eski başlık bir an görünür. `window::set_mode` ile gösterilmeli: Win32 ile gösterilirse winit pencereyi gizli sanır ve büyütünce saklar.
+- Boş görünen ad kutularının nedeni: iced ipucu penceresine sonsuz kırpma alanı veriyor, ölçekle çarpılınca NaN olup sıfıra dönüyordu (`region.rs`, `end`).

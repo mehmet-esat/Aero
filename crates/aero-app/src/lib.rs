@@ -8,6 +8,7 @@ mod app;
 mod cli;
 mod downloads;
 mod extensions;
+mod frame;
 mod import;
 mod home;
 mod icons;

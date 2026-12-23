@@ -82,7 +82,30 @@ fn read_list(dir: &Path) -> Value {
 pub fn folders(profile: &Path) -> Vec<PathBuf> {
     let all = Extensions::load(profile).list;
     // The folders are handed over in one line, separated by commas.
-    all.into_iter().filter(|e| e.on).map(|e| e.folder).filter(|f| !f.to_string_lossy().contains(',')).collect()
+    let folders: Vec<PathBuf> =
+        all.into_iter().filter(|e| e.on).map(|e| e.folder).filter(|f| !f.to_string_lossy().contains(',')).collect();
+    // Those added before 0.2.2 still have it.
+    for f in &folders {
+        if let Ok(mut m) = read_manifest(f)
+            && fix_addresses(&mut m)
+        {
+            let _ = write_manifest(f, &m);
+        }
+    }
+    folders
+}
+
+/// Some extensions ask for an address that changes with every start for the
+/// pictures they put into pages. CEF does not find the file behind such an
+/// address, and the page shows a broken picture; so they get the fixed one.
+fn fix_addresses(manifest: &mut Value) -> bool {
+    // `[..]` would add an empty entry where there is none.
+    let shared = manifest.get_mut("web_accessible_resources").and_then(Value::as_array_mut).into_iter().flatten();
+    shared.filter_map(|r| r.as_object_mut()?.remove("use_dynamic_url")).count() > 0
+}
+
+fn write_manifest(folder: &Path, manifest: &Value) -> Result<(), String> {
+    std::fs::write(folder.join("manifest.json"), manifest.to_string()).map_err(|e| format!("manifest.json yazılamadı: {e}"))
 }
 
 /// Deletes what removed extensions and old versions left behind. Only once
@@ -387,7 +410,8 @@ fn set_key(folder: &Path, key: &[u8]) -> Result<(), String> {
     // Chromium refuses a folder with these; they are the store's.
     all.remove("update_url");
     let _ = std::fs::remove_dir_all(folder.join("_metadata"));
-    std::fs::write(folder.join("manifest.json"), manifest.to_string()).map_err(|e| format!("manifest.json yazılamadı: {e}"))
+    fix_addresses(&mut manifest);
+    write_manifest(folder, &manifest)
 }
 
 /// Reads an unpacked extension.
@@ -729,6 +753,27 @@ mod tests {
         for cut in [0, 3, 11, 20, 400] {
             assert!(check_crx(&CRX[..cut], ID).is_none(), "{cut}");
         }
+    }
+
+    #[test]
+    fn pictures_in_pages_get_a_fixed_address() {
+        let p = profile("address");
+        let new = unpack(CRX, ID, &staging(&p, ID).unwrap()).unwrap();
+        let mut all = Extensions::load(&p);
+        all.add(new).unwrap();
+        // As one added by an older Aero.
+        let folder = all.get(ID).unwrap().folder.clone();
+        let mut m = read_manifest(&folder).unwrap();
+        m["web_accessible_resources"] =
+            json!([{ "matches": ["<all_urls>"], "resources": ["a.svg"], "use_dynamic_url": true }]);
+        write_manifest(&folder, &m).unwrap();
+
+        assert!(!fix_addresses(&mut json!({ "name": "x" })) && !m.is_null());
+        assert_eq!(folders(&p), std::slice::from_ref(&folder));
+        let after = read_manifest(&folder).unwrap();
+        assert_eq!(after["web_accessible_resources"], json!([{ "matches": ["<all_urls>"], "resources": ["a.svg"] }]));
+        assert_eq!(after["key"], m["key"]);
+        std::fs::remove_dir_all(p).unwrap();
     }
 
     #[test]

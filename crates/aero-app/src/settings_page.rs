@@ -12,9 +12,9 @@ use iced::widget::{column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
 /// Chromium's own page for them.
-const PASSWORDS_URL: &str = "chrome://password-manager/passwords";
+pub const PASSWORDS_URL: &str = "chrome://password-manager/passwords";
 /// Chromium's own: with a time range, and it knows all that sites can store.
-const CLEAR_URL: &str = "chrome://settings/clearBrowserData";
+pub const CLEAR_URL: &str = "chrome://settings/clearBrowserData";
 
 pub fn view(s: &Aero) -> El<'_> {
     let st = &s.settings;
