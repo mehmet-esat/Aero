@@ -22,3 +22,6 @@ Chromium'un güvenlik yamaları yalnızca CEF yükseltilince gelir. Bu yüzden a
 6. `.\scripts\measure.ps1 -ProfileDir <boş klasör>` → `memory.md`'ye yaz; hedef 5 site ≤ 300 MB. `.\scripts\startup.ps1` açılış süresini ölçer (hedef < 1 sn).
 7. Elle bak: YouTube, tam ekran, indirme, kamera izni, Google girişi, sekme uyutma.
 8. `.\scripts\package.ps1`, commit, `git tag v<sürüm>`.
+9. Güncelleme için `dist\Aero-Setup-<sürüm>.exe` ve `dist\latest.json` birlikte yayımlanır. Adres `crates/aero-app/src/update.rs` → `RELEASES`; orası henüz açılmadı. Aero günde bir bakar, dosyanın SHA-256'sını `latest.json` ile karşılaştırır. `package.ps1`'den sonra kurucuya dokunulursa `latest.json` yeniden üretilmeli.
+
+Kullanıcı bilgisayarı kullanırken: ölçüm betiklerine `-ExtraArgs '--test-window','x,y'` ver; pencere orada açılır ve odağı almaz.

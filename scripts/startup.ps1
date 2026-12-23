@@ -1,6 +1,7 @@
 # Times how long Aero takes from start to the first drawn window: startup.ps1 -ProfileDir <dir> [-Runs 5] [-Exe path]
+# -ExtraArgs '--test-window','x,y' opens it there and never takes the focus.
 # The first run after a restart of Windows is the cold one; later runs find the files in memory.
-param([Parameter(Mandatory)][string]$ProfileDir, [int]$Runs = 5, [string]$Exe = "$PSScriptRoot\..\target\release\aero.exe")
+param([Parameter(Mandatory)][string]$ProfileDir, [int]$Runs = 5, [string[]]$ExtraArgs = @(), [string]$Exe = "$PSScriptRoot\..\target\release\aero.exe")
 . "$PSScriptRoot\aero-window.ps1"
 Add-Type -ReferencedAssemblies System.Drawing @'
 using System; using System.Text; using System.Drawing; using System.Diagnostics; using System.Runtime.InteropServices;
@@ -40,7 +41,7 @@ public class Startup {
 '@
 for ($i = 1; $i -le $Runs; $i++) {
   $t = Get-Date
-  $p = Start-Process $Exe -ArgumentList '--profile', $ProfileDir -PassThru -RedirectStandardError "$ProfileDir.log"
+  $p = Start-Process $Exe -ArgumentList (@('--profile', $ProfileDir) + $ExtraArgs) -PassThru -RedirectStandardError "$ProfileDir.log"
   "run ${i}: " + [Startup]::Run($p, $t)
   Start-Sleep -Milliseconds 700
   [AeroWindow]::Close($p.Id) | Out-Null

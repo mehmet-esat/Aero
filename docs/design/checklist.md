@@ -16,7 +16,9 @@ Durumlar: ✓ tasarımla aynı · ≈ bilerek farklı (nedeni yanında) · – y
 | Adres önerileri | ≈ | Tasarımda yoktu; aynı renk ve köşelerle eklendi. |
 | Sayfada bul, izin sorusu çubukları | ≈ | Tasarımda yoktu. |
 | Menü, Yer imleri, Geçmiş, İndirilenler | ✓ | Kısayollar menüde yazıyor; geçmişte arama var. |
-| Kişiselleştir | ✓ | Üç arka plan, saat, ayrıca sekme çubuğunun yeri. |
+| Kişiselleştir | ✓ | On beş arka plan ya da kendi resmin, renk teması, saat, ayrıca sekme çubuğunun yeri. |
+| Gizli pencere | ≈ | Tasarımda yoktu. Baş harfler yerine şapka ve gözlük simgesi, arama alanının altında açıklama. |
+| Eklentiler (yapboz düğmesi, kurma onayı) | ≈ | Tasarımda yoktu; menüyle aynı panel. |
 | Gizlilik (kalkan) | ✓ | Sitede engellemeyi açıp kapatır. |
 | Ayarlar | ≈ | Tasarımda küçük paneldi; seçenek çok olduğu için tam sayfa. |
 | Sayfa açılamadı, sayfa çöktü | ≈ | Tasarımda yoktu. |

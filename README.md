@@ -2,7 +2,7 @@
 
 A web browser for Windows 11 that aims to use little memory. The engine is Chromium, through CEF. The interface is written in Rust with iced and drawn without a web page of its own. The interface is in Turkish.
 
-**Status:** version 0.2.0 is in development. Some features below are newer than the last installer.
+**Status:** version 0.2.0.
 
 ## Features
 
@@ -13,28 +13,32 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | Tabs | On top or on the left, restored at the next start |
 | Home page | A clock, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves and are deleted with the history |
 | Translation | Google by default, or in place with Gemini or DeepL and your own key |
-| Passwords | Saving and filling in, through Chromium's password manager |
+| Passwords | Saving, filling in, and a page to view and delete saved ones, through Chromium's password manager |
+| Extensions | Chrome extensions from the Chrome Web Store or from a folder. The package signature is checked and the requested permissions are listed in Turkish before anything is installed |
+| Private window | A second window whose cookies, cache and history stay in memory and disappear when it closes. Downloads and bookmarks are kept |
+| Import | Bookmarks and history from Chrome, Edge, Brave and Vivaldi |
 | Everyday tools | Bookmarks, history, downloads, find in page, zoom, printing, site permissions, full screen, developer tools |
 | Security | Pages run in Chromium's sandbox. Translation keys are encrypted for your Windows account |
 
 ## Measurements
 
-Version 0.1.0 with the sandbox on. Memory is the sum of the private working sets of all processes, the value Task Manager shows.
+Version 0.2.0 with the sandbox on. Memory is the sum of the private working sets of all processes, the value Task Manager shows.
 
 | Scenario | Result |
 | --- | --- |
-| Empty new tab | 67 MB |
-| Five sites, after 130 seconds | 226 MB |
-| Start to a drawn window, files already cached by Windows | about 0.3 seconds |
+| Empty new tab | 77 MB |
+| Five sites, after 130 seconds | 231 MB |
+| Start to a drawn window, files already cached by Windows | 0.3 to 0.5 seconds |
 
-With five sites the total starts at about 425 MB and falls as tabs go to sleep. The first start after a reboot has not been measured. The method and all results are in [docs/notes/memory.md](docs/notes/memory.md).
+With five sites the total starts at about 430 MB and falls as tabs go to sleep. The first start after a reboot has not been measured. The method and all results are in [docs/notes/memory.md](docs/notes/memory.md).
 
 ## Known limitations
 
 - **No H.264 or AAC.** The ready-made CEF build leaves out these licensed formats. YouTube works; sites that offer only H.264 do not play.
 - **No DRM.** Protected services such as Netflix and Spotify do not work.
-- **No extensions yet.** Support is being built.
-- **No sync and no automatic updates.**
+- **Extensions are partly supported.** Installing or removing one needs a restart. The `activeTab` permission does not work, and extensions are off in private windows.
+- **No update server yet.** Aero can check for, verify and install a new version, but no release has been published at the address it reads.
+- **No sync.**
 - The installer is not signed.
 
 ## Requirements for building
@@ -80,6 +84,7 @@ The home page, the settings and sleeping tabs are drawn by the application, so t
 | Keys | Action |
 | --- | --- |
 | `Ctrl` + `T`, `W`, `Shift` + `T` | New tab, close tab, reopen closed tab |
+| `Ctrl` + `Shift` + `N` | Private window |
 | `Ctrl` + `Tab`, `Ctrl` + `1` to `9` | Switch tabs |
 | `Ctrl` + `L` | Address bar |
 | `Ctrl` + `F`, `F3` | Find in page |

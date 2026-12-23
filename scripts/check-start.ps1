@@ -2,11 +2,11 @@
 # page, and checks that pages get a process and that the window closes, also right after start.
 # check-start.ps1 -ProfileDir <new dir> [-Exe path] [-Url https://example.com]
 param([Parameter(Mandatory)][string]$ProfileDir, [string]$Exe = "$PSScriptRoot\..\target\release\aero.exe",
-  [string]$Url = 'https://example.com', [int[]]$Waits = @(0, 200, 1000, 2500))
+  [string]$Url = 'https://example.com', [int[]]$Waits = @(0, 200, 1000, 2500), [string[]]$ExtraArgs = @())
 . "$PSScriptRoot\aero-window.ps1"
 $bad = 0
 foreach ($page in '', $Url) { foreach ($w in $Waits) {
-  $list = @('--profile', $ProfileDir); if ($page) { $list += $page }
+  $list = @('--profile', $ProfileDir) + $ExtraArgs; if ($page) { $list += $page }
   $p = Start-Process $Exe -ArgumentList $list -PassThru -WindowStyle Minimized -RedirectStandardError "$ProfileDir.log"
   $null = $p.Handle
   for ($i = 0; $i -lt 500 -and -not $p.HasExited -and [AeroWindow]::Find($p.Id) -eq 0; $i++) { Start-Sleep -Milliseconds 10 }
