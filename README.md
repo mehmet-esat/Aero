@@ -2,7 +2,7 @@
 
 A web browser for Windows 11 that aims to use little memory. The engine is Chromium, through CEF. The interface is written in Rust with iced and drawn without a web page of its own. The interface is in Turkish.
 
-**Status:** version 0.2.4.
+**Status:** version 0.3.0.
 
 ## Features
 

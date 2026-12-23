@@ -142,3 +142,5 @@ Menüdeki "Bellek" satırı bir panel açar (`Panel::Memory`). Panel açıkken 2
 - Hangi sürecin hangi sekmeye ait olduğunu sayfanın kendisi söyler: `page_use.rs` her çerçeveye sorar, yanıtla birlikte süreç numarası gelir. CEF'te bunun için hazır bir çağrı yok.
 - Bir süreci birden çok sekme kullanıyorsa bellek aralarında bölünür (`memory::split`), yoksa toplam gerçek toplamı aşardı. Eklenti süreçleri komut satırındaki `--extension-process` ile ayrılır. Kalan (kabuk, GPU, ağ) "Aero'nun kendisi" satırındadır. Satırların toplamı üstteki toplamı verir.
 - "Uyut" kullanıcının açık isteğidir, bu yüzden bekleme süresine bakılmaz. Görüşme, indirme, yazılmış metin ya da ses varsa sekme yine uyumaz ve nedeni satırında yazar (`Busy`).
+
+0.3.0'ın YouTube ölçümü (1080p, altı eklenti, ikinci ekranda, tek tur; çalışma kümesi / ayrılan, MB): 33 sn 206 / 1070, 48 sn 272 / 1049. Video sekmesi elle öne alındı (yukarıdaki uyarıya bkz.). Yeni özellikler kararlı değeri artırmadı.
