@@ -53,7 +53,7 @@ pub fn run_subprocess_if_needed(sandbox: &Sandbox) -> Option<i32> {
     if !is_sub {
         return None;
     }
-    let mut app = AeroApp::new(Arc::default(), Arc::default());
+    let mut app = AeroApp::new(Arc::default(), Arc::default(), String::new());
     Some(execute_process(Some(&main_args), Some(&mut app), sandbox.0))
 }
 
@@ -61,6 +61,8 @@ wrap_app! {
     struct AeroApp {
         ready: Arc<Mutex<Option<Sender<()>>>>,
         events: Arc<Mutex<Option<Sender<EngineEvent>>>>,
+        // Folders of the extensions to load, separated by commas.
+        extensions: String,
     }
 
     impl App {
@@ -72,10 +74,15 @@ wrap_app! {
             let Some(cl) = command_line else { return };
             // Keeps Chromium from creating its own spare renderer ahead of time.
             cl.append_switch(Some(&CefString::from("disable-spare-renderer")));
-            // Without the first, Chromium installs what other programs registered for
-            // Chrome (HKCU\Software\Google\Chrome\Extensions). The second leaves out
+            // Without one of these two, Chromium installs what other programs registered
+            // for Chrome (HKCU\Software\Google\Chrome\Extensions). The last leaves out
             // "Gemini in Chrome", which CEF carries along. The PDF viewer stays.
-            cl.append_switch(Some(&CefString::from("disable-extensions")));
+            if self.extensions.is_empty() {
+                cl.append_switch(Some(&CefString::from("disable-extensions")));
+            } else {
+                let only = CefString::from("disable-extensions-except");
+                cl.append_switch_with_value(Some(&only), Some(&CefString::from(self.extensions.as_str())));
+            }
             cl.append_switch(Some(&CefString::from("disable-component-extensions-with-background-pages")));
             // From the fifth on, tabs of the same site share a process; different
             // sites never do. Saves about 14 % with eight tabs (docs/notes/memory.md).
@@ -126,6 +133,10 @@ wrap_browser_process_handler! {
             }
         }
 
+        fn default_client(&self) -> Option<Client> {
+            Some(crate::stray::client(self.events.clone()))
+        }
+
         /// Another `aero.exe` was started with this profile. It hands over its
         /// command line and ends.
         fn on_already_running_app_relaunch(
@@ -166,8 +177,13 @@ impl From<String> for InitError {
 }
 
 /// Initializes CEF with its profile under `profile_dir` and waits until it is
-/// ready to create browsers.
-pub fn init(profile_dir: &Path, sandbox: &Sandbox) -> Result<(CefEngine, Receiver<EngineEvent>), InitError> {
+/// ready to create browsers. `extensions` are folders of unpacked extensions;
+/// Chromium takes them only at the start.
+pub fn init(
+    profile_dir: &Path,
+    extensions: &[PathBuf],
+    sandbox: &Sandbox,
+) -> Result<(CefEngine, Receiver<EngineEvent>), InitError> {
     let (main_args, _) = main_args();
     let root = profile_dir.join("cef");
     std::fs::create_dir_all(&root).map_err(|e| format!("profile dir: {e}"))?;
@@ -185,7 +201,8 @@ pub fn init(profile_dir: &Path, sandbox: &Sandbox) -> Result<(CefEngine, Receive
 
     let (ready_tx, ready_rx) = mpsc::channel();
     let (tx, rx) = mpsc::channel();
-    let mut app = AeroApp::new(Arc::new(Mutex::new(Some(ready_tx))), Arc::new(Mutex::new(Some(tx.clone()))));
+    let extensions = extensions.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join(",");
+    let mut app = AeroApp::new(Arc::new(Mutex::new(Some(ready_tx))), Arc::new(Mutex::new(Some(tx.clone()))), extensions);
     let settings = Settings {
         no_sandbox: 0,
         multi_threaded_message_loop: 1,
@@ -234,6 +251,47 @@ pub(crate) fn whiten(browser: &Browser) {
         if let Some(window) = view.window() {
             window.set_background_color(0xFFFF_FFFF);
         }
+    }
+}
+
+wrap_dev_tools_message_observer! {
+    // Opens a page once Chromium has answered a call.
+    struct OpenAfter {
+        url: String,
+        // The call, and what keeps this observer registered.
+        waits: Arc<Mutex<(i32, Option<Registration>)>>,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self,
+            browser: Option<&mut Browser>,
+            message_id: i32,
+            _success: i32,
+            _result: Option<&[u8]>,
+        ) {
+            let mine = self.waits.lock().ok().filter(|w| w.0 == message_id).and_then(|mut w| w.1.take());
+            if let (Some(registration), Some(frame)) = (mine, browser.and_then(|b| b.main_frame())) {
+                frame.load_url(Some(&CefString::from(self.url.as_str())));
+                // Not from within its own call.
+                crate::ui_task::post_ui(move || drop(registration));
+            }
+        }
+    }
+}
+
+/// Opens `url` and has `script` run in every page of this browser before the
+/// page's own scripts.
+pub(crate) fn open_with_script(browser: &Browser, url: String, script: &str) {
+    let (Some(host), Some(params)) = (browser.host(), dictionary_value_create()) else { return };
+    let waits = Arc::new(Mutex::new((0, None)));
+    let registration = host.add_dev_tools_message_observer(Some(&mut OpenAfter::new(url, waits.clone())));
+    host.execute_dev_tools_method(0, Some(&CefString::from("Page.enable")), None);
+    params.set_string(Some(&CefString::from("source")), Some(&CefString::from(script)));
+    let add = CefString::from("Page.addScriptToEvaluateOnNewDocument");
+    let id = host.execute_dev_tools_method(0, Some(&add), Some(&mut params.clone()));
+    if let Ok(mut w) = waits.lock() {
+        *w = (id, registration);
     }
 }
 
@@ -417,6 +475,16 @@ impl Engine for CefEngine {
         self.create(tab, Placement::Child { parent: parent_hwnd, rect }, url);
     }
 
+    fn open_extension_popup(&self, tab: TabId, parent_hwnd: isize, rect: PhysRect, url: &str, page: &str) {
+        // What Rust escapes in a string, it writes the way JavaScript does.
+        let page = format!("{page:?}");
+        let script = include_str!("extension_popup.js").replace("PAGE", &page);
+        if let Ok(mut t) = self.shared.tabs.lock() {
+            t.pending.insert(tab, Pending { scripted: Some((url.to_string(), script)), ..Default::default() });
+        }
+        self.create(tab, Placement::Child { parent: parent_hwnd, rect }, "about:blank");
+    }
+
     fn navigate(&self, tab: TabId, url: &str) {
         let url = url.to_string();
         if self.shared.browser(tab).is_none()
@@ -589,6 +657,9 @@ impl Engine for CefEngine {
     }
 
     fn focus(&self, tab: TabId) {
+        if crate::input::NEVER_FOCUS.load(Ordering::Relaxed) {
+            return;
+        }
         // Direct `SetFocus` (not posted to CEF's thread) keeps focus changes in
         // the order the user made them.
         if let Some(h) = self.shared.hwnd(tab) {

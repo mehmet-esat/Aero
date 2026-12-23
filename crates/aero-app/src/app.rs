@@ -2,6 +2,7 @@
 
 use crate::adfilter::AdFilter;
 use crate::downloads::{self, Downloads};
+use crate::extensions::{self, Extension, Extensions};
 use crate::home::{self, Home};
 use crate::permissions::{Choice, Permissions};
 use crate::settings::{Backdrop, SearchEngine, Settings, TabLayout};
@@ -26,6 +27,7 @@ use iced::widget::operation;
 use iced::{Size, Subscription, Task, event, keyboard, mouse, window};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -98,9 +100,22 @@ pub enum Panel {
     HomeSite(String),
     /// A field to add a site to the new-tab page.
     AddSite,
+    /// The installed extensions.
+    Extensions,
+    /// Asks whether to add the extension in `Aero::offered`.
+    AddExtension,
     /// Closing would cut off downloads.
     Quit,
 }
+
+/// The popup of an extension, open below the toolbar.
+pub struct Popup {
+    pub tab: TabId,
+    size: (f32, f32),
+}
+
+/// Views from here on are popups of extensions, not tabs.
+const FIRST_POPUP: u64 = 1 << 63;
 
 /// The find bar.
 #[derive(Default)]
@@ -135,6 +150,13 @@ pub struct Aero {
     /// The address being typed for a new site on the new-tab page.
     pub site_input: String,
     pub panel: Option<Panel>,
+    pub extensions: Extensions,
+    /// Unpacked and waiting for the user's yes.
+    pub offered: Option<Extension>,
+    /// An extension is on its way from the store.
+    pub fetching: bool,
+    pub popup: Option<Popup>,
+    popups: u64,
     pub clock: String,
     pub date: String,
     closing: bool,
@@ -269,12 +291,34 @@ pub enum Message {
     CloseNotice,
     HideFullscreenHint,
     QuitAnyway,
+    /// Gets an extension from the store, by its id.
+    FetchExtension(String),
+    PickExtension,
+    ExtensionReady(Option<Result<Extension, String>>),
+    InstallExtension,
+    SwitchExtension(String, bool),
+    RemoveExtension(String),
+    /// Opens an extension's popup, or else its options.
+    UseExtension(String),
+    ExtensionOptions(String),
+    ExtensionUpdates(Vec<Extension>),
+    Restart,
     Tick,
     SleepTick,
     /// A moment after the last page was closed.
     PagesGone,
     CloseRequested,
     FinishClose,
+}
+
+/// Aero should start again once it has closed.
+pub static RESTART: AtomicBool = AtomicBool::new(false);
+
+/// Runs something slow on a thread of its own.
+fn in_background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Task<Option<T>> {
+    let (done, result) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || done.send(work()));
+    Task::perform(result, Result::ok)
 }
 
 /// Hands the engine's event receiver to the subscription stream.
@@ -341,7 +385,7 @@ impl Aero {
             tabs.open(Some(url), true);
         }
         let keep_session = open_urls.is_empty();
-        if keep_session && settings.restore_session {
+        if keep_session && (settings.restore_session || crate::cli::Cli::from_env().restart_after.is_some()) {
             restore_session(&mut tabs, store.load_session().unwrap_or_default());
         }
         for o in &open {
@@ -375,6 +419,11 @@ impl Aero {
             picture_error: None,
             site_input: String::new(),
             panel: None,
+            extensions: Extensions::load(&profile),
+            offered: None,
+            fetching: false,
+            popup: None,
+            popups: FIRST_POPUP,
             clock: clock_text(),
             date: date_text(),
             closing: false,
@@ -410,7 +459,8 @@ impl Aero {
         me.apply_theme();
         me.load_home();
         let open = window::oldest().and_then(|id| Task::done(Message::WindowOpened(id)));
-        (me, open)
+        let updates = me.update_extensions();
+        (me, Task::batch([open, updates]))
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -476,7 +526,10 @@ impl Aero {
             return (0.0, 0.0, self.size.width, self.size.height);
         }
         let (left, top) = self.page_origin();
-        let bars = self.notice.is_some() as u32 + self.find.is_some() as u32 + self.permissions.current(self.active_id()).is_some() as u32;
+        let bars = self.notice.is_some() as u32
+            + self.store_offer().is_some() as u32
+            + self.find.is_some() as u32
+            + self.permissions.current(self.active_id()).is_some() as u32;
         let top = top + bars as f32 * theme::BAR_H;
         // +1: inside the section's 1 px border.
         let x = left + 1.0;
@@ -502,6 +555,98 @@ impl Aero {
             }
             self.engine.set_visible(*id, show);
         }
+        if let (Some(p), Some((x, y, w, h))) = (&self.popup, self.popup_rect()) {
+            let r = logical_to_physical(x, y, w, h, self.scale as f64);
+            self.engine.set_bounds(p.tab, r);
+            let radius = (theme::POPUP_RADIUS * self.scale).round() as i32;
+            self.engine.set_shape(p.tab, ViewShape { w: r.w, h: r.h, radius, hole: None });
+        }
+    }
+
+    /// Where an extension's popup goes: at the right, below the toolbar.
+    fn popup_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        let (w, h) = self.popup.as_ref()?.size;
+        let (left, top) = self.page_origin();
+        let w = w.min(self.size.width - left - 2.0 * theme::POPUP_GAP);
+        let h = h.min(self.size.height - top - 2.0 * theme::POPUP_GAP);
+        Some((self.size.width - theme::PAGE_PAD - theme::POPUP_GAP - w, top + theme::POPUP_GAP, w, h))
+    }
+
+    /// The extension the store's page in front is about, if Aero lacks it.
+    pub fn store_offer(&self) -> Option<&str> {
+        let tab = self.tabs.active().filter(|t| t.state.is_web())?;
+        extensions::in_store(&tab.url).filter(|id| self.extensions.get(id).is_none())
+    }
+
+    /// The toolbar has a button for extensions.
+    pub fn shows_puzzle(&self) -> bool {
+        !self.extensions.list.is_empty()
+    }
+
+    fn close_popup(&mut self) {
+        if let Some(p) = self.popup.take() {
+            self.engine.close_tab(p.tab);
+            self.sync_views();
+        }
+    }
+
+    fn open_popup(&mut self, page: &str) {
+        let Some(hwnd) = self.hwnd else { return };
+        let url = self.tabs.active().map(|t| t.url.clone()).unwrap_or_default();
+        self.panel = None;
+        self.close_popup();
+        self.popups += 1;
+        self.popup = Some(Popup { tab: TabId(self.popups), size: theme::POPUP_START });
+        if let Some((x, y, w, h)) = self.popup_rect() {
+            let rect = logical_to_physical(x, y, w, h, self.scale as f64);
+            self.engine.open_extension_popup(TabId(self.popups), hwnd, rect, page, &url);
+        }
+        self.sync_views();
+        self.engine.focus(TabId(self.popups));
+    }
+
+    fn on_popup(&mut self, tab: TabId, ev: EngineEvent) -> Task<Message> {
+        let ours = self.popup.as_ref().is_some_and(|p| p.tab == tab);
+        match ev {
+            EngineEvent::ExtensionPopupSize { w, h, .. } if ours => {
+                if let Some(p) = &mut self.popup {
+                    p.size = (w as f32, h as f32);
+                }
+                self.sync_views();
+            }
+            EngineEvent::OpenRequested { url, .. } => {
+                self.close_popup();
+                return self.open_tab(Some(url), true);
+            }
+            EngineEvent::PermissionAsked { id, .. } => self.engine.answer_permission(id, PermissionAnswer::Dismiss),
+            EngineEvent::Crashed { .. } if ours => self.close_popup(),
+            EngineEvent::Closed { .. } => {
+                if ours {
+                    self.popup = None;
+                    self.sync_views();
+                }
+                return self.finish_if_closed();
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// Asks the store for newer versions; they work from the next start on.
+    fn update_extensions(&mut self) -> Task<Message> {
+        let old = self.extensions.due_updates();
+        if old.is_empty() {
+            return Task::none();
+        }
+        let profile = self.profile.clone();
+        in_background(move || old.iter().filter_map(|e| extensions::update(e, &profile)).collect())
+            .map(|new| Message::ExtensionUpdates(new.unwrap_or_default()))
+    }
+
+    /// After a change to the list of extensions.
+    fn extensions_changed(&mut self, done: Result<(), String>) {
+        self.notice = done.err();
+        self.sync_views();
     }
 
     /// Where the suggestion list goes, in window coordinates: below the address
@@ -513,7 +658,8 @@ impl Aero {
         let left = if self.settings.tab_layout == TabLayout::Left { theme::RAIL_W } else { 0.0 };
         let x = left + theme::ADDR_LEFT;
         let avatar = if self.is_narrow() { 0.0 } else { theme::AVATAR_W };
-        let w = self.size.width - x - theme::ADDR_RIGHT - avatar;
+        let puzzle = if self.shows_puzzle() { theme::PUZZLE_W } else { 0.0 };
+        let w = self.size.width - x - theme::ADDR_RIGHT - avatar - puzzle;
         let h = self.suggestions.len() as f32 * theme::SUGGEST_ROW_H + 2.0 * theme::SUGGEST_PAD;
         Some((x, self.page_origin().1 + 1.0, w, h))
     }
@@ -528,8 +674,13 @@ impl Aero {
     fn shape(&self, page: PhysRect) -> ViewShape {
         let px = |v: f32| (v * self.scale).round() as i32;
         let full = self.fullscreen.is_some();
-        let over = if full { self.hint_rect() } else { self.suggestions_rect() };
-        let over_radius = if full { theme::HINT_RADIUS } else { theme::SUGGEST_RADIUS };
+        let (over, over_radius) = if full {
+            (self.hint_rect(), theme::HINT_RADIUS)
+        } else if self.popup.is_some() {
+            (self.popup_rect(), theme::POPUP_RADIUS)
+        } else {
+            (self.suggestions_rect(), theme::SUGGEST_RADIUS)
+        };
         let hole = over.map(|(x, y, w, h)| {
             let r = logical_to_physical(x, y, w, h, self.scale as f64);
             (PhysRect { x: r.x - page.x, y: r.y - page.y, ..r }, px(over_radius))
@@ -566,7 +717,9 @@ impl Aero {
     /// Takes the keyboard back from the page's own window.
     fn focus_shell(&mut self) {
         self.page_focus = false;
-        if let Some(h) = self.hwnd {
+        if let Some(h) = self.hwnd
+            && !aero_engine::NEVER_FOCUS.load(std::sync::atomic::Ordering::Relaxed)
+        {
             unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(h as _) };
         }
     }
@@ -646,6 +799,7 @@ impl Aero {
         self.address = tab.url.clone();
         self.editing = false;
         self.panel = None;
+        self.close_popup();
         self.suggestion = None;
         self.suggestions.clear();
         self.session_dirty = true;
@@ -1066,7 +1220,9 @@ impl Aero {
             Shortcut::Back => return self.update(Message::Back),
             Shortcut::Forward => return self.update(Message::Forward),
             Shortcut::Escape => {
-                if self.panel.is_some() {
+                if self.popup.is_some() {
+                    self.close_popup();
+                } else if self.panel.is_some() {
                     return self.update(Message::ClosePanel);
                 } else if self.editing {
                     self.reset_address();
@@ -1247,6 +1403,7 @@ impl Aero {
             // Clicking one of our text fields does not by itself take the
             // keyboard away from the page's window.
             Message::ShellPressed => {
+                self.close_popup();
                 if self.page_focus {
                     return Task::batch([
                         operation::is_focused(ADDRESS_ID).map(Message::AddressFocused),
@@ -1289,6 +1446,7 @@ impl Aero {
                 let downloads = p == Panel::Downloads;
                 self.panel = if self.panel.as_ref() == Some(&p) { None } else { Some(p) };
                 self.picture_error = None;
+                self.close_popup();
                 if self.panel == Some(Panel::Menu) {
                     self.memory = process_tree_private_bytes(std::process::id());
                 }
@@ -1315,6 +1473,8 @@ impl Aero {
                     self.downloads.unseen = false;
                 }
                 self.panel = None;
+                self.offered = None;
+                RESTART.store(false, Ordering::Relaxed);
                 self.history = Vec::new();
                 self.sync_views();
             }
@@ -1361,11 +1521,11 @@ impl Aero {
             }
             Message::PickPicture => {
                 let profile = self.profile.clone();
-                let (done, picked) = iced::futures::channel::oneshot::channel();
-                std::thread::spawn(move || {
-                    let _ = done.send(wallpaper::choose().map(|f| wallpaper::import(&f, &profile)));
-                });
-                return Task::perform(picked, |r| Message::PicturePicked(r.ok().flatten()));
+                let kinds = "Resimler\0*.jpg;*.jpeg;*.png;*.webp;*.bmp\0";
+                return in_background(move || {
+                    wallpaper::choose("Duvar kâğıdı seç", kinds).map(|f| wallpaper::import(&f, &profile))
+                })
+                .map(|r| Message::PicturePicked(r.flatten()));
             }
             Message::PicturePicked(None) => {}
             Message::PicturePicked(Some(Err(e))) => self.picture_error = Some(e),
@@ -1512,6 +1672,75 @@ impl Aero {
                 self.panel = None;
                 return self.quit();
             }
+            Message::FetchExtension(id) if !self.fetching => {
+                self.fetching = true;
+                let profile = self.profile.clone();
+                return in_background(move || extensions::fetch(&id, &profile)).map(Message::ExtensionReady);
+            }
+            Message::FetchExtension(_) => {}
+            Message::PickExtension => {
+                let profile = self.profile.clone();
+                return in_background(move || {
+                    let file = wallpaper::choose("Eklentinin klasöründeki manifest.json dosyasını seç", "manifest.json\0manifest.json\0")?;
+                    Some(extensions::from_folder(&file, &profile))
+                })
+                .map(|r| Message::ExtensionReady(r.flatten()));
+            }
+            Message::ExtensionReady(got) => {
+                self.fetching = false;
+                match got {
+                    Some(Ok(e)) => {
+                        self.offered = Some(e);
+                        self.panel = Some(Panel::AddExtension);
+                    }
+                    Some(Err(e)) => self.notice = Some(e),
+                    None => {}
+                }
+                self.sync_views();
+            }
+            Message::InstallExtension => {
+                if let Some(e) = self.offered.take() {
+                    let done = self.extensions.add(e);
+                    self.panel = done.is_ok().then_some(Panel::Extensions);
+                    self.extensions_changed(done);
+                }
+            }
+            Message::SwitchExtension(id, on) => {
+                let done = self.extensions.switch(&id, on);
+                self.extensions_changed(done);
+            }
+            Message::RemoveExtension(id) => {
+                let done = self.extensions.remove(&id);
+                self.extensions_changed(done);
+            }
+            Message::UseExtension(id) => {
+                if let Some(e) = self.extensions.get(&id).cloned() {
+                    match &e.popup {
+                        Some(page) => self.open_popup(&e.page(page)),
+                        None => return self.handle(Message::ExtensionOptions(id)),
+                    }
+                }
+            }
+            Message::ExtensionOptions(id) => {
+                let page = self.extensions.get(&id).and_then(|e| Some(e.page(e.options.as_deref()?)));
+                if let Some(page) = page {
+                    return self.open_tab(Some(page), true);
+                }
+            }
+            Message::ExtensionUpdates(new) => {
+                for e in new {
+                    // Removed in the meantime, perhaps.
+                    if self.extensions.get(&e.id).is_some()
+                        && let Err(e) = self.extensions.add(e)
+                    {
+                        eprintln!("{e}");
+                    }
+                }
+            }
+            Message::Restart => {
+                RESTART.store(true, Ordering::Relaxed);
+                return self.handle(Message::CloseRequested);
+            }
             Message::Tick => {
                 self.clock = clock_text();
                 self.date = date_text();
@@ -1564,6 +1793,9 @@ impl Aero {
     }
 
     fn on_engine(&mut self, ev: EngineEvent) -> Task<Message> {
+        if let Some(tab) = ev.tab().filter(|t| t.0 >= FIRST_POPUP) {
+            return self.on_popup(tab, ev);
+        }
         let gone = ev.tab().is_some_and(|id| self.tabs.get(id).is_none());
         if gone && !matches!(ev, EngineEvent::Closed { .. } | EngineEvent::Slept { .. }) {
             // Reported while the tab was closing.
@@ -1695,6 +1927,7 @@ impl Aero {
             EngineEvent::Shortcut(s) => return self.on_shortcut(s),
             EngineEvent::PageFocused { tab } if Some(tab) == self.active_id() => {
                 self.page_focus = true;
+                self.close_popup();
                 if self.editing {
                     self.reset_address();
                 }
@@ -1703,6 +1936,7 @@ impl Aero {
             EngineEvent::OpenRequested { url, kind: PopupKind::Tab { foreground }, .. } if !url.starts_with("aero:") => {
                 return self.open_tab(Some(url), foreground);
             }
+            EngineEvent::ExtensionTab { url } => return self.open_tab(Some(url), true),
             EngineEvent::SearchRequested { text, .. } => {
                 return self.open_tab(Some(search_url(&text, self.settings.search.template())), true);
             }
@@ -1832,16 +2066,23 @@ fn test_window(hwnd: isize, (x, y): (i32, i32)) {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos,
-        WS_EX_NOACTIVATE,
+        CallNextHookEx, GWL_EXSTYLE, GetWindowLongPtrW, HCBT_ACTIVATE, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW,
+        SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, WH_CBT, WS_EX_NOACTIVATE,
     };
     const WM_MOUSELEAVE: u32 = 0x02A3;
     unsafe extern "system" fn filter(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
         // SAFETY: passes on what Windows gave us.
         if msg == WM_MOUSELEAVE { 0 } else { unsafe { DefSubclassProc(h, msg, w, l) } }
     }
-    // SAFETY: our own window, on its own thread; `filter` lives as long as the program.
+    /// Refuses to be activated, whoever asks.
+    unsafe extern "system" fn stay_back(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        // SAFETY: passes on what Windows gave us.
+        if code == HCBT_ACTIVATE as i32 { 1 } else { unsafe { CallNextHookEx(std::ptr::null_mut(), code, w, l) } }
+    }
+    // SAFETY: our own window, on its own thread; the functions live as long as the program.
     unsafe {
+        aero_engine::NEVER_FOCUS.store(true, std::sync::atomic::Ordering::Relaxed);
+        SetWindowsHookExW(WH_CBT, Some(stay_back), std::ptr::null_mut(), windows_sys::Win32::System::Threading::GetCurrentThreadId());
         SetWindowSubclass(hwnd as _, Some(filter), 1, 0);
         SetWindowLongPtrW(hwnd as _, GWL_EXSTYLE, GetWindowLongPtrW(hwnd as _, GWL_EXSTYLE) | WS_EX_NOACTIVATE as isize);
         SetWindowPos(hwnd as _, HWND_BOTTOM, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);

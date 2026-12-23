@@ -12,6 +12,9 @@ pub struct Cli {
     /// Test switch: the window opens at this place (`x,y`) without coming to the
     /// front, and takes clicks sent as messages. See `app::test_window`.
     pub test_window: Option<(i32, i32)>,
+    /// Aero restarts itself: wait for this process to end, then open the tabs
+    /// it had.
+    pub restart_after: Option<u32>,
     /// Addresses or files given by Windows or the user, opened as new tabs.
     pub open: Vec<String>,
 }
@@ -28,6 +31,7 @@ impl Cli {
                     let at = it.next().unwrap_or_default();
                     cli.test_window = at.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
                 }
+                "--restart-after" => cli.restart_after = it.next().and_then(|p| p.parse().ok()),
                 "--open-urls" => {
                     while let Some(u) = it.next_if(|n| !n.starts_with("--")) {
                         cli.open_urls.push(u);

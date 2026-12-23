@@ -6,6 +6,7 @@ mod adfilter;
 mod app;
 mod cli;
 mod downloads;
+mod extensions;
 mod home;
 mod icons;
 mod permissions;
@@ -50,7 +51,10 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
         return smoke::run(&profile, url, &sandbox);
     }
 
-    let (engine, events) = match aero_engine::init(&profile, &sandbox) {
+    if let Some(pid) = cli.restart_after {
+        wait_for(pid);
+    }
+    let (engine, events) = match aero_engine::init(&profile, &extensions::folders(&profile), &sandbox) {
         Ok(v) => v,
         // The running Aero opens what we were given.
         Err(aero_engine::InitError::AlreadyRunning) => return 0,
@@ -59,7 +63,11 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
             return 2;
         }
     };
+    extensions::tidy(&profile);
     let result = app::run(engine.clone(), events, profile, cli.open_urls, cli.open);
+    if app::RESTART.load(std::sync::atomic::Ordering::Relaxed) {
+        start_again(cli.profile, cli.test_window);
+    }
     if engine.live_count() == 0 {
         engine.shutdown();
     } else {
@@ -72,4 +80,34 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
         return 1;
     }
     0
+}
+
+/// Starts another Aero, which waits until this one has ended.
+fn start_again(profile: Option<std::path::PathBuf>, test_window: Option<(i32, i32)>) {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let mut next = std::process::Command::new(exe);
+    next.arg("--restart-after").arg(std::process::id().to_string());
+    if let Some(p) = profile {
+        next.arg("--profile").arg(p);
+    }
+    if let Some((x, y)) = test_window {
+        next.arg("--test-window").arg(format!("{x},{y}"));
+    }
+    if let Err(e) = next.spawn() {
+        eprintln!("Aero yeniden başlatılamadı: {e}");
+    }
+}
+
+/// Waits for a process to end, ten seconds at most.
+fn wait_for(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    // SAFETY: plain Win32 calls; the handle is closed again.
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !process.is_null() {
+            WaitForSingleObject(process, 10_000);
+            CloseHandle(process);
+        }
+    }
 }

@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct Pending {
     pub url: Option<String>,
+    /// An address, and a script to run there before the page's own.
+    pub scripted: Option<(String, String)>,
     pub bounds: Option<PhysRect>,
     pub visible: Option<bool>,
     pub focus: bool,
@@ -316,6 +318,23 @@ wrap_display_handler! {
             }
         }
 
+        /// `extension_popup.js` tells the popup's size this way. Any other page
+        /// could say the same, but the shell listens only to popups.
+        fn on_console_message(
+            &self,
+            _browser: Option<&mut Browser>,
+            _level: LogSeverity,
+            message: Option<&CefString>,
+            _source: Option<&CefString>,
+            _line: i32,
+        ) -> i32 {
+            let message = s(message);
+            let size = message.strip_prefix("aero-popup ").and_then(|m| m.split_once('x'));
+            let Some((Ok(w), Ok(h))) = size.map(|(w, h)| (w.parse(), h.parse())) else { return 0 };
+            self.shared.send(EngineEvent::ExtensionPopupSize { tab: self.tab, w, h });
+            1
+        }
+
         fn on_loading_progress_change(&self, browser: Option<&mut Browser>, progress: f64) {
             if !is_popup(browser) {
                 self.shared.send(EngineEvent::Progress { tab: self.tab, done: progress as f32 });
@@ -555,6 +574,9 @@ wrap_life_span_handler! {
             }
             if let Some(v) = pending.visible {
                 crate::runtime::apply_visible(&browser, v);
+            }
+            if let Some((url, script)) = pending.scripted {
+                crate::runtime::open_with_script(&browser, url, &script);
             }
             if let Some(url) = pending.url
                 && let Some(frame) = browser.main_frame()

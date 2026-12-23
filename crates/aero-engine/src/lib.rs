@@ -15,8 +15,10 @@ mod permission;
 mod request;
 mod rules;
 mod runtime;
+mod stray;
 mod translate;
 mod ui_task;
 
+pub use input::NEVER_FOCUS;
 pub use memory::process_tree_private_bytes;
 pub use runtime::{CHROMIUM, CefEngine, InitError, Sandbox, init, run_subprocess_if_needed};

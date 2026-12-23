@@ -66,13 +66,14 @@ pub fn accent_of(img: &DynamicImage) -> u32 {
     theme::from_hsv((i as f32 + 0.5) * 360.0 / BINS as f32, (s / weight * 0.6).clamp(0.22, 0.45), 1.0)
 }
 
-/// Windows' own "open file" window; blocks until it closes.
-pub fn choose() -> Option<PathBuf> {
+/// Windows' own "open file" window; blocks until it closes. `kinds` holds pairs
+/// of a name and its patterns, each ended by a NUL.
+pub fn choose(title: &str, kinds: &str) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OPENFILENAMEW};
     let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-    let kinds = wide("Resimler\0*.jpg;*.jpeg;*.png;*.webp;*.bmp\0\0");
-    let title = wide("Duvar kâğıdı seç\0");
+    let kinds = wide(&format!("{kinds}\0"));
+    let title = wide(&format!("{title}\0"));
     let mut path = [0u16; 1024];
     let mut ask = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,

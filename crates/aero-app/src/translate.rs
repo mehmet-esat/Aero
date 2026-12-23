@@ -113,7 +113,7 @@ impl Translator for Keyed {
 }
 
 /// Windows' own TLS and certificates. Error codes are answers, not failures.
-fn agent() -> ureq::Agent {
+pub fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
     ureq::Agent::config_builder()

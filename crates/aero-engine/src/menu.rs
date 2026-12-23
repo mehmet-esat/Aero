@@ -115,6 +115,12 @@ pub fn view_source(shared: &Shared, tab: TabId, browser: &Browser) {
     shared.send(EngineEvent::OpenRequested { opener: tab, url, kind });
 }
 
+wrap_client! {
+    struct DevToolsClient {}
+
+    impl Client {}
+}
+
 pub fn dev_tools(browser: &Browser, inspect: Option<Point>) {
     let Some(host) = browser.host() else { return };
     let info = WindowInfo {
@@ -123,7 +129,9 @@ pub fn dev_tools(browser: &Browser, inspect: Option<Point>) {
         window_name: CefString::from("Geliştirici araçları"),
         ..Default::default()
     };
-    host.show_dev_tools(Some(&info), None, Some(&BrowserSettings::default()), inspect.as_ref());
+    // Without a client of its own, `stray` would take it for an extension's window.
+    let mut client = DevToolsClient::new();
+    host.show_dev_tools(Some(&info), Some(&mut client), Some(&BrowserSettings::default()), inspect.as_ref());
 }
 
 fn copy(text: &str) {

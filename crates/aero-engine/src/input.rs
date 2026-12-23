@@ -7,6 +7,7 @@ use aero_core::shortcuts::{AfterPage, Mods, Shortcut, after_page, shortcut};
 use aero_core::zoom::Zoom;
 use cef::*;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::IsChild;
@@ -72,6 +73,9 @@ wrap_keyboard_handler! {
     }
 }
 
+/// For tests: focus brings a window to the front, over what the user is doing.
+pub static NEVER_FOCUS: AtomicBool = AtomicBool::new(false);
+
 wrap_focus_handler! {
     pub struct AeroFocus {
         shared: Arc<Shared>,
@@ -84,6 +88,9 @@ wrap_focus_handler! {
             // address bar or from another tab; the shell calls `focus` itself.
             // Once the tab does have the keyboard the request must go through:
             // refusing it leaves the page without keys until it is clicked.
+            if NEVER_FOCUS.load(Ordering::Relaxed) {
+                return 1;
+            }
             let Some(b) = browser.filter(|b| b.is_popup() == 0) else { return 0 };
             (source == FocusSource::NAVIGATION && !has_keyboard(b)) as i32
         }

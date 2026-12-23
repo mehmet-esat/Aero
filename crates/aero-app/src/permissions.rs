@@ -202,6 +202,7 @@ mod tests {
 
     impl Engine for Fake {
         fn create_tab(&self, _: TabId, _: isize, _: PhysRect, _: &str) {}
+        fn open_extension_popup(&self, _: TabId, _: isize, _: PhysRect, _: &str, _: &str) {}
         fn navigate(&self, _: TabId, _: &str) {}
         fn go_back(&self, _: TabId) {}
         fn go_forward(&self, _: TabId) {}

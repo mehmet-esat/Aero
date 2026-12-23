@@ -11,8 +11,9 @@ public static class W {
 }
 "@
 [W]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null  # real pixels, also on a scaled screen
-$p = Get-Process -Id $ProcessId
-$h = $p.MainWindowHandle
+# Not MainWindowHandle, which can be a hidden helper window
+. "$PSScriptRoot\aero-window.ps1"
+$h = [AeroWindow]::Find($ProcessId)
 $r = New-Object W+RECT
 [W]::GetWindowRect($h, [ref]$r) | Out-Null
 $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)

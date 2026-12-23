@@ -5,7 +5,7 @@ use crate::permissions;
 use crate::settings::{MEMORY_CHOICES, SLEEP_CHOICES, SearchEngine, TabLayout};
 use crate::theme;
 use crate::translate::{Service, TARGETS};
-use crate::view::{El, SEMIBOLD, btn_style, note, small_field};
+use crate::view::{El, SEMIBOLD, btn_style, extension_icon, note, small_field};
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
@@ -77,6 +77,7 @@ pub fn view(s: &Aero) -> El<'_> {
             item("Bellek sınırı", "Aşılınca en uzun süredir bakılmayan sekme daha erken uyur.", chips(memory)),
         ].spacing(18)),
         section("Engelleme", blocking),
+        section("Eklentiler", extensions(s)),
         section("Site izinleri", asked),
         section("Gizlilik", item(
             "Ziyaret geçmişi",
@@ -92,6 +93,45 @@ pub fn view(s: &Aero) -> El<'_> {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+fn extensions(s: &Aero) -> El<'_> {
+    let mut all = column![item(
+        "Eklenti ekle",
+        "Mağazada bir eklentinin sayfasını açınca Aero ekleme düğmesini gösterir.",
+        chips([
+            ("Chrome Web Mağazası", false, Message::Open(crate::extensions::STORE.into())),
+            ("Klasörden", false, Message::PickExtension),
+        ]),
+    )]
+    .spacing(14);
+    for e in &s.extensions.list {
+        let name = column![
+            text(&e.name).size(14).wrapping(text::Wrapping::None),
+            note(format!("Sürüm {}{}", e.version, if e.from_store { "" } else { "  ·  klasörden" })),
+        ]
+        .spacing(2);
+        let mut does = Vec::new();
+        if e.options.is_some() && s.extensions.working().any(|w| w.id == e.id) {
+            does.push(("Seçenekler", false, Message::ExtensionOptions(e.id.clone())));
+        }
+        does.push(("Açık", e.on, Message::SwitchExtension(e.id.clone(), true)));
+        does.push(("Kapalı", !e.on, Message::SwitchExtension(e.id.clone(), false)));
+        does.push(("Kaldır", false, Message::RemoveExtension(e.id.clone())));
+        all = all.push(
+            row![extension_icon(e, 28.0), container(name).clip(true).width(Length::Fill), chips(does)]
+                .spacing(14)
+                .align_y(Alignment::Center),
+        );
+    }
+    if s.extensions.restart_due() {
+        all = all.push(item(
+            "Yeniden başlatma gerekiyor",
+            "Değişiklikler Aero yeniden başlayınca geçerli olur. Sekmelerin geri açılır.",
+            chips([("Yeniden başlat", true, Message::Restart)]),
+        ));
+    }
+    all.into()
 }
 
 fn translation(s: &Aero) -> El<'_> {

@@ -41,6 +41,11 @@ pub fn star_full() -> Handle {
     color_svg(r#"<path fill="white" d="M12 2L15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z"/>"#)
 }
 
+/// A piece of a puzzle: extensions.
+pub fn puzzle() -> Handle {
+    line("M9.5 5.5a2.3 2.3 0 0 1 4.6 0V7H18a1 1 0 0 1 1 1v3.6h-1.2a2.3 2.3 0 0 0 0 4.6H19V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h3.5Z", 1.7)
+}
+
 pub fn dots() -> Handle {
     line("M5 12h.2M12 12h.2M19 12h.2", 3.5)
 }

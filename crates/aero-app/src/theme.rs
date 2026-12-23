@@ -138,6 +138,8 @@ pub const ADDR_RADIUS: f32 = 20.0;
 pub const ADDR_LEFT: f32 = 5.0 + 3.0 * (ICON + 16.0 + 2.0) + 9.0;
 pub const ADDR_RIGHT: f32 = 9.0 + 3.0 * (ICON + 16.0 + 2.0) + 5.0;
 pub const AVATAR_W: f32 = 2.0 + 42.0;
+/// The button for extensions, there only with some.
+pub const PUZZLE_W: f32 = 2.0 + ICON + 16.0;
 pub const LOADING_H: f32 = 2.0;
 pub const PLACEHOLDER: Color = rgb(0xa4a3aa);
 
@@ -151,6 +153,11 @@ pub const HINT_W: f32 = 300.0;
 pub const HINT_H: f32 = 44.0;
 pub const HINT_TOP: f32 = 28.0;
 pub const HINT_RADIUS: f32 = 14.0;
+
+// An extension's popup: as large as its page asks, this large until it does
+pub const POPUP_RADIUS: f32 = 12.0;
+pub const POPUP_GAP: f32 = 6.0;
+pub const POPUP_START: (f32, f32) = (320.0, 200.0);
 
 // Address suggestions
 pub const SUGGEST_ROW_H: f32 = 38.0;

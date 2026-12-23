@@ -99,6 +99,10 @@ pub enum EngineEvent {
     Download(Download),
     /// A page waits for [`Engine::answer_permission`].
     PermissionAsked { tab: TabId, id: u64, origin: String, kinds: Vec<Permission> },
+    /// An extension opened a tab without the user asking a page for it.
+    ExtensionTab { url: String },
+    /// How large an extension's popup wants to be, in its own pixels.
+    ExtensionPopupSize { tab: TabId, w: u32, h: u32 },
     /// The question no longer matters: the page has gone.
     PermissionGone { id: u64 },
 }
@@ -127,8 +131,9 @@ impl EngineEvent {
             | Language { tab, .. }
             | Translated { tab, .. }
             | FindResult { tab, .. }
+            | ExtensionPopupSize { tab, .. }
             | PermissionAsked { tab, .. } => Some(*tab),
-            Shortcut(_) | Relaunched { .. } | PopupClosed | Download(_) | PermissionGone { .. } => None,
+            Shortcut(_) | Relaunched { .. } | ExtensionTab { .. } | PopupClosed | Download(_) | PermissionGone { .. } => None,
         }
     }
 }
@@ -138,6 +143,9 @@ impl EngineEvent {
 pub trait Engine: Send + Sync {
     /// `parent_hwnd` is the native window the tab's view becomes a child of.
     fn create_tab(&self, tab: TabId, parent_hwnd: isize, rect: PhysRect, url: &str);
+    /// The popup of an extension, for the page at `page`. It is a view like a
+    /// tab's and is closed like one.
+    fn open_extension_popup(&self, tab: TabId, parent_hwnd: isize, rect: PhysRect, url: &str, page: &str);
     fn navigate(&self, tab: TabId, url: &str);
     fn go_back(&self, tab: TabId);
     fn go_forward(&self, tab: TabId);

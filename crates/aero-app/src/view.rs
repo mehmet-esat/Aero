@@ -1,6 +1,7 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
 use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, Panel};
+use crate::extensions::Extension;
 use crate::permissions::{self, Choice};
 use crate::settings::TabLayout;
 use crate::{downloads, home, icons, settings_page, theme};
@@ -363,6 +364,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
             icon_btn(reload, live.then_some(Message::ReloadOrStop)),
             container(address).padding([0, 9]).width(Length::Fill),
             shield(s),
+            puzzle(s),
             icon_btn(icons::dots(), Some(Message::TogglePanel(Panel::Menu))),
             download_button(s),
             avatar,
@@ -397,6 +399,12 @@ fn shield(s: &Aero) -> El<'_> {
         return btn;
     }
     badged(btn, count as usize)
+}
+
+/// The extensions, coloured while a change waits for a restart.
+fn puzzle(s: &Aero) -> Option<El<'_>> {
+    let color = if s.extensions.restart_due() { theme::accent() } else { theme::NAV_TEXT };
+    s.shows_puzzle().then(|| icon_btn_color(icons::puzzle(), Message::TogglePanel(Panel::Extensions), color))
 }
 
 /// Downloads: a count while some run, coloured when one has ended unseen.
@@ -464,7 +472,7 @@ fn suggestions(s: &Aero) -> Option<El<'_>> {
 
 /// Each is `theme::BAR_H` high, see `Aero::page_rect`.
 fn bars(s: &Aero) -> El<'_> {
-    column![].push(notice_bar(s)).push(find_bar(s)).push(permission_bar(s)).into()
+    column![].push(notice_bar(s)).push(store_bar(s)).push(find_bar(s)).push(permission_bar(s)).into()
 }
 
 fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
@@ -478,6 +486,19 @@ fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
 fn notice_bar(s: &Aero) -> Option<El<'_>> {
     let what = text(s.notice.as_ref()?).size(13).color(theme::DENIED_TEXT).wrapping(text::Wrapping::None);
     let line = row![container(what).clip(true).width(Length::Fill), icon_btn(icons::x(), Some(Message::CloseNotice))];
+    Some(bar(line.spacing(8).align_y(Alignment::Center)))
+}
+
+/// On an extension's page in the store, whose own button works only in Chrome.
+fn store_bar(s: &Aero) -> Option<El<'_>> {
+    let id = s.store_offer()?;
+    let what = if s.fetching { "Eklenti indiriliyor..." } else { "Bu eklenti Aero'ya eklenebilir." };
+    let add = (!s.fetching).then(|| action("Aero'ya ekle", true, Message::FetchExtension(id.to_string())));
+    let line = row![
+        icon(icons::puzzle(), theme::ICON, theme::accent()),
+        container(text(what).size(13).wrapping(text::Wrapping::None)).clip(true).width(Length::Fill),
+        add,
+    ];
     Some(bar(line.spacing(8).align_y(Alignment::Center)))
 }
 
@@ -646,6 +667,63 @@ fn page_row<'a>(title: &'a str, url: &'a str, remove: Message) -> El<'a> {
         .into()
 }
 
+pub fn extension_icon<'a>(e: &Extension, size: f32) -> El<'a> {
+    match &e.icon {
+        Some(h) => image(h.clone()).width(size).height(size).into(),
+        None => icon(icons::puzzle(), size, theme::NAV_TEXT),
+    }
+}
+
+/// What the user agrees to before an extension is added.
+fn offer(e: &Extension) -> Vec<El<'_>> {
+    let name = column![
+        text(&e.name).size(15).font(SEMIBOLD),
+        note(format!("Sürüm {}", e.version)),
+    ]
+    .spacing(2);
+    let mut items: Vec<El> = vec![
+        row![extension_icon(e, 36.0), name].spacing(12).align_y(Alignment::Center).into(),
+        Space::new().height(8).into(),
+    ];
+    if !e.about.is_empty() {
+        items.push(text(&e.about).size(13).into());
+        items.push(Space::new().height(8).into());
+    }
+    if e.powers.is_empty() {
+        items.push(note("Özel bir izin istemiyor."));
+    } else {
+        items.push(note("Eklersen şunları yapabilecek:"));
+        items.extend(e.powers.iter().map(|p| text(format!("•  {p}")).size(13).into()));
+    }
+    if e.needs_click {
+        items.push(Space::new().height(6).into());
+        items.push(note("Yalnızca tıklandığı sayfaya erişmek istiyor. Aero bu tür erişimi henüz veremiyor, bazı özellikleri çalışmayabilir."));
+    }
+    if !e.from_store {
+        items.push(Space::new().height(6).into());
+        items.push(note("Mağazadan gelmiyor, kimse denetlemedi. Yalnızca güveniyorsan ekle."));
+    }
+    items.push(Space::new().height(12).into());
+    let buttons = row![
+        action("Eklentiyi ekle", true, Message::InstallExtension),
+        action("Vazgeç", false, Message::ClosePanel),
+    ];
+    items.push(buttons.spacing(8).into());
+    items
+}
+
+fn extension_row<'a>(e: &'a Extension, works: bool) -> El<'a> {
+    let color = if works { Color::WHITE } else { theme::PLACEHOLDER };
+    let name = container(text(&e.name).size(14).color(color).wrapping(text::Wrapping::None)).clip(true).width(Length::Fill);
+    let has_page = e.popup.is_some() || e.options.is_some();
+    button(row![extension_icon(e, 20.0), name].spacing(12).align_y(Alignment::Center))
+        .width(Length::Fill)
+        .padding(12)
+        .on_press_maybe((works && has_page).then(|| Message::UseExtension(e.id.clone())))
+        .style(btn_style(None))
+        .into()
+}
+
 fn page_list<'a>(s: &Aero, rows: impl IntoIterator<Item = El<'a>>) -> El<'a> {
     let list = column(rows).width(Length::Fill).padding(Padding { right: 10.0, ..Padding::ZERO });
     container(scrollable(list)).max_height((s.size.height - 220.0).clamp(120.0, 420.0)).into()
@@ -741,6 +819,22 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(Space::new().height(6).into());
             items.push(note("Örnek: eksisozluk.com. Enter’a basınca çubuğa eklenir."));
             "Site ekle"
+        }
+        Panel::Extensions => {
+            for e in &s.extensions.list {
+                items.push(extension_row(e, s.extensions.working().any(|w| w.id == e.id)));
+            }
+            if s.extensions.restart_due() {
+                items.push(Space::new().height(6).into());
+                items.push(note("Değişiklikler Aero yeniden başlayınca geçerli olur. Sekmelerin geri açılır."));
+                items.push(option("Aero'yu yeniden başlat".into(), Message::Restart));
+            }
+            items.push(option("Eklentileri yönet".into(), Message::OpenSettings));
+            "Eklentiler"
+        }
+        Panel::AddExtension => {
+            items = s.offered.as_ref().map(offer).unwrap_or_default();
+            "Eklenti eklensin mi?"
         }
         Panel::Quit => {
             items.push(note(format!("{} indirme sürüyor. Aero kapanırsa yarım kalır.", s.downloads.running())));
