@@ -11,6 +11,7 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | First start | A setup page in six short steps: import from another browser, wallpaper and colour, place of the tabs, search and blocking, default browser. Every step can be skipped, no account is needed, and the settings open it again |
 | Memory | Tabs that are not used go to sleep, with a time limit and a memory budget you can set. Every few seconds, processes that hold memory they no longer touch hand it back to Windows |
 | Blocking | Advertisements and trackers, including those on YouTube. Can be turned off per site |
+| Warnings | Fake sites that steal passwords and sites that spread malware are not opened; a warning stands in their place. The lists hold about 430,000 entries, are renewed once or twice a day and are searched on this computer, so no address you visit is sent anywhere |
 | Tabs | In place of the title bar or on the left, restored at the next start. A dragged tab stays under the mouse while the others make room, and pinned tabs keep to themselves. A sign shows which tab makes a sound, and a click on it mutes the tab |
 | Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves: from a visit, from the browser you imported from, or by asking a site on the bar for its icon. They are deleted with the history |
 | Translation | In place, with Google and no key, or with Gemini or DeepL and your own key. Google's address for this is not an official service and may stop working |
@@ -80,7 +81,7 @@ To try a build without touching your own profile, start it with `aero.exe --prof
 | `aero-core` | Logic without a user interface: tabs, sleep rules, shortcuts, translation rules |
 | `aero-engine` | The only crate that uses CEF |
 | `aero-store` | Settings, history and session in SQLite |
-| `aero-adblock` | Filter lists and blocking |
+| `aero-adblock` | Filter lists, blocking, and the lists of dangerous sites |
 | `aero-app` | The window and everything drawn in it |
 
 The home page, the settings and sleeping tabs are drawn by the application, so they need no renderer process.
@@ -108,4 +109,4 @@ The notes in `docs/` are in Turkish: measurements, CEF findings, the renderer, r
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The copy of `iced_tiny_skia` is also under MIT, by Héctor Ramón and the iced contributors. Chromium and CEF come with their own licences (`Chromium-CREDITS.html`). Filter lists such as EasyList are downloaded from their source at first start.
+MIT, see [LICENSE](LICENSE). The copy of `iced_tiny_skia` is also under MIT, by Héctor Ramón and the iced contributors. Chromium and CEF come with their own licences (`Chromium-CREDITS.html`). Filter lists are not part of this repository or of the installer. They are downloaded from their sources at first start: EasyList and EasyPrivacy, the phishing filter (CC BY-SA 4.0) and URLhaus filter of [malware-filter](https://gitlab.com/malware-filter), and [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) (MIT).

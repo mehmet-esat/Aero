@@ -2,7 +2,7 @@
 //! everything else talks through these types.
 
 use crate::geometry::PhysRect;
-use crate::filter::RequestFilter;
+use crate::filter::{Danger, RequestFilter};
 use crate::ids::TabId;
 use crate::permission::Permission;
 use crate::shortcuts::Shortcut;
@@ -80,6 +80,11 @@ pub enum EngineEvent {
     /// The page started to make a sound, or stopped.
     Sound { tab: TabId, on: bool },
     Crashed { tab: TabId },
+    /// A page from the lists of dangerous ones was not opened. `from` is the page
+    /// the tab still shows, if it shows any.
+    Dangerous { tab: TabId, url: String, danger: Danger, from: Option<String> },
+    /// Nor was a file from there loaded.
+    DownloadRefused { tab: TabId, url: String },
     /// A browser shortcut was pressed while a page had the keyboard.
     Shortcut(Shortcut),
     /// The user moved the keyboard focus into the page.
@@ -129,6 +134,8 @@ impl EngineEvent {
             | Fullscreen { tab, .. }
             | Sound { tab, .. }
             | Crashed { tab }
+            | Dangerous { tab, .. }
+            | DownloadRefused { tab, .. }
             | PageFocused { tab }
             | Blocked { tab, .. }
             | Closed { tab }

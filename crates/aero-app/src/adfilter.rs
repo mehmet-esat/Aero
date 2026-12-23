@@ -1,8 +1,8 @@
 //! The content blocker as the engine sees it: Aero's lists minus the sites the
 //! user switched blocking off for.
 
-use aero_adblock::Blocker;
-use aero_core::filter::{PageRules, RequestFilter, ResourceKind, site_of};
+use aero_adblock::{Blocker, Guard};
+use aero_core::filter::{Danger, PageRules, RequestFilter, ResourceKind, site_of};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,12 +15,14 @@ pub struct AdFilter {
     /// `None` until the lists are loaded (or downloaded, on the first start).
     blocker: RwLock<Option<Blocker>>,
     off: RwLock<HashSet<String>>,
+    /// Warns of dangerous pages, whether ads are blocked or not.
+    pub guard: Guard,
 }
 
 impl AdFilter {
     /// Loads the lists in the background; until then nothing is blocked.
-    pub fn start(dir: PathBuf, off: HashSet<String>) -> Arc<AdFilter> {
-        let me = Arc::new(AdFilter { off: RwLock::new(off), ..Default::default() });
+    pub fn start(dir: PathBuf, guard: Guard, off: HashSet<String>) -> Arc<AdFilter> {
+        let me = Arc::new(AdFilter { off: RwLock::new(off), guard, ..Default::default() });
         let filter = me.clone();
         aero_adblock::start(dir, move |b| {
             if let Ok(mut cur) = filter.blocker.write() {
@@ -65,6 +67,10 @@ impl RequestFilter for AdFilter {
         self.blocker.read().is_ok_and(|b| {
             b.as_ref().is_some_and(|b| b.should_block(url, page_url, kind)) && self.page_is_on(page_url)
         })
+    }
+
+    fn danger(&self, url: &str) -> Option<Danger> {
+        self.guard.check(url)
     }
 
     fn page_rules(&self, url: &str, page_url: &str) -> PageRules {

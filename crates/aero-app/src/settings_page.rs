@@ -39,6 +39,11 @@ pub fn view(s: &Aero) -> El<'_> {
         on_off(st.adblock, Message::SetAdblock),
     )]
     .spacing(12);
+    let guard = item(
+        "Sahte ve zararlı sitelerde uyar",
+        "Listeler günde iki kez yenilenir ve bu bilgisayarda aranır. Gezdiğin adresler hiçbir yere gönderilmez.",
+        on_off(st.guard, Message::SetGuard),
+    );
     if !off_sites.is_empty() {
         blocking = blocking.push(note("Şu sitelerde engelleme kapalı:"));
         for site in off_sites {
@@ -88,7 +93,7 @@ pub fn view(s: &Aero) -> El<'_> {
             item("Kullanılmayan sekmeyi uyut", "Uyuyan sekme bellek harcamaz, tıklayınca yeniden yüklenir.", chips(sleep)),
             item("Bellek sınırı", "Aşılınca en uzun süredir bakılmayan sekme daha erken uyur.", chips(memory)),
         ].spacing(18)),
-        section("Engelleme", blocking),
+        section("Engelleme", column![blocking, guard].spacing(12)),
         // A private window runs without them, and without the profile's passwords.
         (!s.private).then(|| section("Eklentiler", extensions(s))),
         section("Site izinleri", asked),

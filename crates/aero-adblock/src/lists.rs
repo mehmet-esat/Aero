@@ -18,7 +18,7 @@ pub enum Fetched {
     NotModified,
 }
 
-type Fetch<'a> = &'a dyn Fn(&str, Option<&str>) -> Result<Fetched, String>;
+pub type Fetch<'a> = &'a dyn Fn(&str, Option<&str>) -> Result<Fetched, String>;
 
 /// Loads the saved blocker, then updates the lists if they are over a week old.
 /// `on_ready` gets every new blocker, on a background thread.
@@ -46,10 +46,7 @@ pub fn refresh(dir: &Path, max_age: Duration, fetch: Fetch) -> bool {
     for (name, url) in LISTS {
         let path = dir.join(name);
         let etag_path = dir.join(format!("{name}.etag"));
-        let age = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .map(|t| SystemTime::now().duration_since(t).unwrap_or_default());
+        let age = age(&path);
         if age.is_some_and(|a| a < max_age) {
             continue;
         }
@@ -63,10 +60,7 @@ pub fn refresh(dir: &Path, max_age: Duration, fetch: Fetch) -> bool {
                     let _ = std::fs::write(&etag_path, etag.unwrap_or_default());
                 }
             }
-            Ok(Fetched::NotModified) => {
-                let file = std::fs::File::options().write(true).open(&path);
-                let _ = file.and_then(|f| f.set_modified(SystemTime::now()));
-            }
+            Ok(Fetched::NotModified) => touch(&path),
             Err(e) => eprintln!("adblock: {name}: {e}"),
         }
     }
@@ -84,12 +78,24 @@ fn compile(dir: &Path) -> Option<Blocker> {
     Some(blocker)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> bool {
+/// `None` if there is no such file.
+pub fn age(path: &Path) -> Option<Duration> {
+    let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    Some(SystemTime::now().duration_since(changed).unwrap_or_default())
+}
+
+/// It is as good as new.
+pub fn touch(path: &Path) {
+    let file = std::fs::File::options().write(true).open(path);
+    let _ = file.and_then(|f| f.set_modified(SystemTime::now()));
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> bool {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)).is_ok()
 }
 
-fn http_get(url: &str, etag: Option<&str>) -> Result<Fetched, String> {
+pub fn http_get(url: &str, etag: Option<&str>) -> Result<Fetched, String> {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
     let agent: ureq::Agent = ureq::Agent::config_builder()

@@ -13,8 +13,9 @@ use crate::translate::{Keyed, Service};
 use crate::update::{self, State as UpdateState, Update};
 use crate::wallpaper::{self, Picture};
 use crate::{secret, site_icons, strip, theme, view};
+use aero_adblock::Guard;
 use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, ViewShape};
-use aero_core::filter::site_of;
+use aero_core::filter::{Danger, site_of};
 use aero_core::geometry::{PhysRect, logical_to_physical};
 use aero_core::ids::TabId;
 use aero_core::omnibox::{Resolved, resolve, search_url};
@@ -62,7 +63,8 @@ pub struct TabView {
     pub loading: bool,
     pub can_back: bool,
     pub can_forward: bool,
-    pub error: Option<(String, String)>,
+    /// What stands in the page's place: an address, and why it is not there.
+    pub error: Option<(String, Trouble)>,
     /// How much of the page has loaded, from 0 to 1.
     pub progress: f32,
     pub icon: Option<iced::widget::image::Handle>,
@@ -92,6 +94,18 @@ impl TabView {
     fn opened() -> TabView {
         TabView { left: Some(Instant::now()), ..Default::default() }
     }
+
+    /// A warning stands in the place of its page.
+    pub fn is_dangerous(&self) -> bool {
+        matches!(self.error, Some((_, Trouble::Danger(..))))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Trouble {
+    Failed(String),
+    /// The address and title of the page that is still there behind the warning.
+    Danger(Danger, Option<(String, String)>),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -311,6 +325,10 @@ pub enum Message {
     SetSearch(SearchEngine),
     SetRestore(bool),
     SetAdblock(bool),
+    SetGuard(bool),
+    /// Away from a dangerous page, or to it all the same.
+    LeaveDanger,
+    OpenAnyway,
     SetBackdrop(Backdrop),
     SetDim(u8),
     SetAccent(Option<String>),
@@ -475,8 +493,11 @@ impl Aero {
         }
         let settings = Settings::load(&store, &profile);
         let off = store.settings_with_prefix(ADBLOCK_OFF).unwrap_or_default();
-        let filter = AdFilter::start(profile.join("adblock"), off.into_iter().map(|(site, _)| site).collect());
+        let off = off.into_iter().map(|(site, _)| site).collect();
+        let filter = AdFilter::start(profile.join("adblock"), Guard::new(profile.join("guard")), off);
         filter.set_enabled(settings.adblock);
+        filter.guard.set_enabled(settings.guard);
+        filter.guard.keep_fresh();
         engine.set_filter(filter.clone());
         engine.set_download_dir(downloads::folder(&store));
         let permissions = Permissions::load(&store, &engine);
@@ -1164,6 +1185,14 @@ impl Aero {
         }
     }
 
+    /// The dangerous address the active tab warns of, and the page behind the warning.
+    pub fn in_danger(&self) -> Option<(String, Option<(String, String)>)> {
+        match self.active_view().error {
+            Some((url, Trouble::Danger(_, behind))) => Some((url, behind)),
+            _ => None,
+        }
+    }
+
     /// The active tab, if its page is there and not an error page.
     fn active_page(&self) -> Option<TabId> {
         self.active_id().filter(|id| self.created.contains(id) && self.active_view().error.is_none())
@@ -1215,7 +1244,7 @@ impl Aero {
     /// Whether to offer a translation in the address bar.
     pub fn is_foreign(&self) -> bool {
         let v = self.active_view();
-        !v.lang.is_empty() && v.lang != self.settings.translate_to
+        v.error.is_none() && !v.lang.is_empty() && v.lang != self.settings.translate_to
     }
 
     fn translate(&mut self) -> Task<Message> {
@@ -1636,6 +1665,9 @@ impl Aero {
             }
             Message::Open(url) => return self.navigate_active(url),
             Message::Back => {
+                if self.in_danger().is_some() {
+                    return self.handle(Message::LeaveDanger);
+                }
                 if let Some(id) = self.active_id() {
                     self.engine.go_back(id);
                 }
@@ -1655,6 +1687,30 @@ impl Aero {
                 }
             }
             Message::Retry => return self.retry(),
+            Message::LeaveDanger => {
+                let (Some(id), Some((_, behind))) = (self.active_id(), self.in_danger()) else { return Task::none() };
+                let Some((url, title)) = behind else {
+                    let new = self.open_tab(None, true);
+                    return Task::batch([new, self.close_tab(id)]);
+                };
+                if let Some(v) = self.views.get_mut(&id) {
+                    v.error = None;
+                }
+                if let Some(t) = self.tabs.get_mut(id) {
+                    (t.url, t.title) = (url.clone(), title);
+                }
+                self.address = url;
+                self.editing = false;
+                self.session_dirty = true;
+                self.sync_views();
+                self.focus_page();
+            }
+            Message::OpenAnyway => {
+                if let Some((url, _)) = self.in_danger() {
+                    self.filter.guard.allow(&url);
+                    return self.navigate_active(url);
+                }
+            }
             Message::NewTab => return self.open_tab(None, true),
             Message::CloseTab(id) => return self.close_tab(id),
             Message::TabPressed(id) => {
@@ -1839,6 +1895,11 @@ impl Aero {
                 self.settings.adblock = on;
                 self.settings.save(&self.store);
                 self.filter.set_enabled(on);
+            }
+            Message::SetGuard(on) => {
+                self.settings.guard = on;
+                self.settings.save(&self.store);
+                self.filter.guard.set_enabled(on);
             }
             Message::SetBackdrop(b) => {
                 let before = std::mem::replace(&mut self.settings.backdrop, b);
@@ -2326,6 +2387,13 @@ impl Aero {
             EngineEvent::TitleChanged { tab, title } => {
                 self.session_dirty = true;
                 if let Some(v) = self.views.get_mut(&tab) {
+                    if let Some((_, Trouble::Danger(_, behind))) = &mut v.error {
+                        // Of the page behind the warning.
+                        if let Some((_, old)) = behind {
+                            *old = title;
+                        }
+                        return Task::none();
+                    }
                     v.titled = true;
                 }
                 if let Some(t) = self.tabs.get_mut(tab) {
@@ -2348,12 +2416,36 @@ impl Aero {
                 }
             }
             EngineEvent::LoadError { tab, url, text, .. } => {
-                self.views.entry(tab).or_default().error = Some((url, text));
+                self.views.entry(tab).or_default().error = Some((url, Trouble::Failed(text)));
+                self.sync_views();
+            }
+            EngineEvent::Dangerous { tab, url, danger, from } => {
+                let Some(t) = self.tabs.get_mut(tab) else { return Task::none() };
+                let mut title = std::mem::take(&mut t.title);
+                t.url = url.clone();
+                if Some(tab) == self.active_id() && !self.editing {
+                    self.address = url.clone();
+                }
+                self.session_dirty = true;
+                let v = self.views.entry(tab).or_default();
+                v.loading = false;
+                if let Some((_, Trouble::Danger(_, Some((_, old))))) = v.error.take() {
+                    title = old;
+                }
+                v.error = Some((url, Trouble::Danger(danger, from.map(|from| (from, title)))));
+                self.sync_views();
+                if self.fullscreen == Some(tab) {
+                    return self.leave_fullscreen();
+                }
+            }
+            EngineEvent::DownloadRefused { url, .. } => {
+                let site = site_of(&url).unwrap_or(url);
+                self.notice = Some(format!("Dosya indirilmedi: {site}, zararlı dosya yayan siteler listesinde."));
                 self.sync_views();
             }
             EngineEvent::Crashed { tab } => {
                 let url = self.tabs.get(tab).map(|t| t.url.clone()).unwrap_or_default();
-                self.views.entry(tab).or_default().error = Some((url, "Sayfa beklenmedik şekilde kapandı.".into()));
+                self.views.entry(tab).or_default().error = Some((url, Trouble::Failed("Sayfa beklenmedik şekilde kapandı.".into())));
                 self.sync_views();
                 if self.fullscreen == Some(tab) {
                     return self.leave_fullscreen();

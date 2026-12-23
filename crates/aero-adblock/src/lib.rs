@@ -1,8 +1,11 @@
-//! Ad and tracker blocking with Brave's `adblock` engine and the EasyList lists.
+//! Ad and tracker blocking with Brave's `adblock` engine and the EasyList lists,
+//! and warnings of dangerous pages.
 
+mod guard;
 mod lists;
 mod sites;
 
+pub use guard::{Guard, refresh as refresh_guard};
 pub use lists::{Fetched, LISTS, refresh, start};
 
 use adblock::Engine;

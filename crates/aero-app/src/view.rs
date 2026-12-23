@@ -1,7 +1,7 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
 use crate::anim::{Loading, appear, button, on_hover, part, smooth};
-use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, News, Panel};
+use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, News, Panel, TabView, Trouble};
 use crate::extensions::Extension;
 use crate::frame::{self, Part};
 use crate::permissions::{self, Choice};
@@ -10,6 +10,7 @@ use crate::strip::{self, Birth, glide};
 use crate::update::{self, State as UpdateState};
 use crate::{downloads, home, icons, settings_page, setup, theme};
 use aero_core::engine::{Download, DownloadState};
+use aero_core::filter::{Danger, site_of};
 use aero_core::shortcuts::Shortcut;
 use aero_core::tabs::{Tab, TabState};
 use iced::widget::svg::Handle;
@@ -116,6 +117,7 @@ fn tab_icon<'a>(s: &Aero, t: &Tab, color: Color) -> El<'a> {
         TabState::NewTab => icons::home(),
         TabState::Settings => icons::gear(),
         TabState::Sleeping => icons::moon(),
+        TabState::Live if s.views.get(&t.id).is_some_and(TabView::is_dangerous) => return icon(icons::danger(), 16.0, theme::DENIED_TEXT),
         TabState::Live => match s.views.get(&t.id).and_then(|v| v.icon.clone()) {
             Some(site) => return image(site).width(16).height(16).into(),
             None => icons::globe(),
@@ -429,7 +431,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
 
     let bar = container(
         row![
-            icon_btn(icons::back(), (live && v.can_back).then_some(Message::Back)),
+            icon_btn(icons::back(), (live && (v.can_back || s.in_danger().is_some_and(|d| d.1.is_some()))).then_some(Message::Back)),
             icon_btn(icons::next(), (live && v.can_forward).then_some(Message::Forward)),
             icon_btn(reload, live.then_some(Message::ReloadOrStop)),
             container(address).padding([0, 9]).width(Length::Fill),
@@ -682,7 +684,8 @@ fn page_area(s: &Aero) -> El<'_> {
     let inner: El = match (tab.map(|t| t.state), error) {
         (Some(TabState::NewTab), _) | (None, _) => appear(("home", id), (0.0, 0.0), 260, home::view(s)).into(),
         (Some(TabState::Settings), _) => appear(("settings", id), (0.0, 18.0), 420, settings_page::view(s)).into(),
-        (_, Some((url, why))) => appear(("error", id), (0.0, 14.0), 420, error_page(url, why)).into(),
+        (_, Some((url, Trouble::Failed(why)))) => appear(("error", id), (0.0, 14.0), 420, error_page(url, why)).into(),
+        (_, Some((url, Trouble::Danger(what, _)))) => appear(("danger", id), (0.0, 14.0), 420, danger_page(url, what)).into(),
         _ => Space::new().width(Length::Fill).height(Length::Fill).into(),
     };
     let pad = match s.settings.tab_layout {
@@ -729,6 +732,35 @@ fn error_page<'a>(url: String, why: String) -> El<'a> {
     )
     .center(Length::Fill)
     .into()
+}
+
+fn danger_page<'a>(url: String, what: Danger) -> El<'a> {
+    let site = site_of(&url).unwrap_or(url);
+    let (title, about) = match what {
+        Danger::Phishing => (
+            "Bu site sahte olabilir",
+            "Başka bir siteyi taklit edip parolanı ya da kart bilgilerini çalmak için kurulan siteler listesinde. Buraya hiçbir bilgini yazma.",
+        ),
+        Danger::Malware => (
+            "Bu site zararlı olabilir",
+            "Bilgisayarına zararlı yazılım bulaştıran siteler listesinde. Buradan bir şey indirme.",
+        ),
+    };
+    let page = column![
+        icon(icons::danger(), 48.0, theme::DENIED_TEXT),
+        text(title).size(26).font(SEMIBOLD),
+        text(site).size(14).font(SEMIBOLD).color(theme::DENIED_TEXT),
+        text(about).size(14).color(theme::MUTED_TEXT).align_x(Alignment::Center),
+        Space::new().height(10),
+        row![
+            action("Güvenli yere dön", true, Message::LeaveDanger),
+            action("Riski alıyorum, yine de aç", false, Message::OpenAnyway),
+        ]
+        .spacing(10),
+        Space::new().height(4),
+        note("Uyarı, bu bilgisayardaki listelerden geliyor. Adres kimseye gönderilmedi."),
+    ];
+    container(page.max_width(520).spacing(10).align_x(Alignment::Center)).center(Length::Fill).padding(20).into()
 }
 
 // ---------- panels (the design's <dialog>) ----------

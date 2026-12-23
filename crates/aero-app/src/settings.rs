@@ -208,6 +208,7 @@ const CLOCK: &str = "look.clock";
 const SEARCH: &str = "search.engine";
 const RESTORE: &str = "session.restore";
 const ADBLOCK: &str = "adblock.enabled";
+const GUARD: &str = "guard.enabled";
 const TAB_LAYOUT: &str = "tabs.layout";
 const SLEEP_MINUTES: &str = "sleep.minutes";
 const MEMORY_MB: &str = "sleep.memory_mb";
@@ -228,6 +229,8 @@ pub struct Settings {
     /// Reopen the last tabs on start.
     pub restore_session: bool,
     pub adblock: bool,
+    /// Warns of fake and harmful pages.
+    pub guard: bool,
     pub backdrop: Backdrop,
     /// Percent the new-tab picture is darkened by.
     pub dim: u8,
@@ -255,6 +258,7 @@ impl Default for Settings {
             search: SearchEngine::default(),
             restore_session: true,
             adblock: true,
+            guard: true,
             backdrop: Backdrop::default(),
             dim: 0,
             accent: None,
@@ -289,6 +293,7 @@ impl Settings {
             search: SearchEngine::ALL.into_iter().find(|e| search.as_deref() == Some(e.name())).unwrap_or(d.search),
             restore_session: flag(RESTORE, d.restore_session),
             adblock: flag(ADBLOCK, d.adblock),
+            guard: flag(GUARD, d.guard),
             backdrop: Backdrop::ALL.into_iter().find(|b| backdrop.as_deref() == Some(b.name())).unwrap_or(d.backdrop),
             dim: number(DIM, 0).min(90) as u8,
             accent: store.get_setting(ACCENT).ok().flatten().filter(|a| theme::ACCENTS.iter().any(|(n, _)| n == a)),
@@ -316,6 +321,7 @@ impl Settings {
             (SEARCH, self.search.name()),
             (RESTORE, flag(self.restore_session)),
             (ADBLOCK, flag(self.adblock)),
+            (GUARD, flag(self.guard)),
             (BACKDROP, self.backdrop.name()),
             (DIM, &dim),
             (ACCENT, self.accent.as_deref().unwrap_or("")),
@@ -371,6 +377,7 @@ mod tests {
             search: SearchEngine::Yandex,
             restore_session: false,
             adblock: false,
+            guard: false,
             backdrop: Backdrop::Own,
             dim: 40,
             accent: Some("Nane".into()),

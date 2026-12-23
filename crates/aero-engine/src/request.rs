@@ -15,6 +15,41 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        /// Also for every address a page redirects to.
+        fn on_before_browse(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            let (Some(browser), Some(frame), Some(request)) = (browser, frame, request) else { return 0 };
+            let url = uf(&request.url());
+            let Some(danger) = self.shared.filter().and_then(|f| f.danger(&url)) else { return 0 };
+            let popup = browser.is_popup() != 0;
+            if frame.is_main() == 0 {
+                if !popup {
+                    self.shared.count_blocked(self.tab);
+                }
+            } else if popup {
+                // It has no place for the warning; a tab does.
+                let kind = PopupKind::Tab { foreground: true };
+                self.shared.send(EngineEvent::OpenRequested { opener: self.tab, url, kind });
+                let popup = browser.clone();
+                crate::ui_task::post_ui(move || {
+                    if let Some(h) = popup.host() {
+                        h.close_browser(1);
+                    }
+                });
+            } else {
+                let shown = self.shared.page_use(self.tab, |u| u.committed);
+                let from = shown.then(|| uf(&frame.url())).filter(|u| !u.is_empty());
+                self.shared.send(EngineEvent::Dangerous { tab: self.tab, url, danger, from });
+            }
+            1
+        }
+
         // Ctrl+click and middle click arrive here, not in `on_before_popup`.
         fn on_open_urlfrom_tab(
             &self,

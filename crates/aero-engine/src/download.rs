@@ -60,10 +60,15 @@ wrap_download_handler! {
         fn can_download(
             &self,
             _browser: Option<&mut Browser>,
-            _url: Option<&CefString>,
+            url: Option<&CefString>,
             _request_method: Option<&CefString>,
         ) -> i32 {
-            1
+            let url = s(url);
+            if self.shared.filter().and_then(|f| f.danger(&url)).is_none() {
+                return 1;
+            }
+            self.shared.send(EngineEvent::DownloadRefused { tab: self.tab, url });
+            0
         }
 
         fn on_before_download(
