@@ -211,7 +211,8 @@ fn on_photo<'a>(t: &'a str, size: f32, font: iced::Font, drop: f32) -> El<'a> {
     stack![container(copy(Color { a: 0.45, ..Color::BLACK })).padding(below), container(copy(Color::WHITE)).padding(above)].into()
 }
 
-pub fn view(s: &Aero) -> El<'_> {
+/// `width`: of the window, or of this page's part of it.
+pub fn view(s: &Aero, width: f32) -> El<'_> {
     let radius = theme::PAGE_RADIUS - 1.0;
     let b = s.settings.backdrop;
     let veil = |a: f32| {
@@ -225,7 +226,7 @@ pub fn view(s: &Aero) -> El<'_> {
 
     // The bars above take from the page's height.
     let height = s.page_rect().3 + 2.0 + theme::STRIP_H + theme::NAV_H + theme::PAGE_PAD;
-    let at = layout(s.size.width, height, s.settings.home_clock);
+    let at = layout(width, height, s.settings.home_clock);
     let clock = at.clock.map(|size| {
         column![
             on_photo(&s.clock, size, s.settings.clock_font.font(), 2.0),

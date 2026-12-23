@@ -12,12 +12,12 @@ use crate::settings::{Backdrop, ClockFont, SearchEngine, Settings, TabLayout};
 use crate::translate::{Keyed, Service};
 use crate::update::{self, State as UpdateState, Update};
 use crate::wallpaper::{self, Picture};
-use crate::{secret, site_icons, strip, theme, view};
+use crate::{secret, site_icons, split, strip, theme, view};
 use aero_adblock::Guard;
 use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, ViewShape};
 use aero_core::filter::{Danger, site_of};
 use aero_core::geometry::{PhysRect, logical_to_physical};
-use aero_core::ids::TabId;
+use aero_core::ids::{GroupId, TabId};
 use aero_core::omnibox::{Resolved, resolve, search_url};
 use aero_core::permission::Permission;
 use aero_core::shortcuts::{Mods, Shortcut, shortcut, vk};
@@ -26,7 +26,7 @@ use aero_core::tabs::{SETTINGS_URL, TabState, Tabs};
 use aero_core::translate::google_original;
 use aero_core::zoom::{Zoom, zoom_level, zoom_step};
 use aero_engine::{CefEngine, process_tree_private_bytes};
-use aero_store::{Bookmark, HistoryEntry, SessionTab, Store};
+use aero_store::{Bookmark, HistoryEntry, SessionGroup, SessionTab, Store};
 use iced::futures::SinkExt;
 use iced::widget::operation;
 use iced::{Size, Subscription, Task, event, keyboard, mouse, window};
@@ -40,6 +40,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const ADDRESS_ID: &str = "address";
 pub const NEWTAB_SEARCH_ID: &str = "newtab-search";
 pub const FIND_ID: &str = "find";
+pub const GROUP_NAME_ID: &str = "group-name";
 pub const HISTORY_ID: &str = "history";
 const MAX_SUGGESTIONS: usize = 6;
 /// Settings key prefixes: sites the user put on the new-tab page (address and
@@ -116,6 +117,8 @@ pub enum Panel {
     Personalize,
     /// Actions for one tab (right click).
     Tab(TabId),
+    /// Name, colour and what can be done with a tab group.
+    Group(GroupId),
     /// Content blocking on the current site.
     Site,
     Downloads,
@@ -226,8 +229,8 @@ pub struct Aero {
     pub suggestion: Option<usize>,
     /// Counts the reasons to bring the wallpaper to a new size; only the last one does.
     resized: u32,
-    /// The tab shown last, to notice when the user leaves it.
-    shown: Option<TabId>,
+    /// The tab shown last, and the one beside it, to notice when the user leaves them.
+    shown: Vec<TabId>,
     /// Memory of all of Aero's processes, as of the last look.
     pub memory: u64,
     pub find: Option<Find>,
@@ -291,8 +294,29 @@ pub enum Message {
     NewTab,
     CloseTab(TabId),
     TabPressed(TabId),
-    /// The tab in hand belongs to another place now.
-    TabMoved(TabId, usize),
+    /// The tab or group in hand belongs to another place now.
+    Moved(u64, strip::Target),
+    /// Shows a tab beside the active one; the active one itself gets a new tab.
+    ShowBeside(TabId),
+    EndSplit(TabId),
+    SwapSides(TabId),
+    /// The left page's part of the width.
+    Share(f32),
+    ShareChosen,
+    /// One of two pages side by side was clicked.
+    PanePressed(TabId),
+    NewGroup(TabId),
+    JoinGroup(TabId, GroupId),
+    LeaveGroup(TabId),
+    GroupPressed(GroupId),
+    /// Let go again; hides or shows its tabs if it was not moved.
+    GroupReleased(GroupId),
+    CollapseGroup(GroupId, bool),
+    GroupName(GroupId, String),
+    GroupColor(GroupId, u8),
+    NewTabInGroup(GroupId),
+    DissolveGroup(GroupId),
+    CloseGroup(GroupId),
     ShellPressed,
     AddressFocused(bool),
     WindowFocused,
@@ -515,7 +539,7 @@ impl Aero {
         }
         let keep_session = open_urls.is_empty();
         if keep_session && (settings.restore_session || crate::cli::Cli::from_env().restart_after.is_some()) {
-            restore_session(&mut tabs, store.load_session().unwrap_or_default());
+            restore_session(&mut tabs, store.load_session().unwrap_or_default(), store.load_groups().unwrap_or_default());
         }
         for o in &open {
             if let Some(Resolved::Url(u) | Resolved::Search(u)) = resolve(o, settings.search.template()) {
@@ -579,7 +603,7 @@ impl Aero {
             suggestions: Vec::new(),
             suggestion: None,
             resized: 0,
-            shown: None,
+            shown: Vec::new(),
             memory: 0,
             find: None,
             find_text: String::new(),
@@ -666,6 +690,13 @@ impl Aero {
         self.bookmarks.iter().find(|b| b.url == tab.url)
     }
 
+    /// What a page on the screen wants to be allowed.
+    pub fn asked(&self) -> Option<&permissions::Ask> {
+        let active = self.active_id();
+        let beside = active.and_then(|id| self.tabs.partner(id));
+        self.permissions.current(active).or_else(|| self.permissions.current(beside))
+    }
+
     pub fn is_narrow(&self) -> bool {
         self.size.width < theme::NARROW_W
     }
@@ -688,7 +719,7 @@ impl Aero {
             + self.notice.is_some() as u32
             + (self.store_offer().is_some() || self.shows_restart()) as u32
             + self.find.is_some() as u32
-            + self.permissions.current(self.active_id()).is_some() as u32;
+            + self.asked().is_some() as u32;
         let top = top + bars as f32 * theme::BAR_H;
         // +1: inside the section's 1 px border.
         let x = left + 1.0;
@@ -698,17 +729,34 @@ impl Aero {
         (x, y, w, h)
     }
 
-    /// Shows the active tab's CEF view in the page area and hides all others.
+    /// The tabs on the screen from left to right, and where their pages go.
+    pub fn panes(&self) -> Vec<(TabId, (f32, f32, f32, f32))> {
+        let Some(active) = self.active_id() else { return Vec::new() };
+        let all = self.page_rect();
+        let Some(s) = self.tabs.split(active).filter(|_| self.fullscreen.is_none()) else { return vec![(active, all)] };
+        // Inside a frame that is wider than one page's.
+        const EDGE: f32 = 2.0;
+        let (x, y, w, h) = (all.0 - 1.0, all.1 - 1.0, all.2 + 2.0, all.3 + 2.0);
+        let (left, right) = split::widths(w, s.share);
+        let inside = |x, w: f32| (x + EDGE, y + EDGE, w - 2.0 * EDGE, h - 2.0 * EDGE);
+        vec![(s.left, inside(x, left)), (s.right, inside(x + right, w - right))]
+    }
+
+    fn rect_of(&self, tab: TabId) -> PhysRect {
+        let (x, y, w, h) = self.panes().iter().find(|p| p.0 == tab).map_or_else(|| self.page_rect(), |p| p.1);
+        logical_to_physical(x, y, w, h, self.scale as f64)
+    }
+
+    /// Shows the CEF views of the tabs on the screen and hides all others.
     /// An error page is drawn by iced, so the view hides for that.
     fn sync_views(&self) {
-        let (x, y, w, h) = self.page_rect();
-        let rect = logical_to_physical(x, y, w, h, self.scale as f64);
-        let active = self.active_id();
+        let panes = self.panes();
         for id in &self.created {
-            let show = Some(*id) == active
+            let show = panes.iter().any(|p| p.0 == *id)
                 && self.setup.is_none()
                 && self.views.get(id).is_some_and(|v| v.error.is_none());
             if show {
+                let rect = self.rect_of(*id);
                 self.engine.set_bounds(*id, rect);
                 self.engine.set_shape(*id, self.shape(rect));
             }
@@ -1033,8 +1081,7 @@ impl Aero {
     fn ensure_view(&mut self, id: TabId, url: &str) {
         let Some(hwnd) = self.hwnd else { return };
         if self.created.insert(id) {
-            let (x, y, w, h) = self.page_rect();
-            self.engine.create_tab(id, hwnd, logical_to_physical(x, y, w, h, self.scale as f64), url);
+            self.engine.create_tab(id, hwnd, self.rect_of(id), url);
         } else {
             self.engine.navigate(id, url);
         }
@@ -1042,11 +1089,15 @@ impl Aero {
 
     fn show_active(&mut self) -> Task<Message> {
         let Some(tab) = self.tabs.active().cloned() else { return Task::none() };
-        if let Some(before) = self.shown.replace(tab.id).filter(|id| *id != tab.id)
-            && let Some(v) = self.views.get_mut(&before)
-        {
-            v.left = Some(Instant::now());
-            self.close_find(before);
+        let shown: Vec<TabId> = [Some(tab.id), self.tabs.partner(tab.id)].into_iter().flatten().collect();
+        let before = std::mem::replace(&mut self.shown, shown.clone());
+        for id in before.iter().filter(|id| !shown.contains(id)) {
+            if let Some(v) = self.views.get_mut(id) {
+                v.left = Some(Instant::now());
+            }
+        }
+        if let Some(before) = before.first().filter(|id| **id != tab.id) {
+            self.close_find(*before);
         }
         let window = if self.fullscreen.is_some_and(|id| id != tab.id) { self.leave_fullscreen() } else { Task::none() };
         self.permissions.shown(tab.id);
@@ -1058,11 +1109,13 @@ impl Aero {
         self.suggestion = None;
         self.suggestions.clear();
         self.session_dirty = true;
-        if tab.state.is_web() && !self.created.contains(&tab.id) {
-            if let Some(t) = self.tabs.get_mut(tab.id) {
+        for id in shown {
+            let asleep = |t: &&mut aero_core::tabs::Tab| t.state.is_web() && !self.created.contains(&id);
+            if let Some(t) = self.tabs.get_mut(id).filter(asleep) {
                 t.state = TabState::Live;
+                let url = t.url.clone();
+                self.ensure_view(id, &url);
             }
-            self.ensure_view(tab.id, &tab.url);
         }
         self.sync_views();
         if tab.state.is_web() {
@@ -1360,6 +1413,10 @@ impl Aero {
 
     fn open_tab(&mut self, url: Option<String>, foreground: bool) -> Task<Message> {
         let id = self.tabs.open(url, foreground);
+        self.opened(id, foreground)
+    }
+
+    fn opened(&mut self, id: TabId, foreground: bool) -> Task<Message> {
         self.session_dirty = true;
         self.views.insert(id, TabView::opened());
         if foreground {
@@ -1375,6 +1432,12 @@ impl Aero {
         }
     }
 
+    /// The strip has another order; the pages stay as they are.
+    fn tabs_changed(&mut self) -> Task<Message> {
+        self.session_dirty = true;
+        self.handle(Message::ClosePanel)
+    }
+
     /// A loaded tab goes once its page has closed: the page may ask to stay.
     fn close_tab(&mut self, id: TabId) -> Task<Message> {
         if self.created.contains(&id) {
@@ -1387,7 +1450,7 @@ impl Aero {
     fn remove_tab(&mut self, id: TabId) -> Task<Message> {
         self.views.remove(&id);
         self.tracks.forget(id.0);
-        if self.shown == Some(id) {
+        if self.shown.first() == Some(&id) {
             self.close_find(id);
         }
         let was_active = self.active_id() == Some(id);
@@ -1407,14 +1470,14 @@ impl Aero {
 
     /// Lets tabs the user has not looked at for a while give their memory back.
     fn sleep_unused_tabs(&mut self) {
-        let (now, active) = (Instant::now(), self.active_id());
+        let now = Instant::now();
         let activity: Vec<TabActivity> = self
             .tabs
             .iter()
             .map(|t| TabActivity {
                 id: t.id,
                 last_active: *self.views.entry(t.id).or_default().left.get_or_insert(now),
-                is_active: Some(t.id) == active,
+                is_active: self.tabs.is_shown(t.id),
                 pinned: t.pinned,
                 sleeping: !self.created.contains(&t.id),
             })
@@ -1481,8 +1544,8 @@ impl Aero {
             }
             Shortcut::SelectTab(_) | Shortcut::LastTab => {
                 let id = match s {
-                    Shortcut::SelectTab(i) => self.tabs.iter().nth(i),
-                    _ => self.tabs.iter().last(),
+                    Shortcut::SelectTab(i) => self.tabs.iter().filter(|t| !self.tabs.is_hidden(t)).nth(i),
+                    _ => self.tabs.iter().rfind(|t| !self.tabs.is_hidden(t)),
                 }
                 .map(|t| t.id);
                 if let Some(id) = id {
@@ -1552,6 +1615,7 @@ impl Aero {
             return;
         }
         let active = self.active_id();
+        let is_new = |id| self.tabs.get(id).is_none_or(|t| t.state == TabState::NewTab);
         let tabs: Vec<SessionTab> = self
             .tabs
             .iter()
@@ -1561,9 +1625,17 @@ impl Aero {
                 title: t.title.clone(),
                 pinned: t.pinned,
                 active: Some(t.id) == active,
+                group: t.group.map(|g| g.0 as i64),
+                share: self.tabs.split(t.id).filter(|s| s.left == t.id && !is_new(s.right)).map(|s| (s.share * 100.0).round() as u8),
             })
             .collect();
-        if let Err(e) = self.store.save_session(&tabs) {
+        let groups = self.tabs.groups().iter().map(|g| SessionGroup {
+            id: g.id.0 as i64,
+            name: g.name.clone(),
+            color: g.color,
+            collapsed: g.collapsed,
+        });
+        if let Err(e) = self.store.save_session(&tabs, &groups.collect::<Vec<_>>()) {
             eprintln!("session: {e}");
         }
     }
@@ -1718,9 +1790,113 @@ impl Aero {
                 self.tabs.activate(id);
                 return self.show_active();
             }
-            Message::TabMoved(id, to) => {
-                self.tabs.move_to(id, to);
+            Message::Moved(id, to) => {
+                if self.tabs.group(GroupId(id)).is_some() {
+                    self.tabs.move_group_before(GroupId(id), to.before);
+                } else {
+                    self.tabs.move_before(TabId(id), to.before, to.group);
+                }
                 self.session_dirty = true;
+            }
+            Message::ShowBeside(id) => {
+                let Some(active) = self.active_id() else { return Task::none() };
+                let is_new = |id| self.tabs.get(id).is_none_or(|t| t.state == TabState::NewTab);
+                if id != active {
+                    // The new-tab page exists once, so not twice at a time.
+                    if !(is_new(id) && is_new(active)) {
+                        self.tabs.set_side_by_side(active, id, 0.5);
+                    }
+                } else if !is_new(active) {
+                    let new = self.tabs.open(None, true);
+                    self.views.insert(new, TabView::opened());
+                    self.tabs.set_side_by_side(active, new, 0.5);
+                }
+                return self.show_active();
+            }
+            Message::EndSplit(id) => {
+                self.tabs.end_split(id);
+                return self.show_active();
+            }
+            Message::SwapSides(id) => {
+                self.tabs.swap_sides(id);
+                return self.show_active();
+            }
+            Message::Share(share) => {
+                if let Some(id) = self.active_id() {
+                    self.tabs.set_share(id, share);
+                    self.sync_views();
+                }
+            }
+            Message::ShareChosen => self.session_dirty = true,
+            Message::PanePressed(id) => {
+                self.tabs.activate(id);
+                return self.show_active();
+            }
+            Message::NewGroup(id) => {
+                let used = |c: &u8| self.tabs.groups().iter().filter(|g| g.color == *c).count();
+                let color = (0..theme::GROUPS.len() as u8).min_by_key(used).unwrap_or(0);
+                if let Some(g) = self.tabs.new_group(id, String::new(), color) {
+                    self.session_dirty = true;
+                    self.drop_panel();
+                    self.panel = Some(Panel::Group(g));
+                    self.sync_views();
+                    self.focus_shell();
+                    return operation::focus(GROUP_NAME_ID);
+                }
+            }
+            Message::JoinGroup(id, group) => {
+                self.tabs.join(id, group);
+                return self.tabs_changed();
+            }
+            Message::LeaveGroup(id) => {
+                self.tabs.leave_group(id);
+                return self.tabs_changed();
+            }
+            Message::GroupPressed(id) => self.tracks.hold(id.0),
+            Message::GroupReleased(id) => {
+                if !self.tracks.was_moved()
+                    && let Some(g) = self.tabs.group(id)
+                {
+                    return self.handle(Message::CollapseGroup(id, !g.collapsed));
+                }
+            }
+            Message::CollapseGroup(id, on) => {
+                let before = self.active_id();
+                self.tabs.set_collapsed(id, on);
+                self.session_dirty = true;
+                if let Some(now) = self.active_id().filter(|_| self.active_id() != before) {
+                    self.views.entry(now).or_insert_with(TabView::opened);
+                    return self.show_active();
+                }
+                return self.handle(Message::ClosePanel);
+            }
+            Message::GroupName(id, name) => {
+                if let Some(g) = self.tabs.group_mut(id) {
+                    g.name = name;
+                    self.session_dirty = true;
+                }
+            }
+            Message::GroupColor(id, color) => {
+                if let Some(g) = self.tabs.group_mut(id) {
+                    g.color = color;
+                    self.session_dirty = true;
+                }
+            }
+            Message::NewTabInGroup(group) => {
+                let id = self.tabs.open(None, true);
+                self.tabs.join(id, group);
+                return self.opened(id, true);
+            }
+            Message::DissolveGroup(id) => {
+                self.tabs.dissolve(id);
+                return self.tabs_changed();
+            }
+            Message::CloseGroup(id) => {
+                let tabs: Vec<TabId> = self.tabs.in_group(id).map(|t| t.id).collect();
+                // Another tab comes to the front first, so that not each of these does.
+                let mut all = vec![self.handle(Message::CollapseGroup(id, true))];
+                all.extend(tabs.into_iter().map(|id| self.close_tab(id)));
+                return Task::batch(all);
             }
             // Clicking one of our text fields does not by itself take the
             // keyboard away from the page's window.
@@ -2355,9 +2531,14 @@ impl Aero {
                     // Already so with F11; the page now has the screen too.
                     return Task::none();
                 }
-                if Some(tab) != self.active_id() || self.closing {
+                if !self.tabs.is_shown(tab) || self.closing {
                     self.engine.exit_fullscreen(tab);
                     return Task::none();
+                }
+                if Some(tab) != self.active_id() {
+                    self.tabs.activate(tab);
+                    let front = self.show_active();
+                    return Task::batch([front, self.enter_fullscreen(tab)]);
                 }
                 return self.enter_fullscreen(tab);
             }
@@ -2479,6 +2660,11 @@ impl Aero {
                 }
             }
             EngineEvent::Shortcut(s) => return self.on_shortcut(s),
+            // The other one of two side by side was clicked.
+            EngineEvent::PageFocused { tab } if Some(tab) != self.active_id() && self.tabs.is_shown(tab) && !self.closing => {
+                self.tabs.activate(tab);
+                return self.show_active();
+            }
             EngineEvent::PageFocused { tab } if Some(tab) == self.active_id() => {
                 self.page_focus = true;
                 self.close_popup();
@@ -2491,8 +2677,14 @@ impl Aero {
                 }
             }
             // Aero's own pages are not for sites to open.
-            EngineEvent::OpenRequested { url, kind: PopupKind::Tab { foreground }, .. } if !url.starts_with("aero:") => {
-                return self.open_tab(Some(url), foreground);
+            EngineEvent::OpenRequested { opener, url, kind: PopupKind::Tab { foreground } } if !url.starts_with("aero:") => {
+                let id = self.tabs.open_from(opener, url, foreground);
+                return self.opened(id, foreground);
+            }
+            EngineEvent::OpenRequested { opener, url, kind: PopupKind::Beside } if !url.starts_with("aero:") => {
+                let id = self.tabs.open_from(opener, url, true);
+                self.tabs.set_side_by_side(opener, id, 0.5);
+                return self.opened(id, true);
             }
             EngineEvent::ExtensionTab { url } => return self.open_tab(Some(url), true),
             EngineEvent::SearchRequested { text, .. } => {
@@ -2537,7 +2729,7 @@ impl Aero {
                     t.state = TabState::Sleeping;
                 }
                 self.end_visits();
-                if !self.closing && Some(tab) == self.active_id() {
+                if !self.closing && self.tabs.is_shown(tab) {
                     // The user came back while it was closing.
                     return self.show_active();
                 }
@@ -2578,12 +2770,33 @@ fn zoom_key(url: &str) -> String {
 
 /// Reopens the last session: only the tab that was active loads, the others
 /// sleep until they are clicked.
-fn restore_session(tabs: &mut Tabs, saved: Vec<SessionTab>) {
+fn restore_session(tabs: &mut Tabs, saved: Vec<SessionTab>, groups: Vec<SessionGroup>) {
     let mut active = None;
+    let mut made: HashMap<i64, GroupId> = HashMap::new();
+    let mut beside = Vec::new();
+    let mut left = None;
     for t in saved {
         let id = tabs.restore(t.url, t.title, t.pinned);
+        if let Some(g) = t.group.and_then(|g| groups.iter().find(|x| x.id == g)) {
+            match made.get(&g.id) {
+                Some(group) => tabs.join(id, *group),
+                None => made.extend(tabs.new_group(id, g.name.clone(), g.color).map(|new| (g.id, new))),
+            }
+        }
+        if let Some((left, share)) = left.take() {
+            beside.push((left, id, share));
+        }
+        left = t.share.map(|share| (id, share as f32 / 100.0));
         if t.active {
             active = Some(id);
+        }
+    }
+    for (left, right, share) in beside {
+        tabs.set_side_by_side(left, right, share);
+    }
+    for (old, new) in made {
+        if let Some(g) = tabs.group_mut(new) {
+            g.collapsed = groups.iter().any(|g| g.id == old && g.collapsed);
         }
     }
     if let Some(id) = active {

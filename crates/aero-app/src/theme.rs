@@ -124,6 +124,20 @@ pub const STRIP_LOGO_W: f32 = 52.0;
 pub const STRIP_CLOCK_W: f32 = 58.0;
 pub const TAB_MAX_W: f32 = 230.0;
 pub const TAB_RADIUS: f32 = 10.0;
+/// Colours of tab groups.
+pub const GROUPS: [Color; 8] = [
+    rgb(0x8fb8ff),
+    rgb(0xff9e94),
+    rgb(0xf3cf6b),
+    rgb(0x9fdc94),
+    rgb(0xff9fd0),
+    rgb(0xc7a6ff),
+    rgb(0x7fdedb),
+    rgb(0xffb27a),
+];
+/// The sign before a group's tabs.
+pub const SIGN_H: f32 = 22.0;
+pub const SIGN_MAX_W: f32 = 130.0;
 pub const TAB_TEXT: Color = rgb(0xc6c5c9);
 pub const TAB_TEXT_ACTIVE: Color = Color::WHITE;
 pub const CLOCK_TEXT: Color = rgb(0xc0bfc3);

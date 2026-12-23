@@ -18,6 +18,7 @@ const SAVE_IMAGE: i32 = 26504;
 const COPY_IMAGE_URL: i32 = 26505;
 const SEARCH: i32 = 26506;
 const INSPECT: i32 = 26507;
+const OPEN_BESIDE: i32 = 26508;
 
 wrap_context_menu_handler! {
     pub struct AeroMenu {
@@ -38,6 +39,7 @@ wrap_context_menu_handler! {
             let mut ours: Vec<(i32, String)> = Vec::new();
             if !uf(&p.link_url()).is_empty() {
                 ours.push((OPEN_LINK, "Bağlantıyı yeni sekmede aç".into()));
+                ours.push((OPEN_BESIDE, "Bağlantıyı yan yana aç".into()));
                 ours.push((COPY_LINK, "Bağlantı adresini kopyala".into()));
             }
             if p.media_type() == ContextMenuMediaType::IMAGE && !uf(&p.source_url()).is_empty() {
@@ -69,13 +71,14 @@ wrap_context_menu_handler! {
             _event_flags: EventFlags,
         ) -> i32 {
             let (Some(b), Some(p)) = (browser, params) else { return 0 };
-            let open = |url| {
-                let kind = PopupKind::Tab { foreground: false };
+            let behind = PopupKind::Tab { foreground: false };
+            let open = |url, kind| {
                 self.shared.send(EngineEvent::OpenRequested { opener: self.tab, url, kind });
             };
             match command_id {
-                OPEN_LINK => open(uf(&p.link_url())),
-                OPEN_IMAGE => open(uf(&p.source_url())),
+                OPEN_LINK => open(uf(&p.link_url()), behind),
+                OPEN_BESIDE => open(uf(&p.link_url()), PopupKind::Beside),
+                OPEN_IMAGE => open(uf(&p.source_url()), behind),
                 COPY_LINK => copy(&uf(&p.unfiltered_link_url())),
                 COPY_IMAGE_URL => copy(&uf(&p.source_url())),
                 SAVE_IMAGE => {

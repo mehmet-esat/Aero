@@ -1,4 +1,4 @@
-use aero_store::{SessionTab, Store};
+use aero_store::{SessionGroup, SessionTab, Store};
 
 fn urls(s: &Store, q: &str) -> Vec<String> {
     s.suggest(q, 6).unwrap().into_iter().map(|e| e.url).collect()
@@ -50,11 +50,31 @@ fn set_title_only_touches_visited_pages() {
 #[test]
 fn session_roundtrip_preserves_order_and_flags() {
     let s = Store::open_in_memory().unwrap();
-    let tab = |u: &str, pinned, active| SessionTab { url: u.into(), title: u.to_uppercase(), pinned, active };
-    let tabs = [tab("b", true, false), tab("a", false, true), tab("c", false, false)];
-    s.save_session(&[tab("old", false, true)]).unwrap();
-    s.save_session(&tabs).unwrap();
+    let tab = |u: &str, pinned, active| SessionTab { url: u.into(), title: u.to_uppercase(), pinned, active, ..Default::default() };
+    let group = |id, name: &str| SessionGroup { id, name: name.into(), color: 3, collapsed: id == 7 };
+    let mut tabs = [tab("b", true, false), tab("a", false, true), tab("c", false, false)];
+    (tabs[1].group, tabs[2].group, tabs[1].share) = (Some(7), Some(7), Some(65));
+    s.save_session(&[tab("old", false, true)], &[group(1, "eski")]).unwrap();
+    s.save_session(&tabs, &[group(7, "İş")]).unwrap();
     assert_eq!(s.load_session().unwrap(), tabs);
+    assert_eq!(s.load_groups().unwrap(), [group(7, "İş")]);
+}
+
+#[test]
+fn a_file_of_an_older_aero_keeps_what_it_has() {
+    let dir = std::env::temp_dir().join(format!("aero-store-old-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("aero.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../src/schema.sql")).unwrap();
+    db.execute("INSERT INTO session (pos, url, title, pinned, active) VALUES (0, 'a', 'A', 1, 1)", []).unwrap();
+    drop(db);
+    let s = Store::open(&path).unwrap();
+    let old = SessionTab { url: "a".into(), title: "A".into(), pinned: true, active: true, ..Default::default() };
+    assert_eq!(s.load_session().unwrap(), [old]);
+    assert!(s.load_groups().unwrap().is_empty());
+    drop(s);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -72,7 +92,7 @@ fn schema_migrates_from_empty_file() {
     assert_eq!(s.get_setting("k").unwrap().as_deref(), Some("v"));
     drop(s);
     let db = rusqlite::Connection::open(&path).unwrap();
-    assert_eq!(db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    assert_eq!(db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
     drop(db);
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -14,6 +14,8 @@ use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PopupKind {
     Tab { foreground: bool },
+    /// On the same screen as the page it comes from.
+    Beside,
     Window { w: i32, h: i32 },
 }
 

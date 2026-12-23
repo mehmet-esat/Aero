@@ -1,18 +1,20 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
 use crate::anim::{Loading, appear, button, on_hover, part, smooth};
-use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, News, Panel, TabView, Trouble};
+use crate::app::{ADDRESS_ID, Aero, FIND_ID, GROUP_NAME_ID, HISTORY_ID, Message, News, Panel, TabView, Trouble};
 use crate::extensions::Extension;
 use crate::frame::{self, Part};
 use crate::permissions::{self, Choice};
 use crate::settings::TabLayout;
-use crate::strip::{self, Birth, glide};
+use crate::split;
+use crate::strip::{self, Birth, Kind, glide};
 use crate::update::{self, State as UpdateState};
 use crate::{downloads, home, icons, settings_page, setup, theme};
 use aero_core::engine::{Download, DownloadState};
 use aero_core::filter::{Danger, site_of};
+use aero_core::ids::{GroupId, TabId};
 use aero_core::shortcuts::Shortcut;
-use aero_core::tabs::{Tab, TabState};
+use aero_core::tabs::{Group, Tab, TabState};
 use iced::widget::svg::Handle;
 use iced::widget::{
     Space, column, container, image, mouse_area, opaque, progress_bar, row, scrollable, space, stack, svg, text, text_input,
@@ -217,13 +219,87 @@ pub fn window_buttons<'a>(s: &Aero, h: f32) -> El<'a> {
 
 /// Tabs shrink together once they no longer fit side by side.
 fn tab_width(s: &Aero) -> f32 {
-    let pinned = s.tabs.iter().filter(|t| t.pinned).count() as f32;
-    let others = (s.tabs.len() as f32 - pinned).max(1.0);
+    let shown = || s.tabs.iter().filter(|t| !s.tabs.is_hidden(t));
+    let pinned = shown().filter(|t| t.pinned).count() as f32;
+    let others = (shown().count() as f32 - pinned).max(1.0);
+    let signs: f32 = s.tabs.groups().iter().map(|g| sign_width(s, g) + theme::TAB_GAP).sum();
     let logo = if s.is_narrow() { 0.0 } else { theme::STRIP_LOGO_W };
     let clock = if shows_clock(s) { theme::STRIP_CLOCK_W } else { 0.0 };
-    let room = s.size.width - theme::STRIP_BUTTONS_W - theme::CAPTION_W - theme::GRAB_W - logo - clock - pinned * (theme::TAB_PINNED_W + theme::TAB_GAP);
+    let room = s.size.width - signs - theme::STRIP_BUTTONS_W - theme::CAPTION_W - theme::GRAB_W - logo - clock - pinned * (theme::TAB_PINNED_W + theme::TAB_GAP);
     let ideal = (s.size.width * 0.15).clamp(theme::TAB_MIN_W, theme::TAB_MAX_W);
     ideal.min(room / others - theme::TAB_GAP).max(theme::TAB_PINNED_W)
+}
+
+fn group_color(g: &Group) -> Color {
+    theme::GROUPS[g.color as usize % theme::GROUPS.len()]
+}
+
+/// What stands on a group's sign: its name, and how many tabs it hides.
+fn sign_text(s: &Aero, g: &Group) -> String {
+    let hidden = if g.collapsed { s.tabs.in_group(g.id).count().to_string() } else { String::new() };
+    [g.name.trim(), &hidden].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("  ")
+}
+
+/// About as wide as its text; without one it is a dot.
+fn sign_width(s: &Aero, g: &Group) -> f32 {
+    match sign_text(s, g).chars().count() {
+        0 => 14.0,
+        n => (n as f32 * 7.2 + 18.0).min(theme::SIGN_MAX_W),
+    }
+}
+
+/// Moves its group; a click hides the tabs or shows them.
+fn sign<'a>(s: &Aero, g: &Group, w: f32, h: f32, label: String) -> El<'a> {
+    let color = group_color(g);
+    let face = container(text(label).size(12).font(SEMIBOLD).color(theme::mix(Color::BLACK, color, 0.12)).wrapping(text::Wrapping::None))
+        .center_x(w)
+        .center_y(h)
+        .clip(true);
+    let id = g.id;
+    let face = mouse_area(face)
+        .on_press(Message::GroupPressed(id))
+        .on_release(Message::GroupReleased(id))
+        .on_right_press(Message::TogglePanel(Panel::Group(id)))
+        .interaction(iced::mouse::Interaction::Pointer);
+    glide(id.0, &s.tracks, Birth::Grows, [color, theme::mix(color, Color::WHITE, 0.35)], (h / 2.0).min(8.0), face)
+}
+
+/// The strip's tabs and the signs of their groups, with something in every gap.
+/// `gap` gets the two beside it; one is missing at a sign.
+fn pieces<'a>(
+    s: &'a Aero,
+    tab: impl Fn(&'a Tab) -> El<'a>,
+    sign: impl Fn(&'a Group) -> El<'a>,
+    gap: impl Fn(Option<&'a Tab>, Option<&'a Tab>) -> Option<El<'a>>,
+) -> Vec<strip::Piece<'a>> {
+    let mut all: Vec<strip::Piece> = Vec::new();
+    let mut before: Option<&Tab> = None;
+    let mut group = None;
+    let push = |all: &mut Vec<strip::Piece<'a>>, piece: strip::Piece<'a>, from, to| {
+        if !all.is_empty()
+            && let Some(gap) = gap(from, to)
+        {
+            all.push((Kind::Gap, gap));
+        }
+        all.push(piece);
+    };
+    for t in s.tabs.iter() {
+        if t.group != group {
+            group = t.group;
+            if let Some(g) = group.and_then(|g| s.tabs.group(g)) {
+                let kind = Kind::Sign { group: g.id, first: t.id, collapsed: g.collapsed };
+                push(&mut all, (kind, sign(g)), before.take(), None);
+            }
+        }
+        if s.tabs.is_hidden(t) {
+            continue;
+        }
+        let joined = s.tabs.split(t.id).is_some_and(|s| s.left == t.id);
+        let kind = Kind::Tab { id: t.id, pinned: t.pinned, group: t.group, joined };
+        push(&mut all, (kind, tab(t)), before, Some(t));
+        before = Some(t);
+    }
+    all
 }
 
 /// Press activates and takes the tab in hand, middle click closes, right click
@@ -259,11 +335,20 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
     let tab = |t: &'a Tab| -> El<'a> {
         let on = Some(t.id) == active;
         let color = tab_color(t, on);
-        let colors = if on { [theme::tab_active_bg(); 2] } else { [Color::TRANSPARENT, Color { a: 0.05, ..Color::WHITE }] };
-        let glide = |content: El<'a>| glide(t.id.0, &s.tracks, Birth::Grows, colors, theme::TAB_RADIUS, content);
+        let colors = match on {
+            true => [theme::tab_active_bg(); 2],
+            // Its page is on the screen, too.
+            false if s.tabs.is_shown(t.id) => [Color { a: 0.5, ..theme::tab_active_bg() }, Color { a: 0.8, ..theme::tab_active_bg() }],
+            false => [Color::TRANSPARENT, Color { a: 0.05, ..Color::WHITE }],
+        };
+        let line = t.group.and_then(|g| s.tabs.group(g)).map(group_color);
+        let glide = |content: El<'a>, w: f32| {
+            let line = line.map(|c| container(fill(w - 16.0, 2.0, c)).width(w).height(theme::TAB_H).align_x(Alignment::Center).align_y(Alignment::End));
+            glide(t.id.0, &s.tracks, Birth::Grows, colors, theme::TAB_RADIUS, stack![content].push(line))
+        };
         if t.pinned || tab_w < theme::TAB_ICON_ONLY_W {
             let w = if t.pinned { theme::TAB_PINNED_W } else { tab_w };
-            return glide(tab_mouse(t, container(marked_icon(s, t, color)).center_x(w).center_y(theme::TAB_H)));
+            return glide(tab_mouse(t, container(marked_icon(s, t, color)).center_x(w).center_y(theme::TAB_H)), w);
         }
         let label = row![
             tab_icon(s, t, color),
@@ -291,20 +376,21 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
         .align_y(Alignment::Center)
         .padding(Padding { right: 4.0, ..Padding::ZERO });
         // The close button shows on the active tab and on hover, as in the design.
-        glide(if on { stack![tab_mouse(t, base), close, top_light(tab_w)].into() } else { stack![tab_mouse(t, base), on_hover(close)].into() })
+        glide(if on { stack![tab_mouse(t, base), close, top_light(tab_w)].into() } else { stack![tab_mouse(t, base), on_hover(close)].into() }, tab_w)
     };
-    // A hairline in the gap between two tabs that are not active.
-    let mut tabs: Vec<strip::Piece> = Vec::new();
-    let mut before: Option<&Tab> = None;
-    for t in s.tabs.iter() {
-        if let Some(b) = before {
-            let line = Some(b.id) != active && Some(t.id) != active;
-            let color = if line { theme::HAIRLINE } else { Color::TRANSPARENT };
-            tabs.push((None, container(fill(1.0, 18.0, color)).center_x(theme::TAB_GAP).into()));
-        }
-        tabs.push((Some((t.id, t.pinned)), tab(t)));
-        before = Some(t);
-    }
+    // A hairline in the gap between two tabs that are not on the screen, and a mark
+    // between two that are shown side by side.
+    let gap = |from: Option<&Tab>, to: Option<&Tab>| -> Option<El<'a>> {
+        let pair = from.zip(to).is_some_and(|(a, b)| s.tabs.partner(a.id) == Some(b.id));
+        let line = from.zip(to).is_some_and(|(a, b)| !s.tabs.is_shown(a.id) && !s.tabs.is_shown(b.id));
+        let (w, h, color) = match (pair, line) {
+            (true, _) => (theme::TAB_GAP, 16.0, theme::accent()),
+            (_, true) => (1.0, 18.0, theme::HAIRLINE),
+            _ => (1.0, 18.0, Color::TRANSPARENT),
+        };
+        Some(container(fill(w, h, color)).center_x(theme::TAB_GAP).into())
+    };
+    let tabs = pieces(s, tab, |g| sign(s, g, sign_width(s, g), theme::SIGN_H, sign_text(s, g)), gap);
 
     // Also when it is left out, so that Windows does not take a tab for it.
     let brand = part(Part::Logo, if s.is_narrow() {
@@ -342,13 +428,23 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
 
 fn rail(s: &Aero) -> El<'_> {
     let active = s.active_id();
-    let tabs = s.tabs.iter().map(|t| {
+    let tab = |t: &Tab| {
         let on = Some(t.id) == active;
         let color = tab_color(t, on);
-        let colors = if on { [theme::tab_active_bg(); 2] } else { [Color::TRANSPARENT, theme::HOVER] };
+        let colors = match on {
+            true => [theme::tab_active_bg(); 2],
+            false if s.tabs.is_shown(t.id) => [Color { a: 0.5, ..theme::tab_active_bg() }, Color { a: 0.8, ..theme::tab_active_bg() }],
+            false => [Color::TRANSPARENT, theme::HOVER],
+        };
+        let line = t.group.and_then(|g| s.tabs.group(g)).map(|g| container(fill(2.0, 24.0, group_color(g))).center_y(theme::RAIL_TAB));
         let tile = container(marked_icon(s, t, color)).center(theme::RAIL_TAB);
-        (Some((t.id, t.pinned)), glide(t.id.0, &s.tracks, Birth::Fades, colors, theme::TAB_RADIUS, tab_mouse(t, tile)))
-    });
+        glide(t.id.0, &s.tracks, Birth::Fades, colors, theme::TAB_RADIUS, stack![tab_mouse(t, tile)].push(line))
+    };
+    let short = |g: &Group| {
+        let name: String = g.name.trim().chars().take(4).collect();
+        if name.is_empty() && g.collapsed { s.tabs.in_group(g.id).count().to_string() } else { name }
+    };
+    let tabs = pieces(s, tab, |g| sign(s, g, theme::RAIL_TAB, if short(g).is_empty() { 8.0 } else { 20.0 }, short(g)), |_, _| None);
     // More tabs than fit scroll with the wheel, without a scroll bar.
     let list = scrollable(container(strip::column(&s.tracks, 8.0, tabs)).center_x(theme::RAIL_W))
         .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::hidden()));
@@ -645,7 +741,7 @@ fn find_bar(s: &Aero) -> Option<El<'_>> {
 }
 
 fn permission_bar(s: &Aero) -> Option<El<'_>> {
-    let ask = s.permissions.current(s.active_id())?;
+    let ask = s.asked()?;
     let choose = |c| Message::Answer(ask.id, c);
     // A frame of another site is asked about every time.
     let always = ask.own.then(|| action("İzin ver", true, choose(Choice::Always)));
@@ -677,35 +773,54 @@ fn fullscreen_hint(s: &Aero) -> Option<El<'_>> {
 
 // ---------- page area ----------
 
-fn page_area(s: &Aero) -> El<'_> {
-    let tab = s.tabs.active();
-    let error = s.active_id().and_then(|id| s.views.get(&id)).and_then(|v| v.error.clone());
-    let id = s.active_id();
-    let inner: El = match (tab.map(|t| t.state), error) {
-        (Some(TabState::NewTab), _) | (None, _) => appear(("home", id), (0.0, 0.0), 260, home::view(s)).into(),
+/// What Aero itself draws for a tab. A page has a window of its own over it.
+fn page_of(s: &Aero, id: Option<TabId>, width: f32) -> El<'_> {
+    let state = id.and_then(|id| s.tabs.get(id)).map(|t| t.state);
+    let error = id.and_then(|id| s.views.get(&id)).and_then(|v| v.error.clone());
+    match (state, error) {
+        (Some(TabState::NewTab), _) | (None, _) => appear(("home", id), (0.0, 0.0), 260, home::view(s, width)).into(),
         (Some(TabState::Settings), _) => appear(("settings", id), (0.0, 18.0), 420, settings_page::view(s)).into(),
         (_, Some((url, Trouble::Failed(why)))) => appear(("error", id), (0.0, 14.0), 420, error_page(url, why)).into(),
         (_, Some((url, Trouble::Danger(what, _)))) => appear(("danger", id), (0.0, 14.0), 420, danger_page(url, what)).into(),
         _ => Space::new().width(Length::Fill).height(Length::Fill).into(),
-    };
+    }
+}
+
+fn page_area(s: &Aero) -> El<'_> {
     let pad = match s.settings.tab_layout {
         TabLayout::Top => Padding { top: 0.0, right: theme::PAGE_PAD, bottom: theme::PAGE_PAD, left: theme::PAGE_PAD },
         TabLayout::Left => Padding { top: 0.0, right: theme::PAGE_PAD, bottom: theme::PAGE_PAD, left: 0.0 },
     };
-    container(
-        container(inner)
-            .padding(1)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .clip(true)
-            .style(|_| container::Style {
-                background: Some(Background::Color(theme::page_bg())),
-                border: Border { radius: theme::PAGE_RADIUS.into(), width: 1.0, color: theme::PAGE_BORDER },
-                ..Default::default()
-            }),
-    )
-    .padding(pad)
-    .into()
+    let split = s.active_id().and_then(|id| s.tabs.split(id));
+    let Some(split) = split else {
+        return container(frame_around(page_of(s, s.active_id(), s.size.width), 1.0, theme::PAGE_BORDER)).padding(pad).into();
+    };
+    // As in `Aero::panes`.
+    let (x, _, w, _) = s.page_rect();
+    let (left, _) = split::widths(w + 2.0, split.share);
+    let one = |id: TabId, w: f32| {
+        let on = s.active_id() == Some(id);
+        let color = if on { Color { a: 0.75, ..theme::accent() } } else { theme::PAGE_BORDER };
+        split::pane((!on).then_some(Message::PanePressed(id)), frame_around(page_of(s, Some(id), w), 2.0, color))
+    };
+    let right = w + 2.0 - left - split::GAP;
+    let both = row![container(one(split.left, left)).width(left), split::divider(x - 1.0, w + 2.0), one(split.right, right)];
+    container(both).padding(pad).into()
+}
+
+/// The page's rounded place.
+fn frame_around<'a>(inner: El<'a>, width: f32, color: Color) -> El<'a> {
+    container(inner)
+        .padding(width)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .clip(true)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(theme::page_bg())),
+            border: Border { radius: theme::PAGE_RADIUS.into(), width, color },
+            ..Default::default()
+        })
+        .into()
 }
 
 fn error_page<'a>(url: String, why: String) -> El<'a> {
@@ -777,8 +892,10 @@ fn placed<'a>(s: &'a Aero, p: &Panel, leaves: bool) -> El<'a> {
     let all = |x, y| container(content).width(Length::Fill).height(Length::Fill).align_x(x).align_y(y);
     let top = top + theme::PANEL_GAP;
     let place = match p {
-        Panel::Tab(id) => {
-            let at = s.tracks.place(id.0).unwrap_or_default();
+        Panel::Tab(TabId(id)) | Panel::Group(GroupId(id)) => {
+            // A group that was just made has no sign yet; its first tab is there.
+            let first = || s.tabs.in_group(GroupId(*id)).next().and_then(|t| s.tracks.place(t.id.0));
+            let at = s.tracks.place(*id).or_else(first).unwrap_or_default();
             let (x, y) = if s.settings.tab_layout == TabLayout::Left { (left, at.y) } else { (at.x, at.y + at.height + 4.0) };
             let x = x.min(s.size.width - theme::PANEL_W - theme::PANEL_GAP).max(theme::PANEL_GAP);
             all(Alignment::Start, Alignment::Start).padding(Padding { top: y, left: x, ..Padding::ZERO })
@@ -930,6 +1047,13 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(option("Yer imleri".into(), Message::TogglePanel(Panel::Bookmarks)));
             items.push(option("Geçmiş   (Ctrl+H)".into(), Message::TogglePanel(Panel::History)));
             items.push(option("İndirilenler   (Ctrl+J)".into(), Message::TogglePanel(Panel::Downloads)));
+            if let Some(t) = s.tabs.active() {
+                if s.tabs.partner(t.id).is_some() {
+                    items.push(option("Yan yana görünümü bitir".into(), Message::EndSplit(t.id)));
+                } else if t.state != TabState::NewTab {
+                    items.push(option("Ekranı ikiye böl".into(), Message::ShowBeside(t.id)));
+                }
+            }
             items.push(option("Tam ekran   (F11)".into(), Message::Shortcut(Shortcut::FullScreen)));
             items.push(option("Yazdır   (Ctrl+P)".into(), Message::Shortcut(Shortcut::Print)));
             items.push(option("Ayarlar".into(), Message::OpenSettings));
@@ -1073,8 +1197,57 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                 let muted = s.views.get(&id).is_some_and(|v| v.muted);
                 items.push(option(if muted { "Sekmenin sesini aç" } else { "Sekmeyi sustur" }.into(), Message::Mute(id, !muted)));
             }
+            if s.tabs.partner(id).is_some() {
+                items.push(option("Yan yana görünümü bitir".into(), Message::EndSplit(id)));
+                items.push(option("Yerlerini değiştir".into(), Message::SwapSides(id)));
+            } else if let Some(front) = s.tabs.active() {
+                let new = |t: &Tab| t.state == TabState::NewTab;
+                if front.id == id && !new(front) {
+                    items.push(option("Yanına yeni sekme aç".into(), Message::ShowBeside(id)));
+                } else if front.id != id && !(new(front) && tab.is_some_and(new)) {
+                    items.push(option("Öndeki sayfayla yan yana aç".into(), Message::ShowBeside(id)));
+                }
+            }
+            let own = tab.and_then(|t| t.group);
+            match own {
+                Some(_) => items.push(option("Gruptan çıkar".into(), Message::LeaveGroup(id))),
+                None => items.push(option("Yeni grup yap".into(), Message::NewGroup(id))),
+            }
+            for g in s.tabs.groups().iter().filter(|g| Some(g.id) != own).take(6) {
+                let name = if g.name.trim().is_empty() { "Adsız grup" } else { g.name.trim() };
+                let dot = container(fill(10.0, 10.0, group_color(g))).padding(Padding { right: 2.0, ..Padding::ZERO });
+                let label = row![dot, text(format!("{name} grubuna ekle")).size(14).color(Color::WHITE)].spacing(10).align_y(Alignment::Center);
+                items.push(button(label).width(Length::Fill).padding(12).on_press(Message::JoinGroup(id, g.id)).style(btn_style(None)).into());
+            }
             items.push(option("Sekmeyi kapat   (Ctrl+W)".into(), Message::CloseTab(id)));
             "Sekme"
+        }
+        Panel::Group(id) => {
+            let Some(g) = s.tabs.group(id) else { return Space::new().into() };
+            let name = text_input("Grubun adı", &g.name)
+                .id(GROUP_NAME_ID)
+                .on_input(move |t| Message::GroupName(id, t))
+                .on_submit(Message::ClosePanel)
+                .size(14)
+                .padding([9, 14]);
+            items.push(small_field(s, name));
+            let colors = theme::GROUPS.iter().enumerate().map(|(i, c)| {
+                let on = g.color as usize == i;
+                let dot = container(Space::new()).width(24).height(24).style(move |_| container::Style {
+                    background: Some(Background::Color(*c)),
+                    border: Border { radius: 12.0.into(), width: if on { 3.0 } else { 0.0 }, color: Color::WHITE },
+                    ..Default::default()
+                });
+                button(dot).padding(5).on_press(Message::GroupColor(id, i as u8)).style(btn_style(None)).into()
+            });
+            items.push(container(row(colors).spacing(4)).padding([8, 0]).into());
+            items.push(option("Grupta yeni sekme".into(), Message::NewTabInGroup(id)));
+            let fold = if g.collapsed { "Sekmelerini göster" } else { "Sekmelerini gizle" };
+            items.push(option(fold.into(), Message::CollapseGroup(id, !g.collapsed)));
+            items.push(option("Grubu dağıt, sekmeler kalsın".into(), Message::DissolveGroup(id)));
+            let count = s.tabs.in_group(id).count();
+            items.push(option(format!("Gruptaki {count} sekmeyi kapat"), Message::CloseGroup(id)));
+            "Sekme grubu"
         }
         Panel::Site => {
             let site = s.active_site().unwrap_or_default();

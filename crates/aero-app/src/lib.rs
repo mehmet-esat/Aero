@@ -19,6 +19,7 @@ mod setup;
 mod site_icons;
 mod settings_page;
 mod smoke;
+mod split;
 mod strip;
 mod theme;
 mod translate;

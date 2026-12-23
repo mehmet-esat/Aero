@@ -13,6 +13,8 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | Blocking | Advertisements and trackers, including those on YouTube. Can be turned off per site |
 | Warnings | Fake sites that steal passwords and sites that spread malware are not opened; a warning stands in their place. The lists hold about 430,000 entries, are renewed once or twice a day and are searched on this computer, so no address you visit is sent anywhere |
 | Tabs | In place of the title bar or on the left, restored at the next start. A dragged tab stays under the mouse while the others make room, and pinned tabs keep to themselves. A sign shows which tab makes a sound, and a click on it mutes the tab |
+| Tab groups | Tabs under a sign with a name and one of eight colours. Drag tabs in and out, move the group by its sign, click the sign to hide its tabs. Groups are there again after a restart |
+| Split view | Two tabs side by side with a bar between them that can be moved. From the menu, from the menu of a tab, or by opening a link beside its page |
 | Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves: from a visit, from the browser you imported from, or by asking a site on the bar for its icon. They are deleted with the history |
 | Translation | In place, with Google and no key, or with Gemini or DeepL and your own key. Google's address for this is not an official service and may stop working |
 | Passwords | Saving, filling in, and a page to view and delete saved ones, through Chromium's password manager |

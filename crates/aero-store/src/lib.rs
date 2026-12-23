@@ -20,12 +20,24 @@ pub struct Bookmark {
     pub title: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionTab {
     pub url: String,
     pub title: String,
     pub pinned: bool,
     pub active: bool,
+    /// The `SessionGroup` it is in.
+    pub group: Option<i64>,
+    /// The next tab is shown beside this one, which has so many percent of the width.
+    pub share: Option<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionGroup {
+    pub id: i64,
+    pub name: String,
+    pub color: u8,
+    pub collapsed: bool,
 }
 
 /// A visited page as another browser knows it.
@@ -117,10 +129,12 @@ impl Store {
 
     fn with(mut db: Connection) -> Result<Store> {
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version == 0 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!("schema.sql"))?;
-            tx.commit()?;
+        for (made, sql) in [(1, include_str!("schema.sql")), (2, include_str!("schema-2.sql"))] {
+            if version < made {
+                let tx = db.transaction()?;
+                tx.execute_batch(sql)?;
+                tx.commit()?;
+            }
         }
         Ok(Store { db })
     }
@@ -254,25 +268,43 @@ impl Store {
     }
 
     /// Replaces the saved tab list.
-    pub fn save_session(&self, tabs: &[SessionTab]) -> Result<()> {
+    pub fn save_session(&self, tabs: &[SessionTab], groups: &[SessionGroup]) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
-        tx.execute("DELETE FROM session", [])?;
+        tx.execute_batch("DELETE FROM session; DELETE FROM session_groups;")?;
         {
             let mut add = tx.prepare_cached(
-                "INSERT INTO session (pos, url, title, pinned, active) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO session (pos, url, title, pinned, active, tab_group, share) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?;
             for (i, t) in tabs.iter().enumerate() {
-                add.execute(params![i as i64, t.url, t.title, t.pinned, t.active])?;
+                add.execute(params![i as i64, t.url, t.title, t.pinned, t.active, t.group, t.share])?;
+            }
+            let mut add = tx.prepare_cached("INSERT INTO session_groups (id, name, color, collapsed) VALUES (?1, ?2, ?3, ?4)")?;
+            for g in groups {
+                add.execute(params![g.id, g.name, g.color, g.collapsed])?;
             }
         }
         tx.commit()
     }
 
+    pub fn load_groups(&self) -> Result<Vec<SessionGroup>> {
+        self.db
+            .prepare("SELECT id, name, color, collapsed FROM session_groups ORDER BY id")?
+            .query_map([], |r| Ok(SessionGroup { id: r.get(0)?, name: r.get(1)?, color: r.get(2)?, collapsed: r.get(3)? }))?
+            .collect()
+    }
+
     pub fn load_session(&self) -> Result<Vec<SessionTab>> {
         self.db
-            .prepare("SELECT url, title, pinned, active FROM session ORDER BY pos")?
+            .prepare("SELECT url, title, pinned, active, tab_group, share FROM session ORDER BY pos")?
             .query_map([], |r| {
-                Ok(SessionTab { url: r.get(0)?, title: r.get(1)?, pinned: r.get(2)?, active: r.get(3)? })
+                Ok(SessionTab {
+                    url: r.get(0)?,
+                    title: r.get(1)?,
+                    pinned: r.get(2)?,
+                    active: r.get(3)?,
+                    group: r.get(4)?,
+                    share: r.get(5)?,
+                })
             })?
             .collect()
     }
