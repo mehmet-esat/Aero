@@ -163,7 +163,6 @@ pub const PAGE_RADIUS: f32 = 16.0;
 pub const PAGE_BORDER: Color = HAIRLINE;
 
 // New-tab page (article)
-pub const CAPTION_TEXT: Color = rgb(0xddd7d3);
 pub const PANEL_BORDER: Color = rgba(0xffffff, 0.125); // #ffffff20
 pub const BACKDROP: Color = rgba(0x061118, 0.5);
 pub const MUTED_TEXT: Color = rgb(0xcccccc);

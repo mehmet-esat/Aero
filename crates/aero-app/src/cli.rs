@@ -9,6 +9,9 @@ pub struct Cli {
     pub smoke: Option<String>,
     /// Test switch: opens only these and leaves the saved session alone.
     pub open_urls: Vec<String>,
+    /// Test switch: the window opens at this place (`x,y`) without coming to the
+    /// front, and takes clicks sent as messages. See `app::test_window`.
+    pub test_window: Option<(i32, i32)>,
     /// Addresses or files given by Windows or the user, opened as new tabs.
     pub open: Vec<String>,
 }
@@ -21,6 +24,10 @@ impl Cli {
             match a.as_str() {
                 "--profile" => cli.profile = it.next().map(PathBuf::from),
                 "--smoke" => cli.smoke = it.next(),
+                "--test-window" => {
+                    let at = it.next().unwrap_or_default();
+                    cli.test_window = at.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+                }
                 "--open-urls" => {
                     while let Some(u) = it.next_if(|n| !n.starts_with("--")) {
                         cli.open_urls.push(u);
@@ -92,5 +99,7 @@ mod tests {
     #[test]
     fn ignores_unknown_switches() {
         assert_eq!(p(&["--type=renderer", "--lang=tr"]), Cli::default());
+        assert_eq!(p(&["--test-window", "-540,-2100"]).test_window, Some((-540, -2100)));
+        assert_eq!(p(&["--test-window", "left"]).test_window, None);
     }
 }

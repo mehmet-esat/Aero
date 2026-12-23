@@ -8,7 +8,7 @@ Durumlar: ✓ tasarımla aynı · ≈ bilerek farklı (nedeni yanında) · – y
 
 | Ekran | Durum | Not |
 |---|---|---|
-| Yeni sekme: Yörünge, Bakır, Mavi saat | ✓ | Tasarımın canvas çizimi ve CSS süzgeçleri bir kez hesaplanıp JPEG yapıldı (`scripts/backdrops.py`). |
+| Yeni sekme: Yörünge ve fotoğraflar | ✓ | Yörünge tasarımın canvas çizimi (`scripts/backdrops.py`). Bakır ve Mavi saat aynı resmin boyanmış hâliydi, kaldırıldı; yerlerine 14 fotoğraf geldi (`scripts/photos.py`, kaynaklar `crates/aero-app/assets/PHOTOS.md`). |
 | Marka yazısı | ≈ | "Rota" yerine Aero; seçilen "Kanat" logosu ve çizilmiş AERO yazısı. |
 | Sekme şeridi (üstte) | ✓ | |
 | Sekme çubuğu (solda, 62 px) | ✓ | Saat bu düzende yok. |

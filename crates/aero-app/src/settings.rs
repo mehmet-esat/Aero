@@ -49,13 +49,26 @@ impl SearchEngine {
     }
 }
 
-/// The new-tab page's picture, named as in the design.
+/// The new-tab page's picture. `scripts/backdrops.py` draws the first, `scripts/photos.py`
+/// fetches the others.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Backdrop {
     #[default]
     Orbit,
-    Copper,
-    BlueHour,
+    Glacier,
+    Lake,
+    Valley,
+    Tree,
+    Forest,
+    Bamboo,
+    Waterfall,
+    Bay,
+    Desert,
+    Sunset,
+    Bridge,
+    Village,
+    Nebula,
+    Earth,
     /// No picture, a wash of the theme's colour.
     Plain,
     /// The user's own picture, see `wallpaper`.
@@ -63,14 +76,43 @@ pub enum Backdrop {
 }
 
 impl Backdrop {
-    pub const ALL: [Backdrop; 5] =
-        [Backdrop::Orbit, Backdrop::Copper, Backdrop::BlueHour, Backdrop::Plain, Backdrop::Own];
+    pub const ALL: [Backdrop; 17] = [
+        Backdrop::Orbit,
+        Backdrop::Glacier,
+        Backdrop::Lake,
+        Backdrop::Valley,
+        Backdrop::Tree,
+        Backdrop::Forest,
+        Backdrop::Bamboo,
+        Backdrop::Waterfall,
+        Backdrop::Bay,
+        Backdrop::Desert,
+        Backdrop::Sunset,
+        Backdrop::Bridge,
+        Backdrop::Village,
+        Backdrop::Nebula,
+        Backdrop::Earth,
+        Backdrop::Plain,
+        Backdrop::Own,
+    ];
 
     /// The theme colour that goes with a picture of ours.
     pub fn accent(self) -> u32 {
         match self {
-            Backdrop::Copper => 0xffb08a,
-            Backdrop::BlueHour => 0x9cc4ff,
+            Backdrop::Glacier => 0x8fd8df,
+            Backdrop::Lake => 0xb9d99a,
+            Backdrop::Valley => 0xb4cdf0,
+            Backdrop::Tree => 0x9cc8f5,
+            Backdrop::Forest => 0xa9d6b8,
+            Backdrop::Bamboo => 0xbfe38a,
+            Backdrop::Waterfall => 0xa8d8ee,
+            Backdrop::Bay => 0x8fe6d2,
+            Backdrop::Desert => 0xffb27a,
+            Backdrop::Sunset => 0xffb570,
+            Backdrop::Bridge => 0xe0a8f0,
+            Backdrop::Village => 0xf2c879,
+            Backdrop::Nebula => 0xffb088,
+            Backdrop::Earth => 0xffcf7d,
             _ => theme::PEACH,
         }
     }
@@ -78,11 +120,44 @@ impl Backdrop {
     pub fn name(self) -> &'static str {
         match self {
             Backdrop::Orbit => "Yörünge",
-            Backdrop::Copper => "Bakır",
-            Backdrop::BlueHour => "Mavi saat",
+            Backdrop::Glacier => "Buzul",
+            Backdrop::Lake => "İskele",
+            Backdrop::Valley => "Vadi",
+            Backdrop::Tree => "Yalnız ağaç",
+            Backdrop::Forest => "Sisli orman",
+            Backdrop::Bamboo => "Bambu",
+            Backdrop::Waterfall => "Şelale",
+            Backdrop::Bay => "Koy",
+            Backdrop::Desert => "Çöl gecesi",
+            Backdrop::Sunset => "Gün batımı",
+            Backdrop::Bridge => "Köprü",
+            Backdrop::Village => "Sahil kasabası",
+            Backdrop::Nebula => "Bulutsu",
+            Backdrop::Earth => "Gece dünyası",
             Backdrop::Plain => "Düz renk",
             Backdrop::Own => "Resmin",
         }
+    }
+
+    /// Who took the photo.
+    pub fn credit(self) -> Option<&'static str> {
+        Some(match self {
+            Backdrop::Glacier => "Ryan Schroeder / Unsplash",
+            Backdrop::Lake => "Ales Krivec / Unsplash",
+            Backdrop::Valley => "Tanvi Malik / Unsplash",
+            Backdrop::Tree => "Jasper van der Meij / Unsplash",
+            Backdrop::Forest => "Forrest Cavale / Unsplash",
+            Backdrop::Bamboo => "Jason Ortego / Unsplash",
+            Backdrop::Waterfall => "Jeff Sheldon / Unsplash",
+            Backdrop::Bay => "Monika Majkowska / Unsplash",
+            Backdrop::Desert => "Tim de Groot / Unsplash",
+            Backdrop::Sunset => "Gabriel Santiago / Unsplash",
+            Backdrop::Bridge => "Anders Jildén / Unsplash",
+            Backdrop::Village => "Jonas Lavoie-Levesque / Unsplash",
+            Backdrop::Nebula => "NASA, ESA, CSA, STScI (James Webb)",
+            Backdrop::Earth => "NASA (Uluslararası Uzay İstasyonu)",
+            Backdrop::Orbit | Backdrop::Plain | Backdrop::Own => return None,
+        })
     }
 }
 

@@ -5,10 +5,12 @@ Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class W {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 }
 "@
+[W]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null  # real pixels, also on a scaled screen
 $p = Get-Process -Id $ProcessId
 $h = $p.MainWindowHandle
 $r = New-Object W+RECT

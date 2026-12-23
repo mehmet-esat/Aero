@@ -1,8 +1,5 @@
-"""Draws the new-tab pictures of docs/design/Rota-v2.html (its canvas and CSS filters).
-Needs numpy and Pillow: python scripts/backdrops.py [copper blue orbit]"""
-import math
-import sys
-
+"""Draws the new-tab picture "Yörünge" of docs/design/Rota-v2.html (its canvas).
+Needs numpy and Pillow: python scripts/backdrops.py"""
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -36,25 +33,4 @@ def orbit():
     return img * (1 - alpha) + np.array([255, 232, 215]) * alpha
 
 
-def hue_rotate(img, degrees):
-    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
-    luma = np.array([[0.213, 0.715, 0.072]] * 3)
-    m = luma + c * (np.eye(3) - luma)
-    m += s * np.array([[-0.213, -0.715, 0.928], [0.143, 0.140, -0.283], [-0.787, 0.715, 0.072]])
-    return (img @ m.T).clip(0, 255)
-
-
-def sepia(img, amount):
-    full = np.array([[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]])
-    return (img @ (full * amount + np.eye(3) * (1 - amount)).T).clip(0, 255)
-
-
-THEMES = {
-    "orbit": lambda i: i,
-    "copper": lambda i: hue_rotate(sepia(i, 0.48), -30),
-    "blue": lambda i: hue_rotate(i, 205),
-}
-base = orbit()
-for name in sys.argv[1:] or THEMES:
-    out = Image.fromarray(THEMES[name](base).round().astype("uint8"))
-    out.save(f"crates/aero-app/assets/newtab-{name}.jpg", quality=90, subsampling=0)
+Image.fromarray(orbit().round().astype("uint8")).save("crates/aero-app/assets/newtab-orbit.jpg", quality=90, subsampling=0)

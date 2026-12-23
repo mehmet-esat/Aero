@@ -103,31 +103,35 @@ pub fn site_name<'a>(site: &str, titles: impl Iterator<Item = &'a str>) -> Strin
 /// a new id means the JPEG is decoded and the page repainted on each redraw.
 fn built_in(b: Backdrop, small: bool) -> Option<image::Handle> {
     macro_rules! load {
-        ($($file:literal),*) => { LazyLock::new(|| [$(image::Handle::from_bytes(&include_bytes!($file)[..])),*]) };
+        ($($kind:ident = $name:literal),*) => {
+            match b {
+                $(Backdrop::$kind => {
+                    static ALL: LazyLock<[image::Handle; 2]> = LazyLock::new(|| [
+                        image::Handle::from_bytes(&include_bytes!(concat!("../assets/newtab-", $name, ".jpg"))[..]),
+                        image::Handle::from_bytes(&include_bytes!(concat!("../assets/thumb-", $name, ".jpg"))[..]),
+                    ]);
+                    Some(ALL[small as usize].clone())
+                })*
+                Backdrop::Plain | Backdrop::Own => None,
+            }
+        };
     }
-    static ALL: LazyLock<[image::Handle; 3]> =
-        load!("../assets/newtab-orbit.jpg", "../assets/newtab-copper.jpg", "../assets/newtab-blue.jpg");
-    static SMALL: LazyLock<[image::Handle; 3]> =
-        load!("../assets/thumb-orbit.jpg", "../assets/thumb-copper.jpg", "../assets/thumb-blue.jpg");
-    let i = match b {
-        Backdrop::Orbit => 0,
-        Backdrop::Copper => 1,
-        Backdrop::BlueHour => 2,
-        Backdrop::Plain | Backdrop::Own => return None,
-    };
-    Some(if small { SMALL[i].clone() } else { ALL[i].clone() })
+    load!(
+        Orbit = "orbit", Glacier = "glacier", Lake = "lake", Valley = "valley", Tree = "tree",
+        Forest = "forest", Bamboo = "bamboo", Waterfall = "waterfall", Bay = "bay", Desert = "desert",
+        Sunset = "sunset", Bridge = "bridge", Village = "village", Nebula = "nebula", Earth = "earth"
+    )
 }
 
 /// The picture behind the page, or a plain wash of the theme's colour.
 fn picture<'a>(s: &Aero, b: Backdrop, small: bool, radius: f32) -> El<'a> {
     let own = || s.own_picture.as_ref().map(|p| if small { p.small.clone() } else { p.full.clone() });
     let handle = if b == Backdrop::Own { own() } else { built_in(b, small) };
-    // A photo keeps its proportions, so it is cut at the edges. The renderer does
-    // not do that itself; every layer of a stack but the first is cut.
-    let cut = b == Backdrop::Own && !small;
+    // The picture keeps its proportions, so it is cut at the edges. The renderer
+    // does not do that itself; every layer of a stack but the first is cut.
     let filled = |h, fit| image(h).content_fit(fit).width(Length::Fill).height(Length::Fill).border_radius(radius);
     match handle {
-        Some(h) if cut => stack![Space::new().width(Length::Fill).height(Length::Fill), filled(h, ContentFit::Cover)].clip(true).into(),
+        Some(h) if !small => stack![Space::new().width(Length::Fill).height(Length::Fill), filled(h, ContentFit::Cover)].clip(true).into(),
         Some(h) => filled(h, ContentFit::Fill).into(),
         None => wash(2.4, [(0.0, theme::mix(theme::page_bg(), theme::accent(), 0.05)), (1.0, theme::mix(theme::page_bg(), theme::accent(), 0.34))], radius),
     }
@@ -179,6 +183,15 @@ fn layout(w: f32, h: f32, clock: bool) -> Layout {
     Layout { top, clock, rows: rows.clamp(1, MAX_PAGES + 1), sites }
 }
 
+/// White text that stays readable on a photo: a dark copy lies just below it.
+/// (The renderer has no text shadow.)
+fn on_photo<'a>(t: &'a str, size: f32, font: iced::Font, drop: f32) -> El<'a> {
+    let copy = |c| text(t).size(size).font(font).line_height(1.0).color(c);
+    let below = Padding { top: drop, bottom: 0.0, left: drop, right: 0.0 };
+    let above = Padding { top: 0.0, bottom: drop, left: 0.0, right: drop };
+    stack![container(copy(Color { a: 0.45, ..Color::BLACK })).padding(below), container(copy(Color::WHITE)).padding(above)].into()
+}
+
 pub fn view(s: &Aero) -> El<'_> {
     let radius = theme::PAGE_RADIUS - 1.0;
     let b = s.settings.backdrop;
@@ -194,9 +207,9 @@ pub fn view(s: &Aero) -> El<'_> {
     let at = layout(s.size.width, s.size.height, s.settings.home_clock);
     let clock = at.clock.map(|size| {
         column![
-            text(&s.clock).size(size).font(LIGHT).line_height(1.0).color(Color::WHITE),
+            on_photo(&s.clock, size, LIGHT, 2.0),
             Space::new().height(14),
-            container(text(&s.date).size(16).color(theme::CAPTION_TEXT)).center_y(DATE_H),
+            container(on_photo(&s.date, 16.0, SEMIBOLD, 1.0)).center_y(DATE_H),
             Space::new().height(34),
         ]
         .align_x(Alignment::Center)
@@ -411,6 +424,9 @@ pub fn personalize(s: &Aero) -> Vec<El<'_>> {
             .into(),
     );
     let mut items: Vec<El> = vec![head("Duvar kâğıdı").into(), row(tiles).spacing(8).wrap().vertical_spacing(10).into()];
+    if let Some(by) = st.backdrop.credit() {
+        items.push(container(note(format!("Fotoğraf: {by}"))).padding(Padding { top: 8.0, ..Padding::ZERO }).into());
+    }
     if let Some(e) = &s.picture_error {
         items.push(text(e.as_str()).size(12).color(theme::DENIED_TEXT).into());
     }

@@ -300,6 +300,7 @@ pub fn run(
             min_size: Some(Size::new(560.0, 400.0)),
             exit_on_close_request: false,
             icon: window_icon(),
+            visible: crate::cli::Cli::from_env().test_window.is_none(),
             ..Default::default()
         })
         .run()
@@ -1142,6 +1143,9 @@ impl Aero {
             Message::GotHwnd(h) => {
                 self.hwnd = Some(h);
                 allow_child_views(h);
+                if let Some(at) = crate::cli::Cli::from_env().test_window {
+                    test_window(h, at);
+                }
                 let live = self.tabs.iter().filter(|t| t.state == TabState::Live && Some(t.id) != self.active_id());
                 for t in live.cloned().collect::<Vec<_>>() {
                     self.ensure_view(t.id, &t.url);
@@ -1818,6 +1822,29 @@ fn allow_child_views(hwnd: isize) {
     unsafe {
         let style = GetWindowLongPtrW(hwnd as _, GWL_STYLE);
         SetWindowLongPtrW(hwnd as _, GWL_STYLE, style & !(WS_CLIPCHILDREN as isize));
+    }
+}
+
+/// Shows the window for a test: at its place, without coming to the front. A script can
+/// click by sending mouse messages, without moving the real pointer; Windows
+/// would report that one as outside at once, so that report is dropped.
+fn test_window(hwnd: isize, (x, y): (i32, i32)) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos,
+        WS_EX_NOACTIVATE,
+    };
+    const WM_MOUSELEAVE: u32 = 0x02A3;
+    unsafe extern "system" fn filter(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        // SAFETY: passes on what Windows gave us.
+        if msg == WM_MOUSELEAVE { 0 } else { unsafe { DefSubclassProc(h, msg, w, l) } }
+    }
+    // SAFETY: our own window, on its own thread; `filter` lives as long as the program.
+    unsafe {
+        SetWindowSubclass(hwnd as _, Some(filter), 1, 0);
+        SetWindowLongPtrW(hwnd as _, GWL_EXSTYLE, GetWindowLongPtrW(hwnd as _, GWL_EXSTYLE) | WS_EX_NOACTIVATE as isize);
+        SetWindowPos(hwnd as _, HWND_BOTTOM, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 }
 
