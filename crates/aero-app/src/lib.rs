@@ -13,6 +13,7 @@ mod import;
 mod home;
 mod icons;
 mod permissions;
+mod report;
 mod secret;
 mod settings;
 mod setup;
@@ -61,6 +62,9 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
 
     if let Some(pid) = cli.restart_after {
         wait_for(pid);
+    }
+    if !cli.private {
+        report::watch(&profile);
     }
     let private = profile.join("private");
     // Left behind by one that did not end properly.

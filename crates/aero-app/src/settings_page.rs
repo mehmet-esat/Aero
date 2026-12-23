@@ -3,6 +3,7 @@
 use crate::anim::{button, smooth};
 use crate::app::{Aero, Message, Panel};
 use crate::permissions;
+use crate::report;
 use crate::settings::{MEMORY_CHOICES, SLEEP_CHOICES, SearchEngine, TabLayout};
 use crate::theme;
 use crate::translate::{Service, TARGETS};
@@ -116,7 +117,7 @@ pub fn view(s: &Aero) -> El<'_> {
             ),
         ].spacing(18))),
         (!s.private && update::possible()).then(|| section("Güncelleme", updates(s))),
-        note(format!("Aero {} · Chromium {}", env!("CARGO_PKG_VERSION"), aero_engine::CHROMIUM)),
+        section("Hakkında", about()),
     ]
     .spacing(18)
     .max_width(760);
@@ -126,6 +127,27 @@ pub fn view(s: &Aero) -> El<'_> {
             .width(Length::Fill)
             .height(Length::Fill),
     )
+}
+
+fn about<'a>() -> El<'a> {
+    let beside = |label, name| report::text_beside(name).map(|url| (label, false, Message::OpenOwn(url)));
+    let privacy: Vec<_> = beside("Metni aç", "Gizlilik.html").into_iter().collect();
+    let licenses: Vec<_> = [("Aero", "Lisanslar.html"), ("Chromium", "Chromium-CREDITS.html")]
+        .into_iter()
+        .filter_map(|(label, name)| beside(label, name))
+        .collect();
+    column![
+        text(format!("Aero {} · Chromium {}", env!("CARGO_PKG_VERSION"), aero_engine::CHROMIUM)).size(14),
+        item(
+            "Sorun bildir",
+            "GitHub’da bir form açılır, orada hesap gerekir. Yalnızca Aero ve Windows sürümü yazılı gelir; yazdıklarını herkes görebilir.",
+            chips([("Formu aç", false, Message::OpenOwn(report::form()))]),
+        ),
+        item("Gizlilik", "Aero’nun neyi sakladığı ve nereye bağlandığı.", chips(privacy)),
+        item("Lisanslar", "Aero’nun ve içindeki açık kaynak yazılımların lisansları.", chips(licenses)),
+    ]
+    .spacing(18)
+    .into()
 }
 
 fn syncing(s: &Aero) -> El<'_> {

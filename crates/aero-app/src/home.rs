@@ -19,12 +19,11 @@ pub const MAX_SITES: usize = 10;
 pub const MAX_PAGES: usize = 5;
 pub const SITE_ID: &str = "home-site";
 
-/// Offered until the user has a history of their own.
-const FIRST: [(&str, &str); 6] = [
+/// Offered until the user has a history of their own. Only sites that work in Aero.
+const FIRST: [(&str, &str); 5] = [
     ("YouTube", "https://www.youtube.com/"),
     ("Gmail", "https://mail.google.com/"),
     ("GitHub", "https://github.com/"),
-    ("Spotify", "https://open.spotify.com/"),
     ("Vikipedi", "https://tr.wikipedia.org/"),
     ("Haritalar", "https://www.google.com/maps"),
 ];

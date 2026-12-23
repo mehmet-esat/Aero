@@ -27,7 +27,7 @@ impl Service {
 
     pub fn about(self) -> &'static str {
         match self {
-            Service::Google => "Sayfayı yerinde çevirir, anahtar istemez. Sayfadaki yazılar Google’a gider.",
+            Service::Google => "Sayfayı yerinde çevirir, anahtar istemez. Sayfadaki yazılar Google’a gider. Google bu yol için söz vermiyor, bir gün kapanabilir.",
             Service::Gemini => "Sayfayı yerinde çevirir. Anahtar: aistudio.google.com. Sayfadaki yazılar Google’a gider.",
             Service::DeepL => "Sayfayı yerinde çevirir. Anahtar: deepl.com/pro-api. Sayfadaki yazılar DeepL’e gider.",
         }

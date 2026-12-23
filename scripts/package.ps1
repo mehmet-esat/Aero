@@ -1,6 +1,7 @@
 # Makes dist\Aero-Setup-<version>.exe. Needs NSIS 3 (makensis.exe).
 # -NoBuild packs what the last build left behind. Signs everything if AERO_SIGN is set, see sign.ps1.
-param([switch]$NoBuild)
+# -Try makes one to look at, dist\Aero-Setup-<version>-try.exe, and touches nothing else.
+param([switch]$NoBuild, [switch]$Try)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $NoBuild) { & "$PSScriptRoot\build.ps1"; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
@@ -13,8 +14,11 @@ $makensis = @((Get-Command makensis -ErrorAction SilentlyContinue).Source, "${en
 if (-not $makensis) { throw 'makensis.exe not found: install NSIS 3 (https://nsis.sourceforge.io)' }
 
 # Outside dist: there the installer is the only thing to start.
-$stage = "$target\package\Aero"
-$out = "$root\dist\Aero-Setup-$version.exe"
+$stage = "$target\package\$(if ($Try) { 'try' } else { 'Aero' })"
+$out = "$root\dist\Aero-Setup-$version$(if ($Try) { '-try' }).exe"
+if (-not $Try -and (git -C $root tag --list "v$version")) { throw "$version is published already: raise the version in Cargo.toml, or use -Try" }
+# Before anything is deleted: somebody may be using the copy from the last time.
+if (Get-Process aero -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$stage\*" }) { throw "An Aero from $stage is running: close it first" }
 if (Test-Path $out) { Remove-Item $out }  # fails while another run still writes it
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory "$stage\locales", "$root\dist" -Force | Out-Null
@@ -24,6 +28,8 @@ foreach ($f in $files) { Copy-Item "$from\$f" $stage }
 Copy-Item "$from\locales\en-US*.pak", "$from\locales\tr*.pak" "$stage\locales"
 Copy-Item "$from\CREDITS.html" "$stage\Chromium-CREDITS.html"
 Copy-Item "$root\LICENSE" "$stage\LICENSE.txt"
+Copy-Item "$root\installer\Gizlilik.html" $stage
+& "$PSScriptRoot\licenses.ps1" -Out "$stage\Lisanslar.html"
 
 # All that nobody has signed yet: Aero does not start if only some of its files are signed.
 $sign = @()
@@ -40,5 +46,9 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if ($env:AERO_SIGN) { & "$PSScriptRoot\sign.ps1" $out }
 # What Aero reads to find a newer version, see update.rs. Published beside the installer.
 $hash = (Get-FileHash $out).Hash.ToLower()
-[IO.File]::WriteAllText("$root\dist\latest.json", (@{ version = $version; file = (Split-Path $out -Leaf); sha256 = $hash } | ConvertTo-Json))
+if ($Try) { '{0}  {1:N0} MB' -f $out, ((Get-Item $out).Length / 1MB); return }
+$latest = @{ version = $version; file = (Split-Path $out -Leaf); sha256 = $hash }
+if (Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -eq 'CN=Aero update key') { $latest.signature = & "$PSScriptRoot\update-key.ps1" sign $version $latest.file $hash }
+else { Write-Warning 'No update key on this computer (scripts\update-key.ps1): this installer can be tried, not published.' }
+[IO.File]::WriteAllText("$root\dist\latest.json", ($latest | ConvertTo-Json))
 '{0}  {1:N0} MB  sha256 {2}' -f $out, ((Get-Item $out).Length / 1MB), $hash

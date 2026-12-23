@@ -11,7 +11,7 @@ The installer is not signed, so Windows SmartScreen shows a warning the first ti
 
 ## Check the download
 
-`latest.json` beside each installer holds its SHA-256. Compare it with:
+`latest.json` beside each installer holds its SHA-256 and, after version 0.3.0, a signature that an installed Aero checks before it takes an update. For the first installation, compare the SHA-256 with:
 
 ```powershell
 Get-FileHash .\Aero-Setup-<version>.exe
@@ -28,6 +28,6 @@ An installed Aero reads `latest.json` of the latest release. Since 0.2.3 it does
 
 ## Licences
 
-Aero is under the MIT licence. Chromium and the other parts have their own licences, installed with the browser as `Chromium-CREDITS.html`.
+Aero is under the MIT licence. Chromium and the other parts have their own licences, installed with the browser as `Chromium-CREDITS.html` and `Lisanslar.html`.
 
 This repository holds only installers. `.github/workflows/publish.yml` joins an uploaded installer, checks it against `latest.json` and publishes it.

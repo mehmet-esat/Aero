@@ -5,6 +5,7 @@ use crate::app::{ADDRESS_ID, Aero, FIND_ID, GROUP_NAME_ID, HISTORY_ID, Message, 
 use crate::extensions::Extension;
 use crate::frame::{self, Part};
 use crate::permissions::{self, Choice};
+use crate::report;
 use crate::settings::TabLayout;
 use crate::split;
 use crate::strip::{self, Birth, Kind, glide};
@@ -668,22 +669,24 @@ fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
         .into()
 }
 
-/// A new version is there, or was just installed.
+/// A new version is there, or was just installed; or the last run ended with an error.
 fn news_bar(s: &Aero) -> Option<El<'_>> {
-    let (what, about, install) = match s.news? {
+    let notes = |v| ("Yenilikler", Message::OpenOwn(update::notes(v)));
+    let (what, (more, open), install) = match s.news? {
         News::Update => {
             let v = s.update.new_version()?;
             let ready = matches!(s.update, UpdateState::Ready(..));
             let what = if ready { "indirildi, kurulmaya hazır." } else { "çıktı." };
-            (format!("Aero {v} {what}"), v, Some(if ready { "Kur ve yeniden başlat" } else { "İndir ve kur" }))
+            (format!("Aero {v} {what}"), notes(v), Some(if ready { "Kur ve yeniden başlat" } else { "İndir ve kur" }))
         }
-        News::Updated => (format!("Aero güncellendi. Artık {} sürümünü kullanıyorsun.", env!("CARGO_PKG_VERSION")), env!("CARGO_PKG_VERSION"), None),
+        News::Updated => (format!("Aero güncellendi. Artık {} sürümünü kullanıyorsun.", env!("CARGO_PKG_VERSION")), notes(env!("CARGO_PKG_VERSION")), None),
+        News::Crashed => ("Aero geçen sefer bir hata yüzünden kapandı.".into(), ("Sorunu bildir", Message::OpenOwn(report::form())), None),
     };
     let what = text(what).size(13).color(Color::WHITE).wrapping(text::Wrapping::None);
     let line = row![
-        icon(icons::down(), theme::ICON, theme::accent()),
+        icon(if s.news == Some(News::Crashed) { icons::danger() } else { icons::down() }, theme::ICON, theme::accent()),
         container(what).clip(true).width(Length::Fill),
-        action("Yenilikler", false, Message::OpenOwn(update::notes(about))),
+        action(more, false, open),
         install.map(|label| action(label, true, Message::InstallUpdate)),
         icon_btn(icons::x(), Some(Message::CloseNews)),
     ];

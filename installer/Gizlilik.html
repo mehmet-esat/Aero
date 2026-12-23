@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<title>Aero: Gizlilik</title>
+<style>
+  :root { color-scheme: light dark }
+  body { font: 16px/1.65 "Segoe UI", sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem }
+  h2 { margin-top: 2.2rem }
+  table { border-collapse: collapse; width: 100% } td, th { text-align: left; vertical-align: top; padding: .55rem 1.2rem .55rem 0; border-bottom: 1px solid #8884 }
+  li { margin: .35rem 0 }
+</style>
+<h1>Gizlilik</h1>
+<p>Aero'nun hesabı, sunucusu, reklamı ve kullanım istatistiği yoktur. Aero'yu yapanlara hiçbir bilgi gitmez. Bu sayfa neyin bilgisayarında kaldığını ve Aero'nun hangi adreslere neden bağlandığını anlatır.</p>
+
+<h2>Bilgisayarında kalanlar</h2>
+<p>Hepsi <code>%LOCALAPPDATA%\Aero\Profile</code> klasöründedir:</p>
+<ul>
+  <li>Geçmiş, yer imleri, açık sekmeler, ayarlar ve site izinleri.</li>
+  <li>Çerezler, sitelerin sakladığı veriler ve önbellek.</li>
+  <li>Kaydettiğin parolalar ve çeviri anahtarları. Windows hesabınla şifrelenirler.</li>
+  <li>Aero bir hata yüzünden kapanırsa hatanın kaydı (<code>crash.txt</code>). Kendiliğinden gönderilmez.</li>
+</ul>
+<p>Geçmişi ve çerezleri Ayarlar'daki Gizlilik bölümünden silebilirsin. Aero'yu kaldırırken bu klasörün de silinip silinmeyeceği sorulur. Gizli pencerenin geçmişi ve çerezleri pencere kapanınca silinir; indirdiklerin ve yer imlerin kalır.</p>
+
+<h2>Aero'nun bağlandığı yerler</h2>
+<p>Bir yere bağlanan her program gibi, karşı taraf IP adresini görür.</p>
+<table>
+  <tr><th>Nereye</th><th>Ne zaman</th><th>Ne gider</th></tr>
+  <tr><td>Açtığın siteler</td><td>Sen açınca</td><td>Her tarayıcıda olduğu gibi. Reklam ve izleyici adresleri engellenir.</td></tr>
+  <tr><td>Seçtiğin arama motoru</td><td>Adres çubuğunda ya da ana sayfada Enter'a basınca</td><td>Aradığın sözcükler. Yazarken hiçbir şey gitmez; öneriler kendi geçmişinden gelir.</td></tr>
+  <tr><td>GitHub</td><td>Açılıştan yarım dakika sonra ve üç saatte bir</td><td>Yeni sürüm var mı diye bakılır. Sana ait bilgi gitmez.</td></tr>
+  <tr><td>easylist.to, gitlab.io, GitHub</td><td>Haftada bir; sahte site listeleri için günde bir iki kez</td><td>Süzgeç listeleri iner. Arama bilgisayarında yapılır, gezdiğin adresler gönderilmez.</td></tr>
+  <tr><td>Google (Chromium bileşenleri)</td><td>Aero açıkken ara sıra</td><td>Chromium'un kendi güvenlik verileri güncellenir. Chromium sürümü ve Windows sürümü gider.</td></tr>
+  <tr><td>Google (Chrome Web Mağazası)</td><td>Eklenti kurunca ve günde bir</td><td>Kurduğun eklentilerin kimliği ve sürümü.</td></tr>
+  <tr><td>Google ya da DeepL (çeviri)</td><td>Yalnızca sayfayı çevirmek istediğinde</td><td>Sayfadaki yazılar. Hangisine gideceğini Ayarlar'dan seçersin. Hesap ya da parola içeren sayfaları çevirme.</td></tr>
+  <tr><td>Ana sayfadaki siteler</td><td>Simgesi bilinmiyorsa</td><td>Sitenin simgesi istenir.</td></tr>
+</table>
+
+<h2>Eşitleme</h2>
+<p>Kapalı gelir. Açarsan yer imlerin ve ayarların, senin parolanla şifrelenip seçtiğin klasöre yazılır. O klasörü taşıyan program (OneDrive gibi) dosyaları görür ama açamaz. Geçmiş ve parolalar eşitlenmez.</p>
+
+<h2>Eklentiler ve sorun bildirme</h2>
+<p>Kurduğun eklentiler kendi kurallarına göre bilgi toplayabilir; kurmadan önce istedikleri izinler gösterilir.</p>
+<p>"Sorun bildir" düğmesi GitHub'da herkese açık bir form açar. Aero, Chromium ve Windows sürümü ile varsa hatanın koddaki yeri yazılı gelir; sen göndermeden hiçbir şey gitmez.</p>
+</html>

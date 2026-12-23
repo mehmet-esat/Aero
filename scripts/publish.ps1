@@ -9,11 +9,16 @@ $Notes = (Resolve-Path $Notes).Path
 $latest = Get-Content "$root\dist\latest.json" -Raw | ConvertFrom-Json
 $setup = "$root\dist\$($latest.file)"
 if ((Get-FileHash $setup).Hash -ne $latest.sha256) { throw 'latest.json does not belong to this installer: run package.ps1 again' }
+if (-not $latest.signature) { throw 'latest.json is not signed: make or restore the key with update-key.ps1 and run package.ps1 again' }
+& "$PSScriptRoot\update-key.ps1" check $latest.version $latest.file $latest.sha256 $latest.signature
 
 # What goes out is public: no name of the Windows account may be in it.
+$keys = Get-Content "$root\crates\aero-app\assets\update-key.txt" | Where-Object { $_ }
 foreach ($f in 'aero.dll', 'aero.exe') {
   $bytes = [IO.File]::ReadAllBytes("$root\target\package\Aero\$f")
   $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+  # One that does not know the keys would never take an update again.
+  if ($f -eq 'aero.dll' -and ($keys | Where-Object { $text.IndexOf($_, [StringComparison]::Ordinal) -lt 0 })) { throw 'aero.dll was built before update-key.txt: run package.ps1 without -NoBuild' }
   foreach ($t in $text, $text.Replace("`0", '')) {
     if ($t.IndexOf("Users\$env:USERNAME", [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$f holds paths of this computer: build it with scripts\build.ps1" }
   }

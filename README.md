@@ -27,9 +27,11 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | Reading view | Shows the text of an article without what is around it (`F9`, or the book in the address field, which appears where there is something to read). Text size, typeface, line width and three colours, remembered for the next time |
 | Screen sharing | A tab, a window or a screen, chosen in Chromium's own dialog |
 | Sync | Bookmarks and settings on several computers, without an account or a server. Aero writes them encrypted (AES-256-GCM, key derived from your password) into a folder you choose, and OneDrive or a similar program carries it over. A forgotten password cannot be recovered. History, passwords, open tabs and extensions are not synced |
-| Updates | Looks half a minute after the start and every three hours at [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases) for a new version, downloads it, checks its SHA-256 and says so with a bar and a button beside the profile. It is installed when you click; Aero then opens again with your tabs. The download can be made to wait for your click, too |
+| Updates | Looks half a minute after the start and every three hours at [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases) for a new version, checks that it is signed with Aero's own key, downloads it, checks its SHA-256 and says so with a bar and a button beside the profile. It is installed when you click; Aero then opens again with your tabs. The download can be made to wait for your click, too |
 | Everyday tools | Bookmarks, history, downloads, find in page, zoom, printing, site permissions, full screen, developer tools |
 | Security | Pages run in Chromium's sandbox. Translation keys are encrypted for your Windows account |
+| Privacy | No account, no server, no usage statistics. [PRIVACY.md](PRIVACY.md) lists what is stored and every place Aero connects to; the same page in Turkish comes with the browser |
+| Problem reports | A button in the settings opens a form on GitHub with the versions filled in. If Aero ended with an error of its own, it says so at the next start and adds the place in the code. Nothing is sent by itself |
 
 ## Measurements
 
@@ -50,6 +52,7 @@ These are the values once pages have settled. While a page loads, and while you 
 - **No DRM.** Protected services such as Netflix and Spotify do not work.
 - **Extensions are partly supported.** The `activeTab` permission does not work, and extensions are off in private windows.
 - **Sync covers bookmarks and settings only**, and relies on another program to carry the files between computers.
+- **Fixes of Chromium arrive late.** Aero waits for ready-made CEF builds, which come out later than Chrome's own updates.
 - **After a restart all tabs are in one window**, whichever window they were in before.
 - **The installer is not signed**, so Windows warns when it is downloaded. The packaging script can sign everything as soon as there is a certificate, see [docs/notes/signing.md](docs/notes/signing.md).
 
@@ -64,7 +67,7 @@ These are the values once pages have settled. While a page loads, and while you 
 
 ```powershell
 .\scripts\build.ps1      # target\release\aero.exe
-.\scripts\package.ps1    # dist\Aero-Setup-<version>.exe
+.\scripts\package.ps1    # dist\Aero-Setup-<version>.exe; -Try for one that is not to be published
 .\scripts\publish.ps1 -Notes docs\releases\<version>.md    # publishes it in Aero-Releases
 ```
 
@@ -111,10 +114,14 @@ The home page, the settings and sleeping tabs are drawn by the application, so t
 | `F9` | Reading view |
 | `F11`, `F12` | Full screen, developer tools |
 
+## Contributing
+
+Problem reports and changes are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Security problems are reported as described in [SECURITY.md](SECURITY.md).
+
 ## Documentation
 
-The notes in `docs/` are partly in Turkish, partly in English: measurements, CEF findings, the renderer, release steps and the design checklist.
+The notes in `docs/` are partly in Turkish, partly in English: measurements, CEF findings, the renderer, network requests, release steps and the design checklist.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The copy of `iced_tiny_skia` is also under MIT, by Héctor Ramón and the iced contributors. Chromium and CEF come with their own licences (`Chromium-CREDITS.html`). Filter lists are not part of this repository or of the installer. They are downloaded from their sources at first start: EasyList and EasyPrivacy, the phishing filter (CC BY-SA 4.0) and URLhaus filter of [malware-filter](https://gitlab.com/malware-filter), and [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) (MIT).
+MIT, see [LICENSE](LICENSE). The copy of `iced_tiny_skia` is also under MIT, by Héctor Ramón and the iced contributors. Chromium and CEF come with their own licences (`Chromium-CREDITS.html`). The licences of all Rust packages and the sources of the photos are in `Lisanslar.html`, which `scripts/licenses.ps1` makes for the installer; both files are installed with Aero and open from the settings. Filter lists are not part of this repository or of the installer. They are downloaded from their sources at first start: EasyList and EasyPrivacy, the phishing filter (CC BY-SA 4.0) and URLhaus filter of [malware-filter](https://gitlab.com/malware-filter), and [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) (MIT).

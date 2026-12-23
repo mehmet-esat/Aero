@@ -5,3 +5,4 @@
 *.pdb
 /.superpowers/
 /dist/
+*.pfx

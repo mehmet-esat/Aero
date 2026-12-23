@@ -153,6 +153,8 @@ pub enum News {
     Update,
     /// This is the first start of this version.
     Updated,
+    /// The last run ended with an error in our own code, see `report`.
+    Crashed,
 }
 
 /// The popup of an extension, open below the toolbar.
@@ -613,7 +615,11 @@ impl Aero {
             update: UpdateState::default(),
             update_looked: None,
             update_asked: false,
-            news: updated.then_some(News::Updated),
+            news: match () {
+                _ if private => None,
+                _ if crate::report::crashed() => Some(News::Crashed),
+                _ => updated.then_some(News::Updated),
+            },
             imported: None,
             clock: clock_text(),
             date: date_text(),
