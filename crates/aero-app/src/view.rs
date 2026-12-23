@@ -4,6 +4,7 @@ use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, Panel};
 use crate::extensions::Extension;
 use crate::permissions::{self, Choice};
 use crate::settings::TabLayout;
+use crate::update::State as UpdateState;
 use crate::{downloads, home, icons, settings_page, theme};
 use aero_core::engine::{Download, DownloadState};
 use aero_core::shortcuts::Shortcut;
@@ -757,6 +758,9 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
     let mut items: Vec<El> = Vec::new();
     let title = match p {
         Panel::Menu => {
+            if let UpdateState::Ready(u) = &s.update {
+                items.push(option(format!("Aero {} hazır: kur ve yeniden başlat", u.version), Message::InstallUpdate));
+            }
             items.push(option("Yeni sekme   (Ctrl+T)".into(), Message::NewTab));
             if !s.private {
                 items.push(option("Gizli pencere   (Ctrl+Shift+N)".into(), Message::Shortcut(Shortcut::NewPrivate)));

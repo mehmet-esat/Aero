@@ -508,7 +508,7 @@ fn id_of(key: &[u8]) -> Result<String, String> {
     Ok(hash[..16].iter().flat_map(|b| [b >> 4, b & 15]).map(|n| (b'a' + n) as char).collect())
 }
 
-fn sha256(data: &[u8]) -> Option<[u8; 32]> {
+pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
     use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
     let mut out = [0u8; 32];
     // SAFETY: both buffers outlive the call and are passed with their lengths.

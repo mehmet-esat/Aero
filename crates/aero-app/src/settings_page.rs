@@ -5,6 +5,7 @@ use crate::permissions;
 use crate::settings::{MEMORY_CHOICES, SLEEP_CHOICES, SearchEngine, TabLayout};
 use crate::theme;
 use crate::translate::{Service, TARGETS};
+use crate::update::{self, State as UpdateState};
 use crate::view::{El, SEMIBOLD, btn_style, extension_icon, note, small_field};
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Length, Padding};
@@ -96,6 +97,7 @@ pub fn view(s: &Aero) -> El<'_> {
                 chips([(clear, s.clear_asked, Message::ClearHistory)]),
             ),
         ].spacing(18))),
+        (!s.private && update::possible()).then(|| section("Güncelleme", updates(s))),
         note(format!("Aero {} · Chromium {}", env!("CARGO_PKG_VERSION"), aero_engine::CHROMIUM)),
     ]
     .spacing(18)
@@ -104,6 +106,26 @@ pub fn view(s: &Aero) -> El<'_> {
     scrollable(container(page).center_x(Length::Fill).padding(Padding { top: 34.0, right: 30.0, bottom: 40.0, left: 30.0 }))
         .width(Length::Fill)
         .height(Length::Fill)
+        .into()
+}
+
+fn updates(s: &Aero) -> El<'_> {
+    let look = || chips([("Şimdi bak", false, Message::LookForUpdate)]);
+    let (title, about, choices) = match &s.update {
+        UpdateState::Unknown => ("Yeni sürüm", "Günde bir kez kendiliğinden bakılır.".to_string(), look()),
+        UpdateState::Looking => ("Yeni sürüm", "Bakılıyor...".into(), row![].into()),
+        UpdateState::Current => ("Yeni sürüm", "Daha yeni bir sürüm yok.".into(), look()),
+        UpdateState::Ready(u) => (
+            "Yeni sürüm hazır",
+            format!("Aero {}. Kurulunca Aero yeniden açılır, sekmelerin geri gelir.", u.version),
+            chips([("Kur ve yeniden başlat", true, Message::InstallUpdate)]),
+        ),
+        UpdateState::Loading(u) => ("Yeni sürüm", format!("Aero {} indiriliyor...", u.version), row![].into()),
+        UpdateState::Failed(why) => ("Yeni sürüm", why.clone(), look()),
+    };
+    row![container(column![text(title).size(14), note(about)].spacing(3)).width(Length::Fill), choices]
+        .spacing(16)
+        .align_y(Alignment::Center)
         .into()
 }
 

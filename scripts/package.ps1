@@ -30,4 +30,7 @@ $rel = Get-ChildItem $stage -Recurse -File | ForEach-Object { $_.FullName.Substr
 (@($rel | ForEach-Object { "Delete `"`$INSTDIR\$_`"" }) + 'RMDir "$INSTDIR\locales"') | Set-Content "$stage.remove.nsh" -Encoding utf8
 & $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DSTAGE=$stage" "/DOUT=$out" "/DICON=$root\crates\aero-app\assets\logo\aero.ico" "$root\installer\aero.nsi"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-'{0}  {1:N0} MB  sha256 {2}' -f $out, ((Get-Item $out).Length / 1MB), (Get-FileHash $out).Hash
+# What Aero reads to find a newer version, see update.rs. Published beside the installer.
+$hash = (Get-FileHash $out).Hash.ToLower()
+[IO.File]::WriteAllText("$root\dist\latest.json", (@{ version = $version; file = (Split-Path $out -Leaf); sha256 = $hash } | ConvertTo-Json))
+'{0}  {1:N0} MB  sha256 {2}' -f $out, ((Get-Item $out).Length / 1MB), $hash

@@ -8,6 +8,7 @@ use crate::import;
 use crate::permissions::{self, Choice, Permissions};
 use crate::settings::{Backdrop, SearchEngine, Settings, TabLayout};
 use crate::translate::{Keyed, Service};
+use crate::update::{self, State as UpdateState, Update};
 use crate::wallpaper::{self, Picture};
 use crate::{secret, site_icons, theme, view};
 use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, ViewShape};
@@ -49,6 +50,8 @@ const MAX_HISTORY: usize = 100;
 const ADBLOCK_OFF: &str = "adblock.disabled.";
 const ZOOM: &str = "zoom.";
 /// Settings key prefix; the rest is the service, the value its locked key.
+/// When a newer Aero was last looked for, in days since 1970.
+const UPDATE_LOOKED: &str = "update.looked";
 const TRANSLATE_KEY: &str = "translate.key.";
 
 /// Per-tab UI state that the tab list itself does not hold.
@@ -159,6 +162,7 @@ pub struct Aero {
     pub extensions: Extensions,
     /// Other browsers to take bookmarks and history from.
     pub others: Vec<import::Source>,
+    pub update: UpdateState,
     /// How the last import went.
     pub imported: Option<Result<String, String>>,
     /// Unpacked and waiting for the user's yes.
@@ -314,6 +318,11 @@ pub enum Message {
     ExtensionUpdates(Vec<Extension>),
     Restart,
     Import(import::Source),
+    LookForUpdate,
+    UpdateLooked(Result<Option<Update>, String>),
+    /// Downloads the update that was found, installs it and starts Aero again.
+    InstallUpdate,
+    UpdateLoaded(Result<PathBuf, String>),
     Imported(String, Option<Result<Arc<import::Found>, String>>),
     Tick,
     SleepTick,
@@ -325,6 +334,13 @@ pub enum Message {
 
 /// Aero should start again once it has closed.
 pub static RESTART: AtomicBool = AtomicBool::new(false);
+
+/// The installer to start once Aero has closed.
+pub static INSTALL: OnceLock<PathBuf> = OnceLock::new();
+
+fn look_for_update() -> Task<Message> {
+    in_background(update::look).map(|r| Message::UpdateLooked(r.unwrap_or(Ok(None))))
+}
 
 /// Runs something slow on a thread of its own.
 fn in_background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Task<Option<T>> {
@@ -448,6 +464,7 @@ impl Aero {
             extensions: Extensions::load(if private { Path::new("") } else { &profile }),
             others: if private { Vec::new() } else { import::sources() },
             imported: None,
+            update: UpdateState::default(),
             offered: None,
             fetching: false,
             popup: None,
@@ -669,6 +686,17 @@ impl Aero {
         let profile = self.profile.clone();
         in_background(move || old.iter().filter_map(|e| extensions::update(e, &profile)).collect())
             .map(|new| Message::ExtensionUpdates(new.unwrap_or_default()))
+    }
+
+    /// Looks for a newer Aero once a day.
+    fn update_due(&mut self) -> Task<Message> {
+        let today = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400).to_string();
+        let looked = self.store.get_setting(UPDATE_LOOKED).ok().flatten();
+        if self.private || self.update != UpdateState::Unknown || looked.as_ref() == Some(&today) || !update::possible() {
+            return Task::none();
+        }
+        let _ = self.store.set_setting(UPDATE_LOOKED, &today);
+        look_for_update()
     }
 
     /// After a change to the list of extensions.
@@ -1818,7 +1846,36 @@ impl Aero {
                 self.clock = clock_text();
                 self.date = date_text();
             }
-            Message::SleepTick => self.sleep_unused_tabs(),
+            Message::SleepTick => {
+                self.sleep_unused_tabs();
+                return self.update_due();
+            }
+            Message::LookForUpdate => {
+                self.update = UpdateState::Looking;
+                return look_for_update();
+            }
+            Message::UpdateLooked(found) => {
+                self.update = match found {
+                    Ok(Some(u)) => UpdateState::Ready(u),
+                    Ok(None) => UpdateState::Current,
+                    // Nobody asked when it was the daily look.
+                    Err(_) if self.update == UpdateState::Unknown => UpdateState::Unknown,
+                    Err(e) => UpdateState::Failed(e),
+                };
+            }
+            Message::InstallUpdate => {
+                if let UpdateState::Ready(u) = &self.update {
+                    let (u, profile) = (u.clone(), self.profile.clone());
+                    self.update = UpdateState::Loading(u.clone());
+                    return in_background(move || update::download(&u, &profile))
+                        .map(|r| Message::UpdateLoaded(r.unwrap_or_else(|| Err("Güncelleme indirilemedi.".into()))));
+                }
+            }
+            Message::UpdateLoaded(Ok(installer)) => {
+                let _ = INSTALL.set(installer);
+                return self.handle(Message::CloseRequested);
+            }
+            Message::UpdateLoaded(Err(e)) => self.update = UpdateState::Failed(e),
             Message::PagesGone if self.created.is_empty() => self.engine.release_idle(),
             Message::PagesGone => {}
             Message::CloseRequested => {

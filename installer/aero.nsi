@@ -33,6 +33,41 @@ VIAddVersionKey LegalCopyright "MIT"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Turkish"
 
+; Aero starts its own update with /S /UPDATE and then closes: wait for that, and
+; open it again at the end.
+Var Update
+Function .onInit
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  IfErrors done
+  StrCpy $Update 1
+  ; Up to 30 seconds.
+  StrCpy $2 0
+  again:
+  ClearErrors
+  FileOpen $0 "$INSTDIR\aero.dll" a
+  IfErrors 0 free
+  IntOp $2 $2 + 1
+  IntCmp $2 120 late
+  Sleep 250
+  Goto again
+  free:
+  FileClose $0
+  Goto done
+  late:
+  ; A private window, perhaps. The old version goes on.
+  Exec '"$INSTDIR\aero.exe" --restart-after 0'
+  SetErrorLevel 1
+  Quit
+  done:
+FunctionEnd
+
+Function .onInstSuccess
+  StrCmp $Update 1 0 +2
+  Exec '"$INSTDIR\aero.exe" --restart-after 0'
+FunctionEnd
+
 ; A running Aero keeps its files locked.
 !macro WaitUntilClosed
   retry:
@@ -59,6 +94,8 @@ Section
   WriteUninstaller "$INSTDIR\uninstall.exe"
   ; The Start menu entry is what Windows search finds.
   CreateShortcut "$SMPROGRAMS\Aero.lnk" "$INSTDIR\aero.exe" "" "$INSTDIR\aero.exe" 0 SW_SHOWNORMAL "" "Web tarayıcısı"
+  ; Not again on an update: the user may have removed it.
+  StrCmp $Update 1 +2
   CreateShortcut "$DESKTOP\Aero.lnk" "$INSTDIR\aero.exe"
 
   ; What a page or a link opens with. See `Cli::from_env` for the switch.
