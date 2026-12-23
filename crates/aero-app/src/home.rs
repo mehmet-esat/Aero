@@ -1,22 +1,23 @@
-//! The new-tab page: one large line to type in, the sites the user goes to
-//! written out as words, and the pages they left. All of it comes from the
-//! profile's own history; nothing is fetched.
+//! The new-tab page: the time, one field to type in, and the sites the user
+//! goes to as a bar of icons. All of it comes from the profile's own history;
+//! nothing is fetched.
 
 use crate::app::{Aero, Message, NEWTAB_SEARCH_ID, Panel};
 use crate::settings::{Backdrop, TabLayout};
-use crate::view::{El, SEMIBOLD, btn_style, fill, icon, note};
+use crate::view::{El, Field, SEMIBOLD, btn_style, field, icon, note, small_field};
 use crate::{icons, theme};
 use aero_core::filter::site_of;
 use aero_core::omnibox::{Resolved, resolve};
 use aero_store::{HistoryEntry, fold};
-use iced::widget::{Space, button, column, container, image, mouse_area, row, stack, text, text_input};
+use iced::widget::{Space, button, column, container, image, mouse_area, row, space, stack, svg, text, text_input, tooltip};
 use iced::{Alignment, Background, Border, Color, ContentFit, Font, Length, Padding, font, gradient};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 const LIGHT: Font = Font { weight: font::Weight::Light, ..Font::with_name("Segoe UI") };
 pub const MAX_SITES: usize = 10;
 pub const MAX_PAGES: usize = 5;
+pub const SITE_ID: &str = "home-site";
 
 /// Offered until the user has a history of their own.
 const FIRST: [(&str, &str); 6] = [
@@ -39,7 +40,8 @@ pub struct Site {
 #[derive(Default)]
 pub struct Home {
     pub sites: Vec<Site>,
-    pub recent: Vec<HistoryEntry>,
+    /// Icons of those sites, by host.
+    pub icons: HashMap<String, image::Handle>,
     /// Visited pages that fit what is being typed.
     pub found: Vec<HistoryEntry>,
     /// The chosen one of them; `None` is the typed text itself.
@@ -97,11 +99,6 @@ pub fn site_name<'a>(site: &str, titles: impl Iterator<Item = &'a str>) -> Strin
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-/// A page inside a site, not its front page: those are listed as sites.
-pub fn is_inner(url: &str) -> bool {
-    url.starts_with("http") && url.splitn(4, '/').nth(3).is_some_and(|path| !path.is_empty())
-}
-
 /// One handle for the whole run: `from_bytes` gives every handle a new id, and
 /// a new id means the JPEG is decoded and the page repainted on each redraw.
 fn built_in(b: Backdrop, small: bool) -> Option<image::Handle> {
@@ -147,69 +144,179 @@ fn wash<'a>(angle: f32, stops: [(f32, Color); 2], radius: f32) -> El<'a> {
         .into()
 }
 
+/// Where things stand, from the window's size. Nothing here depends on what is
+/// typed, so the search field never moves.
+struct Layout {
+    top: f32,
+    clock: Option<f32>,
+    /// Rows of answers that fit under the field.
+    rows: usize,
+    /// Sites that fit side by side.
+    sites: usize,
+}
+
+const FIELD_H: f32 = 56.0;
+const FIELD_W: f32 = 620.0;
+const DATE_H: f32 = 22.0;
+const ROW_H: f32 = 46.0;
+const TILE: f32 = 52.0;
+const TILE_GAP: f32 = 8.0;
+const DOCK_PAD: f32 = 10.0;
+const DOCK_BOTTOM: f32 = 24.0;
+const DOCK_H: f32 = TILE + 2.0 * DOCK_PAD + DOCK_BOTTOM;
+/// The button in the corner, on both sides so that the dock stays in the middle.
+const CORNER_W: f32 = 74.0;
+
+fn layout(w: f32, h: f32, clock: bool) -> Layout {
+    let room = h - theme::STRIP_H - theme::NAV_H - theme::PAGE_PAD - DOCK_H;
+    let size = (w / 9.0).min(room / 3.4).min(200.0);
+    let clock = (clock && size >= 54.0).then_some(size);
+    let group = FIELD_H + clock.map_or(0.0, |c| c + 14.0 + DATE_H + 34.0);
+    let top = ((room - group) * 0.45).max(12.0);
+    // The dock is away while there are answers.
+    let rows = ((room + DOCK_H - top - group - 46.0) / ROW_H).floor().max(0.0) as usize;
+    let sites = ((w - 2.0 * (theme::PAGE_PAD + CORNER_W + DOCK_PAD) + TILE_GAP) / (TILE + TILE_GAP)).floor().max(1.0) as usize - 1;
+    Layout { top, clock, rows: rows.clamp(1, MAX_PAGES + 1), sites }
+}
+
 pub fn view(s: &Aero) -> El<'_> {
     let radius = theme::PAGE_RADIUS - 1.0;
-    let (w, h) = (s.size.width, s.size.height);
     let b = s.settings.backdrop;
-    // Text stands on the left, so that side is darkened; the picture stays free on the right.
-    let shade = Color { a: 0.62, ..theme::page_bg() };
-    let scrim = (b != Backdrop::Plain).then(|| {
-        wash(std::f32::consts::FRAC_PI_2, [(0.0, shade), (0.85, Color { a: 0.0, ..shade })], radius)
-    });
-    let dim = (s.settings.dim > 0 && b != Backdrop::Plain).then(|| {
-        let c = Color { a: s.settings.dim as f32 / 100.0, ..theme::page_bg() };
+    let veil = |a: f32| {
+        let c = Color { a, ..theme::page_bg() };
         wash(0.0, [(0.0, c), (1.0, c)], radius)
-    });
+    };
+    // The user's own picture can be bright all over; ours are dark behind the text.
+    let shade = if b == Backdrop::Own { 0.3 } else { 0.0 };
+    let dark = 1.0 - (1.0 - shade) * (1.0 - s.settings.dim as f32 / 100.0);
+    let veil = (dark > 0.0 && b != Backdrop::Plain).then(|| veil(dark));
 
-    let size = (w / 21.0).clamp(30.0, 60.0).min(h / 10.0);
+    let at = layout(s.size.width, s.size.height, s.settings.home_clock);
+    let clock = at.clock.map(|size| {
+        column![
+            text(&s.clock).size(size).font(LIGHT).line_height(1.0).color(Color::WHITE),
+            Space::new().height(14),
+            container(text(&s.date).size(16).color(theme::CAPTION_TEXT)).center_y(DATE_H),
+            Space::new().height(34),
+        ]
+        .align_x(Alignment::Center)
+    });
     let typed = !s.newtab_query.trim().is_empty();
-    let ask = text_input("Nereye?", &s.newtab_query)
+    let answers = typed.then(|| answers(s, at.rows));
+    let middle = column![Space::new().height(at.top)]
+        .push(clock)
+        .push(search(s))
+        .push(Space::new().height(10))
+        .push(answers)
+        .max_width(FIELD_W)
+        .align_x(Alignment::Center);
+    let middle = container(middle).center_x(Length::Fill).padding([0, 26]);
+
+    let dock = (s.settings.home_sites && !typed).then(|| {
+        container(dock(s, at.sites)).center_x(Length::Fill).height(Length::Fill).align_y(Alignment::End).padding(Padding {
+            bottom: DOCK_BOTTOM,
+            ..Padding::ZERO
+        })
+    });
+    let edit = button(icon(icons::edit(), 18.0, Color::WHITE)).padding(12).on_press(Message::TogglePanel(Panel::Personalize)).style(btn_style(None));
+    let corner = container(named(edit, "Kişiselleştir", tooltip::Position::Left))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::End)
+        .align_y(Alignment::End)
+        .padding(18);
+    stack![picture(s, b, false, radius)].push(veil).push(middle).push(dock).push(corner).into()
+}
+
+/// The field in the middle; Enter and the arrow do the same.
+fn search(s: &Aero) -> El<'_> {
+    let input = text_input("Ara veya adres gir", &s.newtab_query)
         .id(NEWTAB_SEARCH_ID)
         .on_input(Message::NewTabInput)
         .on_submit(Message::NewTabSubmit)
-        .size(size)
-        .font(LIGHT)
-        .padding(Padding { bottom: 10.0, ..Padding::ZERO })
-        .style(|_, _| text_input::Style {
-            background: Background::Color(Color::TRANSPARENT),
-            border: Border::default(),
-            icon: theme::NAV_TEXT,
-            placeholder: Color { a: 0.62, ..Color::WHITE },
-            value: Color::WHITE,
-            selection: Color { a: 0.35, ..theme::accent() },
-        });
-    let line = fill(Length::Fill, 2.0, if typed { theme::accent() } else { Color { a: 0.3, ..Color::WHITE } });
+        .size(17)
+        .line_height(text::LineHeight::Absolute(24.0.into()))
+        .padding(Padding { top: 16.0, right: 62.0, bottom: 16.0, left: 54.0 });
+    let go = button(icon(icons::next(), 18.0, theme::go_text())).padding(10).on_press(Message::NewTabSubmit).style(|_, status| {
+        let on = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if on { Color::WHITE } else { theme::go_bg() })),
+            border: Border { radius: 19.0.into(), ..Border::default() },
+            ..Default::default()
+        }
+    });
+    let over = row![icon(icons::search(), 19.0, theme::NAV_TEXT), space::horizontal(), go]
+        .align_y(Alignment::Center)
+        .padding(Padding { right: 9.0, left: 21.0, ..Padding::ZERO });
+    let look = Field {
+        bg: Color { a: 0.86, ..theme::suggest_bg() },
+        border: theme::PANEL_BORDER,
+        placeholder: theme::PLACEHOLDER,
+        radius: FIELD_H / 2.0,
+    };
+    container(field(s, input, over, look)).height(FIELD_H).into()
+}
 
-    // What is left below the line, in rows of a list.
-    let rows = (((h - 330.0 - size) / 46.0).floor().max(0.0) as usize).min(MAX_PAGES);
-    let body: El = if typed { answers(s, rows.max(2)) } else { resting(s, rows) };
-    let side = (w * 0.075).clamp(26.0, 120.0);
-    let content = container(column![
-        // The line stays put while the list below it changes.
-        Space::new().height(((h - 330.0) * 0.17).max(14.0)),
-        column![ask, line].max_width(860),
-        Space::new().height(26),
-        body,
-    ])
-    .clip(true)
-    .padding(Padding { left: side, right: side, bottom: 58.0, ..Padding::ZERO });
+/// What something is called, shown while the mouse is on it.
+fn named<'a>(content: impl Into<El<'a>>, name: &'a str, side: tooltip::Position) -> El<'a> {
+    let label = container(text(name).size(13).color(Color::WHITE)).padding([6, 11]).style(|_| container::Style {
+        background: Some(Background::Color(theme::suggest_bg())),
+        border: Border { radius: 9.0.into(), width: 1.0, color: theme::PANEL_BORDER },
+        ..Default::default()
+    });
+    tooltip(content, label, side).gap(12).into()
+}
 
-    let date = container(text(&s.date).size(14).color(theme::CAPTION_TEXT))
-        .height(Length::Fill)
-        .align_y(Alignment::End)
-        .padding(Padding { bottom: 28.0, left: side, ..Padding::ZERO });
-    let corner = container(
-        button(row![icon(icons::edit(), 16.0, Color::WHITE), text("Kişiselleştir").size(13).color(Color::WHITE)].spacing(10).align_y(Alignment::Center))
-            .padding([10, 14])
-            .on_press(Message::TogglePanel(Panel::Personalize))
-            .style(btn_style(None)),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .align_x(Alignment::End)
-    .align_y(Alignment::End)
-    .padding(18);
-    stack![picture(s, b, false, radius)].push(scrim).push(dim).push(content).push(date).push(corner).into()
+/// The sites as a bar of icons along the bottom, and a button to add one.
+fn dock(s: &Aero, room: usize) -> El<'_> {
+    let tile = |face: El<'static>, msg| {
+        button(container(face).center(TILE)).padding(0).on_press(msg).style(|_, status| {
+            let a = match status {
+                button::Status::Hovered => 0.17,
+                button::Status::Pressed => 0.24,
+                _ => 0.07,
+            };
+            button::Style {
+                background: Some(Background::Color(Color { a, ..Color::WHITE })),
+                border: Border { radius: 15.0.into(), ..Border::default() },
+                ..Default::default()
+            }
+        })
+    };
+    let sites = s.home.sites.iter().take(room).map(|site| {
+        let area = mouse_area(tile(face(s, site), Message::Open(site.url.clone())))
+            .on_right_press(Message::TogglePanel(Panel::HomeSite(site.url.clone())))
+            .on_middle_press(Message::OpenInTab(site.url.clone()));
+        named(area, &site.name, tooltip::Position::Top)
+    });
+    let add = tile(icon(icons::plus(), 20.0, theme::NAV_TEXT), Message::TogglePanel(Panel::AddSite));
+    container(row(sites).push(named(add, "Site ekle", tooltip::Position::Top)).spacing(TILE_GAP))
+        .padding(DOCK_PAD)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color { a: 0.72, ..theme::window_bg() })),
+            border: Border { radius: 24.0.into(), width: 1.0, color: theme::PANEL_BORDER },
+            ..Default::default()
+        })
+        .into()
+}
+
+/// A site's mark: ours if we have one, else the icon its pages gave, else its first letter.
+fn face(s: &Aero, site: &Site) -> El<'static> {
+    const SIZE: f32 = 28.0;
+    if let Some(mark) = icons::site_mark(&site.url) {
+        return svg(mark).width(SIZE).height(SIZE).into();
+    }
+    if let Some(own) = site_of(&site.url).and_then(|k| s.home.icons.get(&k)) {
+        return image(own.clone()).width(SIZE).height(SIZE).border_radius(6).into();
+    }
+    let letter = site.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    text(letter).size(23).font(SEMIBOLD).color(letter_color(&site.name)).into()
+}
+
+/// Always the same one for a name, so a site can be told by it.
+fn letter_color(name: &str) -> Color {
+    let n = name.bytes().fold(7u32, |n, b| n.wrapping_mul(31).wrapping_add(b as u32));
+    theme::rgb(theme::from_hsv((n % 24) as f32 * 15.0, 0.42, 1.0))
 }
 
 fn short(t: &str, max: usize) -> String {
@@ -223,47 +330,6 @@ fn one_line<'a>(t: impl text::IntoFragment<'a>, size: f32, color: Color) -> El<'
     container(text(t).size(size).color(color).wrapping(text::Wrapping::None)).clip(true).into()
 }
 
-/// Nothing typed yet: sites as words, then the pages left behind and the bookmarks.
-fn resting(s: &Aero, rows: usize) -> El<'_> {
-    let size = (s.size.width / 50.0).clamp(17.0, 25.0);
-    let words = s.home.sites.iter().map(|site| {
-        let word = button(text(&site.name).size(size)).padding([5, 0]).on_press(Message::Open(site.url.clone())).style(word_style);
-        mouse_area(word)
-            .on_right_press(Message::TogglePanel(Panel::HomeSite(site.url.clone())))
-            .on_middle_press(Message::OpenInTab(site.url.clone()))
-            .into()
-    });
-    let words = s.settings.home_sites.then(|| container(row(words).spacing(size * 1.25).wrap().vertical_spacing(2)).max_width(860));
-
-    let page = |title: &str, url: &str, more: Option<Message>| -> El<'_> {
-        let site = site_of(url).unwrap_or_default();
-        let title = if title.is_empty() { site.clone() } else { title.to_string() };
-        let title = short(&title, 46);
-        let label = column![one_line(title, 15.0, Color::WHITE), one_line(site, 12.0, theme::CAPTION_TEXT)].spacing(1);
-        let open = button(label).width(Length::Fill).height(46).padding([4, 0]).on_press(Message::Open(url.to_string())).style(word_style);
-        let area = mouse_area(open).on_middle_press(Message::OpenInTab(url.to_string()));
-        match more {
-            Some(m) => area.on_right_press(m).into(),
-            None => area.into(),
-        }
-    };
-    let recent: Vec<El> = match s.settings.home_recent {
-        true => s.home.recent.iter().take(rows).map(|e| page(&e.title, &e.url, None)).collect(),
-        false => Vec::new(),
-    };
-    let marks: Vec<El> = s.bookmarks.iter().rev().take(rows).map(|b| page(&b.title, &b.url, Some(Message::TogglePanel(Panel::Bookmark(b.id))))).collect();
-    let mut lists: Vec<El> = [page_list("Kaldığın yer", recent), page_list("Yer imleri", marks)].into_iter().flatten().collect();
-    if s.is_narrow() {
-        lists.truncate(1);
-    }
-    column![words, Space::new().height(30), container(row(lists).spacing(44)).max_width(860)].into()
-}
-
-fn page_list<'a>(title: &'a str, pages: Vec<El<'a>>) -> Option<El<'a>> {
-    let head = column![text(title).size(14).font(SEMIBOLD).color(theme::accent()), Space::new().height(8)];
-    (!pages.is_empty()).then(|| head.extend(pages).width(Length::FillPortion(1)).into())
-}
-
 /// While typing: what Enter does, then visited pages that fit.
 fn answers(s: &Aero, rows: usize) -> El<'_> {
     let engine = s.settings.search;
@@ -272,31 +338,48 @@ fn answers(s: &Aero, rows: usize) -> El<'_> {
         Some(Resolved::Url(u)) => (icons::globe(), u.split_once("://").map_or(u.clone(), |(_, r)| r.trim_end_matches('/').into()), "adresine git".to_string()),
         _ => (icons::search(), q.to_string(), format!("{} ile ara", engine.name())),
     };
-    let line = |mark, main: String, about: String, on: bool, msg| -> El<'_> {
-        let color = if on { theme::accent() } else { Color::WHITE };
+    let line = |mark, main: String, about: String, picked: bool, msg| -> El<'_> {
         let content = row![
-            icon(mark, 18.0, color),
-            one_line(short(&main, 54), 19.0, color),
-            one_line(about, 13.0, theme::CAPTION_TEXT)
+            icon(mark, 17.0, if picked { theme::accent() } else { theme::NAV_TEXT }),
+            one_line(short(&main, 48), 15.0, Color::WHITE),
+            one_line(about, 13.0, theme::PLACEHOLDER)
         ];
-        button(content.spacing(14).align_y(Alignment::Center)).width(Length::Fill).height(46).padding([9, 0]).on_press(msg).style(word_style).into()
+        let style = move |_: &iced::Theme, status| button::Style {
+            background: (picked || matches!(status, button::Status::Hovered | button::Status::Pressed)).then_some(Background::Color(theme::HOVER)),
+            border: Border { radius: 13.0.into(), ..Border::default() },
+            ..Default::default()
+        };
+        let content = container(content.spacing(14).align_y(Alignment::Center)).center_y(Length::Fill);
+        button(content).width(Length::Fill).height(ROW_H).padding([0, 14]).on_press(msg).style(style).into()
     };
     let mut all = vec![line(first.0, first.1, first.2, s.home.pick.is_none(), Message::NewTabTyped)];
-    for (i, e) in s.home.found.iter().take(rows).enumerate() {
+    for (i, e) in s.home.found.iter().take(rows - 1).enumerate() {
         let site = site_of(&e.url).unwrap_or_default();
         let title = if e.title.is_empty() { site.clone() } else { e.title.clone() };
         all.push(line(icons::back_in_time(), title, site, s.home.pick == Some(i), Message::Open(e.url.clone())));
     }
-    column(all).max_width(860).into()
+    container(column(all))
+        .padding(6)
+        .style(|_| container::Style {
+            background: Some(Background::Color(theme::suggest_bg())),
+            border: Border { radius: 19.0.into(), width: 1.0, color: theme::PANEL_BORDER },
+            ..Default::default()
+        })
+        .into()
 }
 
-/// Words that open something: no box, they take the accent under the mouse.
+/// Words that do something: no box, they take the accent under the mouse.
 fn word_style(_: &iced::Theme, status: button::Status) -> button::Style {
     let on = matches!(status, button::Status::Hovered | button::Status::Pressed);
     button::Style { background: None, text_color: if on { theme::accent() } else { Color::WHITE }, ..Default::default() }
 }
 
 // ---------- the "Kişiselleştir" panel ----------
+
+pub fn site_field(s: &Aero) -> El<'_> {
+    let input = text_input("Site ekle: adresini yaz, Enter’a bas", &s.site_input).id(SITE_ID);
+    small_field(s, input.on_input(Message::SiteInput).on_submit(Message::SiteAdd).size(13).padding([8, 14]))
+}
 
 pub fn personalize(s: &Aero) -> Vec<El<'_>> {
     let st = &s.settings;
@@ -361,21 +444,17 @@ pub fn personalize(s: &Aero) -> Vec<El<'_>> {
 
     items.push(head("Ana sayfada göster").into());
     items.push(crate::settings_page::chips([
+        ("Saat", st.home_clock, Message::SetHomeClock(!st.home_clock)),
         ("Siteler", st.home_sites, Message::SetHomeSites(!st.home_sites)),
-        ("Kaldığın yer", st.home_recent, Message::SetHomeRecent(!st.home_recent)),
-        ("Saat", st.clock, Message::SetClock(!st.clock)),
     ]));
     items.push(head("Sekme çubuğu").into());
     items.push(crate::settings_page::chips(
         [("Üstte", TabLayout::Top), ("Solda", TabLayout::Left)].map(|(n, l)| (n, st.tab_layout == l, Message::SetLayout(l))),
     ));
     items.push(head("Kendi sitelerin").into());
-    items.push(crate::view::small_field(
-        s,
-        text_input("Site ekle: adresini yaz, Enter’a bas", &s.site_input).on_input(Message::SiteInput).on_submit(Message::SiteAdd).size(13).padding([8, 14]),
-    ));
+    items.push(site_field(s));
     items.push(Space::new().height(4).into());
-    items.push(note("Bir siteyi kaldırmak için ana sayfada ona sağ tıkla."));
+    items.push(note("Bir siteyi kaldırmak için alttaki çubukta ona sağ tıkla."));
     items
 }
 
@@ -395,6 +474,23 @@ mod tests {
         assert_eq!(name("mail.google.com", &["Gelen Kutusu (3) - x@y.z - Gmail"]), "Gmail");
         assert_eq!(name("open.spotify.com", &[]), "Spotify");
         assert_eq!(name("localhost", &[]), "Localhost");
+    }
+
+    #[test]
+    fn everything_fits_at_any_window_size() {
+        for (w, h) in [(500.0, 400.0), (700.0, 500.0), (1280.0, 820.0), (1920.0, 1032.0), (3840.0, 2080.0)] {
+            for clock in [true, false] {
+                let at = layout(w, h, clock);
+                let dock = (at.sites + 1) as f32 * (TILE + TILE_GAP) - TILE_GAP + 2.0 * DOCK_PAD;
+                assert!(dock + 2.0 * CORNER_W <= w, "{w}: {} sites", at.sites);
+                let field_end = at.top + FIELD_H + at.clock.map_or(0.0, |c| c + 14.0 + DATE_H + 34.0);
+                let page = h - theme::STRIP_H - theme::NAV_H - theme::PAGE_PAD;
+                assert!(field_end <= page - DOCK_H, "{w}x{h}: the field ends at {field_end}");
+            }
+        }
+        assert!(layout(1280.0, 820.0, true).clock.is_some());
+        assert_eq!(layout(1280.0, 820.0, true).rows, 5);
+        assert!(layout(1280.0, 820.0, true).sites >= MAX_SITES);
     }
 
     #[test]

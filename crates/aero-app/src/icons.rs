@@ -52,6 +52,31 @@ pub fn logo() -> Handle {
     Handle::from_memory(&include_bytes!("../assets/logo/aero-mark.svg")[..])
 }
 
+/// Marks of the sites offered before the user has visited any.
+pub fn site_mark(url: &str) -> Option<Handle> {
+    let is = |start: &str| url.strip_prefix("https://").is_some_and(|u| u.strip_prefix("www.").unwrap_or(u).starts_with(start));
+    let body = match () {
+        _ if is("youtube.com/") => r##"<rect y="4" width="24" height="16" rx="5" fill="#f22"/><path fill="white" d="M10 8L17 12 10 16Z"/>"##,
+        _ if is("mail.google.com/") => {
+            r##"<path stroke="#ea5348" stroke-width="4" fill="none" d="M3 19V6L12 13 21 6V19"/><path stroke="#559afa" stroke-width="4" d="M3 19V9"/><path stroke="#57bd79" stroke-width="4" d="M21 19V9"/>"##
+        }
+        _ if is("github.com/") => {
+            r##"<path fill="white" d="M12 1A11 11 0 0 0 9 22.6V20Q5 21 4 17Q6 17 6 18Q8 19 9 18L10 17Q3 16 6 9L6 5L10 7H14L18 5V9Q21 16 14 17L15 19V22.6A11 11 0 0 0 12 1"/>"##
+        }
+        _ if is("open.spotify.com/") => {
+            r##"<circle cx="12" cy="12" r="11" fill="#35dc79"/><path stroke="#10251f" stroke-width="2" fill="none" d="M5 9Q12 6 19 10M6 13Q12 10 18 14M7 16Q12 14 17 17"/>"##
+        }
+        _ if is("tr.wikipedia.org/") => {
+            r##"<path stroke="white" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" fill="none" d="M2 6H6M8.5 6H12.5M18 6H22M4 6L9.5 19 15 6.5M10.5 6L16 19 20.5 6"/>"##
+        }
+        _ if is("google.com/maps") => {
+            r##"<path fill="#ea4335" d="M12 1A8 8 0 0 0 4 9C4 14.5 12 23 12 23S20 14.5 20 9A8 8 0 0 0 12 1Z"/><circle cx="12" cy="9" r="3" fill="white"/>"##
+        }
+        _ => return None,
+    };
+    Some(color_svg(body))
+}
+
 fn color_svg(body: &str) -> Handle {
     Handle::from_memory(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body}</svg>"#).into_bytes())
 }

@@ -118,7 +118,7 @@ fn tab_icon<'a>(s: &Aero, t: &Tab, color: Color) -> El<'a> {
 /// A text field with things drawn over its ends. The field itself is the whole
 /// pill, so that its frame can show the keyboard focus. A field keeps its focus
 /// inside iced when the page takes the keyboard; `s` knows better.
-fn field<'a>(s: &Aero, input: text_input::TextInput<'a, Message>, over: impl Into<El<'a>>, look: Field) -> El<'a> {
+pub fn field<'a>(s: &Aero, input: text_input::TextInput<'a, Message>, over: impl Into<El<'a>>, look: Field) -> El<'a> {
     let page_focus = s.page_focus;
     let input = input.style(move |_, status| {
         let focused = !page_focus && matches!(status, text_input::Status::Focused { .. });
@@ -136,11 +136,11 @@ fn field<'a>(s: &Aero, input: text_input::TextInput<'a, Message>, over: impl Int
 }
 
 #[derive(Clone, Copy)]
-struct Field {
-    bg: Color,
-    border: Color,
-    placeholder: Color,
-    radius: f32,
+pub struct Field {
+    pub bg: Color,
+    pub border: Color,
+    pub placeholder: Color,
+    pub radius: f32,
 }
 
 /// A field inside a bar or panel.
@@ -256,8 +256,11 @@ fn tab_strip(s: &Aero) -> El<'_> {
     let brand = (!s.is_narrow()).then(|| {
         container(svg(icons::logo()).width(24).height(24)).padding(Padding { left: 6.0, right: 14.0, ..Padding::ZERO })
     });
+    // The new-tab page has a large clock of its own. The place is kept, so tabs do not move.
+    let big = s.settings.home_clock && s.tabs.active().is_some_and(|t| t.state == TabState::NewTab);
+    let time = if big { "" } else { s.clock.as_str() };
     let clock = shows_clock(s).then(|| {
-        container(text(&s.clock).size(13).color(theme::CLOCK_TEXT)).padding(Padding { right: 10.0, ..Padding::ZERO })
+        container(text(time).size(13).color(theme::CLOCK_TEXT)).padding(Padding { right: 10.0, ..Padding::ZERO })
     });
     container(
         row![
@@ -733,13 +736,11 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             }
             "Site"
         }
-        Panel::Bookmark(id) => {
-            if let Some(b) = s.bookmarks.iter().find(|b| b.id == id) {
-                items.push(note(b.title.as_str()));
-                items.push(option("Yeni sekmede aç".into(), Message::OpenInTab(b.url.clone())));
-                items.push(option("Yer imini sil".into(), Message::RemoveBookmark(id)));
-            }
-            "Yer imi"
+        Panel::AddSite => {
+            items.push(home::site_field(s));
+            items.push(Space::new().height(6).into());
+            items.push(note("Örnek: eksisozluk.com. Enter’a basınca çubuğa eklenir."));
+            "Site ekle"
         }
         Panel::Quit => {
             items.push(note(format!("{} indirme sürüyor. Aero kapanırsa yarım kalır.", s.downloads.running())));

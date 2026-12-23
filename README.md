@@ -11,7 +11,7 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | Memory | Tabs that are not used go to sleep, with a time limit and a memory budget you can set |
 | Blocking | Advertisements and trackers, including those on YouTube. Can be turned off per site |
 | Tabs | On top or on the left, restored at the next start |
-| Home page | Colour themes and your own wallpaper |
+| Home page | A clock, a search field and a bar of your sites with their icons. Colour themes and your own wallpaper. Icons come from the sites themselves and are deleted with the history |
 | Translation | Google by default, or in place with Gemini or DeepL and your own key |
 | Passwords | Saving and filling in, through Chromium's password manager |
 | Everyday tools | Bookmarks, history, downloads, find in page, zoom, printing, site permissions, full screen, developer tools |

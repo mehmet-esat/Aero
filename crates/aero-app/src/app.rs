@@ -7,7 +7,7 @@ use crate::permissions::{Choice, Permissions};
 use crate::settings::{Backdrop, SearchEngine, Settings, TabLayout};
 use crate::translate::{Keyed, Service};
 use crate::wallpaper::{self, Picture};
-use crate::{secret, theme, view};
+use crate::{secret, site_icons, theme, view};
 use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, ViewShape};
 use aero_core::filter::site_of;
 use aero_core::geometry::{PhysRect, logical_to_physical};
@@ -92,10 +92,10 @@ pub enum Panel {
     Downloads,
     Bookmarks,
     History,
-    /// Actions for one bookmark (right click).
-    Bookmark(i64),
     /// Actions for one site on the new-tab page, by address.
     HomeSite(String),
+    /// A field to add a site to the new-tab page.
+    AddSite,
     /// Closing would cut off downloads.
     Quit,
 }
@@ -126,6 +126,8 @@ pub struct Aero {
     pub editing: bool,
     pub newtab_query: String,
     pub home: Home,
+    /// Sites whose icon was saved in this run.
+    icons_saved: HashSet<String>,
     pub own_picture: Option<Picture>,
     pub picture_error: Option<String>,
     /// The address being typed for a new site on the new-tab page.
@@ -228,7 +230,7 @@ pub enum Message {
     /// `None`: the dialog was closed without a choice.
     PicturePicked(Option<Result<Picture, String>>),
     SetHomeSites(bool),
-    SetHomeRecent(bool),
+    SetHomeClock(bool),
     SiteInput(String),
     SiteAdd,
     PinSite(String, String),
@@ -247,8 +249,7 @@ pub enum Message {
     Shift(bool),
     ZoomReset,
     ToggleBookmark,
-    RemoveBookmark(i64),
-    /// The same from the bookmarks panel, which stays open.
+    /// From the bookmarks panel, which stays open.
     DropBookmark(i64),
     OpenInTab(String),
     CancelDownload(u32),
@@ -364,6 +365,7 @@ impl Aero {
             editing: false,
             newtab_query: String::new(),
             home: Home::default(),
+            icons_saved: HashSet::new(),
             own_picture,
             picture_error: None,
             site_input: String::new(),
@@ -842,16 +844,21 @@ impl Aero {
         let pins = self.store.settings_with_prefix(HOME_PIN).unwrap_or_default();
         let hidden = self.store.settings_with_prefix(HOME_HIDE).unwrap_or_default();
         let top = self.store.most_visited(300).unwrap_or_default();
-        let open: HashSet<&str> = self.tabs.iter().map(|t| t.url.as_str()).collect();
-        let mut recent = self.store.recent(40).unwrap_or_default();
-        let mut titles = HashSet::new();
-        recent.retain(|e| home::is_inner(&e.url) && !open.contains(e.url.as_str()) && titles.insert(e.title.clone()));
-        recent.truncate(home::MAX_PAGES);
-        self.home = Home {
-            sites: home::sites(&pins, &hidden.into_iter().map(|(site, _)| site).collect(), &top),
-            recent,
-            ..Default::default()
-        };
+        let sites = home::sites(&pins, &hidden.into_iter().map(|(site, _)| site).collect(), &top);
+        let icons = sites.iter().filter_map(|s| site_of(&s.url)).filter_map(|s| Some((s.clone(), site_icons::load(&self.profile, &s)?)));
+        self.home = Home { icons: icons.collect(), sites, ..Default::default() };
+    }
+
+    /// Icons tell which sites were visited: only those in the history or on the new-tab page stay.
+    fn forget_icons(&mut self) {
+        let pins = self.store.settings_with_prefix(HOME_PIN).unwrap_or_default();
+        let visited = self.store.most_visited(i32::MAX as usize).unwrap_or_default();
+        let keep = pins.iter().map(|(url, _)| url).chain(visited.iter().map(|e| &e.url)).filter_map(|url| site_of(url)).collect();
+        if let Err(e) = site_icons::keep_only(&self.profile, &keep) {
+            eprintln!("site icons: {e}");
+        }
+        self.icons_saved.retain(|site| keep.contains(site));
+        self.load_home();
     }
 
     /// Keeps a setting that has no field in `Settings`.
@@ -1276,6 +1283,10 @@ impl Aero {
                 if self.panel == Some(Panel::History) {
                     return operation::focus(HISTORY_ID);
                 }
+                if self.panel == Some(Panel::AddSite) {
+                    self.site_input.clear();
+                    return operation::focus(home::SITE_ID);
+                }
             }
             Message::ClosePanel => {
                 if self.panel == Some(Panel::Downloads) {
@@ -1345,8 +1356,8 @@ impl Aero {
                 self.settings.home_sites = on;
                 self.settings.save(&self.store);
             }
-            Message::SetHomeRecent(on) => {
-                self.settings.home_recent = on;
+            Message::SetHomeClock(on) => {
+                self.settings.home_clock = on;
                 self.settings.save(&self.store);
             }
             Message::SiteInput(s) => self.site_input = s,
@@ -1361,6 +1372,9 @@ impl Aero {
                     self.keep(&format!("{HOME_HIDE}{site}"), None);
                     self.keep(&format!("{HOME_PIN}{url}"), Some(&name));
                     self.load_home();
+                    if self.panel == Some(Panel::AddSite) {
+                        return self.handle(Message::ClosePanel);
+                    }
                 }
             }
             Message::PinSite(url, name) => {
@@ -1390,12 +1404,14 @@ impl Aero {
                     eprintln!("history: {e}");
                 }
                 self.history.retain(|h| h.url != url);
+                self.forget_icons();
             }
             Message::ClearHistory => {
-                if self.clear_asked
-                    && let Err(e) = self.store.clear_history()
-                {
-                    eprintln!("history: {e}");
+                if self.clear_asked {
+                    if let Err(e) = self.store.clear_history() {
+                        eprintln!("history: {e}");
+                    }
+                    self.forget_icons();
                 }
                 self.clear_asked = !self.clear_asked;
             }
@@ -1420,11 +1436,6 @@ impl Aero {
             Message::Shift(on) => self.shift = on,
             Message::ZoomReset => self.zoom(Zoom::Reset),
             Message::ToggleBookmark => self.toggle_bookmark(),
-            Message::RemoveBookmark(id) => {
-                let done = self.store.remove_bookmark(id);
-                self.bookmarks_changed(done);
-                return self.handle(Message::ClosePanel);
-            }
             Message::DropBookmark(id) => {
                 let done = self.store.remove_bookmark(id);
                 self.bookmarks_changed(done);
@@ -1677,9 +1688,17 @@ impl Aero {
                     v.progress = done;
                 }
             }
-            EngineEvent::Favicon { tab, w, h, rgba } => {
+            EngineEvent::Favicon { tab, page, w, h, rgba } => {
+                let Some(icon) = image::RgbaImage::from_raw(w, h, rgba) else { return Task::none() };
                 if let Some(v) = self.views.get_mut(&tab) {
-                    v.icon = Some(iced::widget::image::Handle::from_rgba(w, h, rgba));
+                    v.icon = Some(site_icons::for_tab(&icon));
+                }
+                // Once per run is enough to follow a site that changes its icon.
+                if let Some(site) = site_of(&page).filter(|s| !self.icons_saved.contains(s)) {
+                    match site_icons::save(&self.profile, &site, &icon) {
+                        Ok(()) => _ = self.icons_saved.insert(site),
+                        Err(e) => eprintln!("site icons: {e}"),
+                    }
                 }
             }
             EngineEvent::Closed { tab } => {

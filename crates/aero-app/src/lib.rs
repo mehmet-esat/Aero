@@ -11,6 +11,7 @@ mod icons;
 mod permissions;
 mod secret;
 mod settings;
+mod site_icons;
 mod settings_page;
 mod smoke;
 mod theme;

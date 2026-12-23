@@ -308,8 +308,10 @@ wrap_display_handler! {
             let Some(browser) = browser.filter(|b| b.is_popup() == 0) else { return };
             // Taken, not cloned: a clone of a list CEF lends out is empty.
             let url = icon_urls.and_then(|l| std::mem::take(l).into_iter().next());
+            // The tab may be elsewhere by the time the icon is here.
+            let page = browser.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
             if let (Some(host), Some(url)) = (browser.host(), url) {
-                let mut done = AeroIcon::new(self.shared.clone(), self.tab);
+                let mut done = AeroIcon::new(self.shared.clone(), self.tab, page);
                 host.download_image(Some(&CefString::from(url.as_str())), 1, ICON_PX, 0, Some(&mut done));
             }
         }
@@ -335,20 +337,23 @@ wrap_display_handler! {
     }
 }
 
-/// Tabs show icons at 16 logical pixels; this is enough for a 200 % screen.
-const ICON_PX: u32 = 32;
+/// The new-tab page shows icons at 28 logical pixels; this is enough for a 200 % screen.
+const ICON_PX: u32 = 64;
 
 wrap_download_image_callback! {
     struct AeroIcon {
         shared: Arc<Shared>,
         tab: TabId,
+        page: String,
     }
 
     impl DownloadImageCallback {
         fn on_download_image_finished(&self, _url: Option<&CefString>, _status: i32, image: Option<&mut Image>) {
             let (mut w, mut h) = (0, 0);
             let Some(bits) = image.filter(|i| i.is_empty() == 0).and_then(|i| {
-                i.as_bitmap(1.0, ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut w), Some(&mut h))
+                // An icon file can hold several sizes. CEF calls the smallest one 1.0
+                // and gives the nearest to what is asked: this is the largest.
+                i.as_bitmap(4.0, ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut w), Some(&mut h))
             }) else {
                 return;
             };
@@ -356,7 +361,7 @@ wrap_download_image_callback! {
             bits.data(Some(&mut rgba), 0);
             let (w, h) = (w.max(0) as u32, h.max(0) as u32);
             if w > 0 && rgba.len() == (w * h * 4) as usize {
-                self.shared.send(EngineEvent::Favicon { tab: self.tab, w, h, rgba });
+                self.shared.send(EngineEvent::Favicon { tab: self.tab, page: self.page.clone(), w, h, rgba });
             }
         }
     }

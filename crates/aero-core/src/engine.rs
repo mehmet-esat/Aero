@@ -64,8 +64,8 @@ pub enum EngineEvent {
     LoadingState { tab: TabId, loading: bool, can_back: bool, can_forward: bool },
     /// How much of the page has loaded, from 0 to 1.
     Progress { tab: TabId, done: f32 },
-    /// The site's icon, as straight RGBA.
-    Favicon { tab: TabId, w: u32, h: u32, rgba: Vec<u8> },
+    /// The icon of the page at `page`, as straight RGBA.
+    Favicon { tab: TabId, page: String, w: u32, h: u32, rgba: Vec<u8> },
     OpenRequested { opener: TabId, url: String, kind: PopupKind },
     /// The user picked "search for this" on selected text.
     SearchRequested { opener: TabId, text: String },

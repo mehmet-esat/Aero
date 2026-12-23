@@ -90,7 +90,7 @@ const BACKDROP: &str = "look.backdrop";
 const ACCENT: &str = "look.accent";
 const DIM: &str = "look.dim";
 const HOME_SITES: &str = "home.sites";
-const HOME_RECENT: &str = "home.recent";
+const HOME_CLOCK: &str = "home.clock";
 const TRANSLATOR: &str = "translate.service";
 const TRANSLATE_TO: &str = "translate.to";
 const CLOCK: &str = "look.clock";
@@ -121,13 +121,14 @@ pub struct Settings {
     pub dim: u8,
     /// One of `theme::ACCENTS`; `None` takes the colour from the picture.
     pub accent: Option<String>,
+    /// The small clock beside the tabs.
     pub clock: bool,
     pub translator: Service,
     /// Code of the language pages are translated into.
     pub translate_to: &'static str,
-    /// What the new-tab page lists.
+    /// What the new-tab page shows.
     pub home_sites: bool,
-    pub home_recent: bool,
+    pub home_clock: bool,
 }
 
 impl Default for Settings {
@@ -146,7 +147,7 @@ impl Default for Settings {
             translator: Service::default(),
             translate_to: "tr",
             home_sites: true,
-            home_recent: true,
+            home_clock: true,
         }
     }
 }
@@ -174,7 +175,7 @@ impl Settings {
             dim: number(DIM, 0).min(90) as u8,
             accent: store.get_setting(ACCENT).ok().flatten().filter(|a| theme::ACCENTS.iter().any(|(n, _)| n == a)),
             home_sites: flag(HOME_SITES, d.home_sites),
-            home_recent: flag(HOME_RECENT, d.home_recent),
+            home_clock: flag(HOME_CLOCK, d.home_clock),
             clock: flag(CLOCK, d.clock),
             translator: Service::ALL.into_iter().find(|t| translator.as_deref() == Some(t.name())).unwrap_or(d.translator),
             translate_to: TARGETS.iter().find(|t| to.as_deref() == Some(t.0)).map_or(d.translate_to, |t| t.0),
@@ -199,7 +200,7 @@ impl Settings {
             (DIM, &dim),
             (ACCENT, self.accent.as_deref().unwrap_or("")),
             (HOME_SITES, flag(self.home_sites)),
-            (HOME_RECENT, flag(self.home_recent)),
+            (HOME_CLOCK, flag(self.home_clock)),
             (TRANSLATOR, self.translator.name()),
             (TRANSLATE_TO, self.translate_to),
             (CLOCK, flag(self.clock)),
@@ -255,7 +256,7 @@ mod tests {
             translator: Service::DeepL,
             translate_to: "en",
             home_sites: false,
-            home_recent: false,
+            home_clock: false,
         };
         s.save(&store);
         assert_eq!(Settings::load(&store, nowhere), s);
