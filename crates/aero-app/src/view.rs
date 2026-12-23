@@ -347,7 +347,12 @@ fn nav_bar(s: &Aero) -> El<'_> {
 
     let reload = if v.loading { icons::x() } else { icons::refresh() };
     let avatar = (!s.is_narrow()).then(|| {
-        let face = container(text(&s.initials).size(11).font(SEMIBOLD).color(theme::go_text())).center(28).style(|_| {
+        let who: El = if s.private {
+            icon(icons::private(), 18.0, theme::go_text())
+        } else {
+            text(&s.initials).size(11).font(SEMIBOLD).color(theme::go_text()).into()
+        };
+        let face = container(who).center(28).style(|_| {
             container::Style {
                 background: Some(Background::Color(theme::go_bg())),
                 border: Border { radius: 14.0.into(), ..Border::default() },
@@ -753,6 +758,9 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
     let title = match p {
         Panel::Menu => {
             items.push(option("Yeni sekme   (Ctrl+T)".into(), Message::NewTab));
+            if !s.private {
+                items.push(option("Gizli pencere   (Ctrl+Shift+N)".into(), Message::Shortcut(Shortcut::NewPrivate)));
+            }
             items.push(option("Kapatılan sekmeyi aç   (Ctrl+Shift+T)".into(), Message::ReopenTab));
             items.push(option("Sayfada bul   (Ctrl+F)".into(), Message::Shortcut(Shortcut::Find)));
             if s.tabs.active().is_some_and(|t| t.state.is_web()) {

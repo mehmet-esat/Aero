@@ -178,14 +178,18 @@ impl From<String> for InitError {
 
 /// Initializes CEF with its profile under `profile_dir` and waits until it is
 /// ready to create browsers. `extensions` are folders of unpacked extensions;
-/// Chromium takes them only at the start.
+/// Chromium takes them only at the start. With `private`, Chromium keeps cookies,
+/// the cache and what sites store only in memory.
 pub fn init(
     profile_dir: &Path,
     extensions: &[PathBuf],
+    private: bool,
     sandbox: &Sandbox,
 ) -> Result<(CefEngine, Receiver<EngineEvent>), InitError> {
     let (main_args, _) = main_args();
     let root = profile_dir.join("cef");
+    // Not in the folder of a private window, which could not be deleted then.
+    let log = if private { std::env::temp_dir().join("aero-private.log") } else { profile_dir.join("cef.log") };
     std::fs::create_dir_all(&root).map_err(|e| format!("profile dir: {e}"))?;
 
     if sandbox.0.is_null() {
@@ -212,8 +216,9 @@ pub fn init(
         accept_language_list: CefString::from("tr-TR,tr,en-US,en"),
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
         cache_path: CefString::from(root.join("Default").to_string_lossy().as_ref()),
-        log_file: CefString::from(profile_dir.join("cef.log").to_string_lossy().as_ref()),
-        log_severity: LogSeverity::WARNING,
+        log_file: CefString::from(log.to_string_lossy().as_ref()),
+        // The log names addresses, and stays open until the process ends.
+        log_severity: if private { LogSeverity::DISABLE } else { LogSeverity::WARNING },
         // Also the canvas of every page that sets no background, so it must be white.
         background_color: 0xFFFF_FFFF,
         // A plain window; otherwise popups are whole Chromium windows with tabs.
@@ -230,7 +235,13 @@ pub fn init(
         .recv_timeout(Duration::from_secs(15))
         .map_err(|_| "CEF context did not initialize in 15 s".to_string())?;
 
-    let shared = Arc::new(Shared::new(tx));
+    // Chromium keeps a profile on the disk even without a `cache_path`; a
+    // context without one is what is really only in memory.
+    let context = private.then(|| request_context_create_context(Some(&RequestContextSettings::default()), None));
+    if let Some(None) = context {
+        return Err("no private context".to_string().into());
+    }
+    let shared = Arc::new(Shared::new(tx, context.flatten()));
     crate::rules::serve(shared.clone());
     Ok((CefEngine { shared }, rx))
 }
@@ -400,6 +411,7 @@ impl CefEngine {
         }
         on_ui(move || {
             let window_info = place.window_info();
+            let mut context = shared.context();
             let mut client = AeroClient::new(shared, tab);
             let target = CefString::from(url.as_str());
             browser_host_create_browser(
@@ -412,7 +424,7 @@ impl CefEngine {
                     ..Default::default()
                 }),
                 None,
-                None,
+                context.as_mut(),
             );
         });
     }
@@ -653,7 +665,8 @@ impl Engine for CefEngine {
 
     fn forget_permission(&self, origin: &str, kind: Permission) {
         let origin = origin.to_string();
-        on_ui(move || crate::permission::forget(&origin, kind));
+        let shared = self.shared.clone();
+        on_ui(move || crate::permission::forget(&shared, &origin, kind));
     }
 
     fn focus(&self, tab: TabId) {

@@ -5,7 +5,7 @@ use crate::downloads::{self, Downloads};
 use crate::extensions::{self, Extension, Extensions};
 use crate::home::{self, Home};
 use crate::import;
-use crate::permissions::{Choice, Permissions};
+use crate::permissions::{self, Choice, Permissions};
 use crate::settings::{Backdrop, SearchEngine, Settings, TabLayout};
 use crate::translate::{Keyed, Service};
 use crate::wallpaper::{self, Picture};
@@ -131,6 +131,11 @@ pub struct Find {
 pub struct Aero {
     pub engine: CefEngine,
     store: Store,
+    /// The profile's own store, in a private window; only for bookmarks.
+    shared: Option<Store>,
+    /// A private window is an Aero of its own beside the other, with its cookies
+    /// and its store in memory.
+    pub private: bool,
     pub filter: Arc<AdFilter>,
     pub settings: Settings,
     pub window: Option<window::Id>,
@@ -335,13 +340,14 @@ pub fn run(
     engine: CefEngine,
     events: Receiver<EngineEvent>,
     profile: PathBuf,
+    private: bool,
     open_urls: Vec<String>,
     open: Vec<String>,
 ) -> iced::Result {
     EVENTS.get_or_init(|| Mutex::new(Some(events)));
-    let boot = move || Aero::new(engine.clone(), profile.clone(), open_urls.clone(), open.clone());
+    let boot = move || Aero::new(engine.clone(), profile.clone(), private, open_urls.clone(), open.clone());
     iced::application(boot, Aero::update, view::view)
-        .title(|_: &Aero| "Aero".to_string())
+        .title(|a: &Aero| if a.private { "Aero (gizli pencere)" } else { "Aero" }.to_string())
         .subscription(Aero::subscription)
         .theme(|_: &Aero| iced::Theme::Dark)
         .style(|_, _| iced::theme::Style { background_color: theme::window_bg(), text_color: iced::Color::WHITE })
@@ -366,12 +372,23 @@ fn window_icon() -> Option<window::Icon> {
 }
 
 impl Aero {
-    fn new(engine: CefEngine, profile: PathBuf, open_urls: Vec<String>, open: Vec<String>) -> (Self, Task<Message>) {
+    fn new(
+        engine: CefEngine,
+        profile: PathBuf,
+        private: bool,
+        open_urls: Vec<String>,
+        open: Vec<String>,
+    ) -> (Self, Task<Message>) {
         let store = Store::open(&profile.join("aero.db")).or_else(|e| {
             eprintln!("aero.db: {e}; this run keeps no history");
             Store::open_in_memory()
         });
-        let store = store.expect("SQLite works in memory");
+        let mut store = store.expect("SQLite works in memory");
+        let mut shared = None;
+        if private {
+            let copy = store.private_copy(permissions::PREFIX).expect("SQLite works in memory");
+            shared = Some(std::mem::replace(&mut store, copy));
+        }
         let settings = Settings::load(&store, &profile);
         let off = store.settings_with_prefix(ADBLOCK_OFF).unwrap_or_default();
         let filter = AdFilter::start(profile.join("adblock"), off.into_iter().map(|(site, _)| site).collect());
@@ -379,7 +396,7 @@ impl Aero {
         engine.set_filter(filter.clone());
         engine.set_download_dir(downloads::folder(&store));
         let permissions = Permissions::load(&store, &engine);
-        let bookmarks = store.bookmarks().unwrap_or_default();
+        let bookmarks = shared.as_ref().unwrap_or(&store).bookmarks().unwrap_or_default();
         let zoom = store.settings_with_prefix(ZOOM).unwrap_or_default();
         let zoom = zoom.into_iter().filter_map(|(site, p)| Some((site, p.parse().ok()?))).collect();
 
@@ -408,6 +425,8 @@ impl Aero {
         let mut me = Aero {
             engine,
             store,
+            shared,
+            private,
             filter,
             settings,
             window: None,
@@ -426,8 +445,8 @@ impl Aero {
             picture_error: None,
             site_input: String::new(),
             panel: None,
-            extensions: Extensions::load(&profile),
-            others: import::sources(),
+            extensions: Extensions::load(if private { Path::new("") } else { &profile }),
+            others: if private { Vec::new() } else { import::sources() },
             imported: None,
             offered: None,
             fetching: false,
@@ -583,7 +602,7 @@ impl Aero {
 
     /// The extension the store's page in front is about, if Aero lacks it.
     pub fn store_offer(&self) -> Option<&str> {
-        let tab = self.tabs.active().filter(|t| t.state.is_web())?;
+        let tab = self.tabs.active().filter(|t| t.state.is_web() && !self.private)?;
         extensions::in_store(&tab.url).filter(|id| self.extensions.get(id).is_none())
     }
 
@@ -899,10 +918,10 @@ impl Aero {
 
     fn toggle_bookmark(&mut self) {
         let done = if let Some(b) = self.active_bookmark() {
-            self.store.remove_bookmark(b.id)
+            self.bookmark_store().remove_bookmark(b.id)
         } else if let Some(t) = self.tabs.active().filter(|t| t.state.is_web()) {
             let title = if t.title.is_empty() { &t.url } else { &t.title };
-            self.store.add_bookmark(&t.url, title).map(|_| ())
+            self.bookmark_store().add_bookmark(&t.url, title).map(|_| ())
         } else {
             return;
         };
@@ -913,7 +932,26 @@ impl Aero {
         if let Err(e) = done {
             eprintln!("bookmarks: {e}");
         }
-        self.bookmarks = self.store.bookmarks().unwrap_or_default();
+        self.bookmarks = self.bookmark_store().bookmarks().unwrap_or_default();
+    }
+
+    fn bookmark_store(&self) -> &Store {
+        self.shared.as_ref().unwrap_or(&self.store)
+    }
+
+    /// Opens a private window, or brings the open one to the front.
+    fn open_private(&mut self) {
+        let start = || {
+            let mut aero = std::process::Command::new(std::env::current_exe()?);
+            aero.arg("--profile").arg(&self.profile).arg("--private");
+            if let Some((x, y)) = crate::cli::Cli::from_env().test_window {
+                aero.arg("--test-window").arg(format!("{x},{y}"));
+            }
+            aero.spawn()
+        };
+        if let Err(e) = start() {
+            self.notice = Some(format!("Gizli pencere açılamadı: {e}"));
+        }
     }
 
     /// The active tab, if its page is there and not an error page.
@@ -1019,6 +1057,9 @@ impl Aero {
 
     /// Icons tell which sites were visited: only those in the history or on the new-tab page stay.
     fn forget_icons(&mut self) {
+        if self.private {
+            return;
+        }
         let pins = self.store.settings_with_prefix(HOME_PIN).unwrap_or_default();
         let visited = self.store.most_visited(i32::MAX as usize).unwrap_or_default();
         let keep = pins.iter().map(|(url, _)| url).chain(visited.iter().map(|e| &e.url)).filter_map(|url| site_of(url)).collect();
@@ -1183,6 +1224,11 @@ impl Aero {
         }
         match s {
             Shortcut::NewTab => return self.open_tab(None, true),
+            Shortcut::NewPrivate => {
+                self.panel = None;
+                self.sync_views();
+                self.open_private();
+            }
             Shortcut::CloseTab => {
                 if let Some(id) = self.active_id() {
                     return self.close_tab(id);
@@ -1250,7 +1296,7 @@ impl Aero {
     /// Writes the tab's current page to the history once, if it is due.
     fn record_visit(&mut self, id: TabId) {
         let (Some(v), Some(t)) = (self.views.get_mut(&id), self.tabs.get(id)) else { return };
-        if !std::mem::take(&mut v.visit_due) || v.error.is_some() || site_of(&t.url).is_none() {
+        if !std::mem::take(&mut v.visit_due) || self.private || v.error.is_some() || site_of(&t.url).is_none() {
             return;
         }
         v.visited = t.url.clone();
@@ -1464,6 +1510,10 @@ impl Aero {
                     self.load_history();
                     self.focus_shell();
                 }
+                if self.panel == Some(Panel::Bookmarks) {
+                    // A private window may have added some, or the other way round.
+                    self.bookmarks_changed(Ok(()));
+                }
                 if downloads {
                     self.downloads.unseen = false;
                 }
@@ -1628,7 +1678,7 @@ impl Aero {
             Message::ZoomReset => self.zoom(Zoom::Reset),
             Message::ToggleBookmark => self.toggle_bookmark(),
             Message::DropBookmark(id) => {
-                let done = self.store.remove_bookmark(id);
+                let done = self.bookmark_store().remove_bookmark(id);
                 self.bookmarks_changed(done);
             }
             Message::OpenInTab(url) => {
@@ -1975,7 +2025,7 @@ impl Aero {
                     v.icon = Some(site_icons::for_tab(&icon));
                 }
                 // Once per run is enough to follow a site that changes its icon.
-                if let Some(site) = site_of(&page).filter(|s| !self.icons_saved.contains(s)) {
+                if let Some(site) = site_of(&page).filter(|s| !self.private && !self.icons_saved.contains(s)) {
                     match site_icons::save(&self.profile, &site, &icon) {
                         Ok(()) => _ = self.icons_saved.insert(site),
                         Err(e) => eprintln!("site icons: {e}"),

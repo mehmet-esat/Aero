@@ -156,7 +156,7 @@ wrap_permission_handler! {
 }
 
 /// Chromium keeps answers to prompts in its own profile; back to "ask".
-pub fn forget(origin: &str, kind: Permission) {
+pub fn forget(shared: &Shared, origin: &str, kind: Permission) {
     let kind = match kind {
         Permission::Location => ContentSettingTypes::GEOLOCATION,
         Permission::Notifications => ContentSettingTypes::NOTIFICATIONS,
@@ -164,7 +164,7 @@ pub fn forget(origin: &str, kind: Permission) {
         // Asked anew every time.
         Permission::Camera | Permission::Microphone => return,
     };
-    if let Some(cx) = request_context_get_global_context() {
+    if let Some(cx) = shared.context() {
         let url = CefString::from(origin);
         cx.set_content_setting(Some(&url), Some(&url), kind, ContentSettingValues::DEFAULT);
     }

@@ -55,7 +55,15 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     if let Some(pid) = cli.restart_after {
         wait_for(pid);
     }
-    let (engine, events) = match aero_engine::init(&profile, &extensions::folders(&profile), &sandbox) {
+    let private = profile.join("private");
+    // Left behind by one that did not end properly.
+    remove_private(&private, 1);
+    let started = if cli.private {
+        aero_engine::init(&private, &[], true, &sandbox)
+    } else {
+        aero_engine::init(&profile, &extensions::folders(&profile), false, &sandbox)
+    };
+    let (engine, events) = match started {
         Ok(v) => v,
         // The running Aero opens what we were given.
         Err(aero_engine::InitError::AlreadyRunning) => return 0,
@@ -64,13 +72,18 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
             return 2;
         }
     };
-    extensions::tidy(&profile);
-    let result = app::run(engine.clone(), events, profile, cli.open_urls, cli.open);
+    if !cli.private {
+        extensions::tidy(&profile);
+    }
+    let result = app::run(engine.clone(), events, profile, cli.private, cli.open_urls, cli.open);
     if app::RESTART.load(std::sync::atomic::Ordering::Relaxed) {
         start_again(cli.profile, cli.test_window);
     }
     if engine.live_count() == 0 {
         engine.shutdown();
+        if cli.private {
+            remove_private(&private, 20);
+        }
     } else {
         // CEF's shutdown would wait forever for a page that did not close.
         eprintln!("Aero: bir sayfa kapanmadı, süreç sonlandırılıyor");
@@ -81,6 +94,23 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
         return 1;
     }
     0
+}
+
+/// Deletes what a private window left on the disk: Chromium's lists and logs, no
+/// pages. While one is open the folder is in use, cannot be renamed and stays.
+/// Chromium's processes take a moment to end, so it can take several tries.
+fn remove_private(dir: &std::path::Path, tries: u32) {
+    let old = dir.with_extension("old");
+    for left in (0..tries).rev() {
+        let _ = std::fs::remove_dir_all(&old);
+        if !dir.exists() || std::fs::rename(dir, &old).is_ok() {
+            break;
+        }
+        if left > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&old);
 }
 
 /// Starts another Aero, which waits until this one has ended.

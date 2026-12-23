@@ -34,8 +34,11 @@ pub fn register_scheme(registrar: &SchemeRegistrar) {
 }
 
 pub fn serve(shared: Arc<Shared>) {
+    let context = shared.context();
     let mut factory = AeroRules::new(shared);
-    register_scheme_handler_factory(Some(&CefString::from(SCHEME)), None, Some(&mut factory));
+    if let Some(cx) = context {
+        cx.register_scheme_handler_factory(Some(&CefString::from(SCHEME)), None, Some(&mut factory));
+    }
 }
 
 /// Runs in the renderer for every new page and frame.

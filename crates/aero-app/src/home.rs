@@ -216,11 +216,16 @@ pub fn view(s: &Aero) -> El<'_> {
     });
     let typed = !s.newtab_query.trim().is_empty();
     let answers = typed.then(|| answers(s, at.rows));
+    let private = (s.private && !typed).then(|| {
+        let what = "Gizli pencere: gezdiğin sayfalar, çerezler ve arama geçmişi kapatınca silinir. İndirdiğin dosyalar ve yer imleri kalır.";
+        container(on_photo(what, 14.0, SEMIBOLD, 1.0)).padding([12, 20])
+    });
     let middle = column![Space::new().height(at.top)]
         .push(clock)
         .push(search(s))
         .push(Space::new().height(10))
         .push(answers)
+        .push(private)
         .max_width(FIELD_W)
         .align_x(Alignment::Center);
     let middle = container(middle).center_x(Length::Fill).padding([0, 26]);
@@ -416,13 +421,14 @@ pub fn personalize(s: &Aero) -> Vec<El<'_>> {
         border: Border { radius: 12.0.into(), ..Border::default() },
         ..Default::default()
     });
-    tiles.push(
+    // It would be copied into the profile, which a private window leaves alone.
+    tiles.extend((!s.private).then(|| {
         button(column![choose, text("Resim seç").size(12).color(theme::TAB_TEXT)].spacing(5).align_x(Alignment::Center))
             .padding(0)
             .on_press(Message::PickPicture)
             .style(word_style)
-            .into(),
-    );
+            .into()
+    }));
     let mut items: Vec<El> = vec![head("Duvar kâğıdı").into(), row(tiles).spacing(8).wrap().vertical_spacing(10).into()];
     if let Some(by) = st.backdrop.credit() {
         items.push(container(note(format!("Fotoğraf: {by}"))).padding(Padding { top: 8.0, ..Padding::ZERO }).into());

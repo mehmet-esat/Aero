@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub fn run(profile: &Path, url: &str, sandbox: &aero_engine::Sandbox) -> i32 {
-    let (engine, events) = match aero_engine::init(profile, &[], sandbox) {
+    let (engine, events) = match aero_engine::init(profile, &[], false, sandbox) {
         Ok(v) => v,
         Err(aero_engine::InitError::AlreadyRunning) => {
             eprintln!("error init: this profile is in use");

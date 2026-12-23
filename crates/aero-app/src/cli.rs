@@ -7,6 +7,8 @@ use std::path::PathBuf;
 pub struct Cli {
     pub profile: Option<PathBuf>,
     pub smoke: Option<String>,
+    /// A private window: nothing of it stays after closing. See `Aero::private`.
+    pub private: bool,
     /// Test switch: opens only these and leaves the saved session alone.
     pub open_urls: Vec<String>,
     /// Test switch: the window opens at this place (`x,y`) without coming to the
@@ -26,6 +28,7 @@ impl Cli {
         while let Some(a) = it.next() {
             match a.as_str() {
                 "--profile" => cli.profile = it.next().map(PathBuf::from),
+                "--private" => cli.private = true,
                 "--smoke" => cli.smoke = it.next(),
                 "--test-window" => {
                     let at = it.next().unwrap_or_default();

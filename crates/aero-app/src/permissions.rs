@@ -7,6 +7,8 @@ use aero_store::Store;
 use std::time::{Duration, Instant};
 
 /// Settings key prefixes; the rest is `<permission>.<origin>`.
+/// Starts the names of all settings of this module.
+pub const PREFIX: &str = "permission";
 const SAVED: &str = "permission.";
 /// Answers for one visit that Chromium itself would keep for good.
 const ONCE: &str = "permission-once.";

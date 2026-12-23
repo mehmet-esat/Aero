@@ -56,6 +56,7 @@ pub fn view(s: &Aero) -> El<'_> {
     let clear = if s.clear_asked { "Emin misin? Sil" } else { "Geçmişi temizle" };
     let page = column![
         text("Ayarlar").size(28).font(SEMIBOLD),
+        s.private.then(|| note("Gizli pencerede yapılan değişiklikler pencere kapanınca unutulur.")),
         section("Genel", column![
             item("Arama motoru", "Adres çubuğuna yazılan aramalar buraya gider.", chips(search)),
             item("Açılışta son sekmeleri aç", "Kapalıyken Aero yeni sekmeyle başlar.", on_off(st.restore_session, Message::SetRestore)),
@@ -80,9 +81,10 @@ pub fn view(s: &Aero) -> El<'_> {
             item("Bellek sınırı", "Aşılınca en uzun süredir bakılmayan sekme daha erken uyur.", chips(memory)),
         ].spacing(18)),
         section("Engelleme", blocking),
-        section("Eklentiler", extensions(s)),
+        // A private window runs without them, and without the profile's passwords.
+        (!s.private).then(|| section("Eklentiler", extensions(s))),
         section("Site izinleri", asked),
-        section("Gizlilik", column![
+        (!s.private).then(|| section("Gizlilik", column![
             item(
                 "Kayıtlı parolalar",
                 "Sitelerde kaydettiğin parolaları gör, değiştir ya da sil.",
@@ -93,7 +95,7 @@ pub fn view(s: &Aero) -> El<'_> {
                 "Adres önerileri de sıfırlanır. Çerezler ve yer imleri kalır.",
                 chips([(clear, s.clear_asked, Message::ClearHistory)]),
             ),
-        ].spacing(18)),
+        ].spacing(18))),
         note(format!("Aero {} · Chromium {}", env!("CARGO_PKG_VERSION"), aero_engine::CHROMIUM)),
     ]
     .spacing(18)

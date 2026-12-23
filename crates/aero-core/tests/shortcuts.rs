@@ -75,6 +75,7 @@ fn history_print_full_screen_dev_tools() {
 fn chromium_opens_nothing_of_its_own() {
     let alt_gr = Mods { ctrl: true, shift: false, alt: true };
     assert_eq!(shortcut('N' as u32, CTRL), Some(Shortcut::NewTab));
+    assert_eq!(shortcut('N' as u32, CTRL_SHIFT), Some(Shortcut::NewPrivate));
     // Bookmark manager, clear history, open a file, menu, help, caret browsing.
     for (key, mods) in [(0x4F, CTRL_SHIFT), (0x2E, CTRL_SHIFT), (0x4F, CTRL), (0x46, ALT), (0x70, NONE), (0x76, NONE)] {
         assert_eq!(after_page(key, mods), AfterPage::Nothing, "{key:#x}");

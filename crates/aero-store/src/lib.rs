@@ -66,6 +66,18 @@ impl Store {
         Self::with(db)
     }
 
+    /// A store in memory that starts with this one's settings, except those that
+    /// `leave_out` starts.
+    pub fn private_copy(&self, leave_out: &str) -> Result<Store> {
+        let copy = Self::open_in_memory()?;
+        for (key, value) in self.settings_with_prefix("")? {
+            if !key.starts_with(leave_out) {
+                copy.set_setting(&key, &value)?;
+            }
+        }
+        Ok(copy)
+    }
+
     pub fn open_in_memory() -> Result<Store> {
         Self::with(Connection::open_in_memory()?)
     }

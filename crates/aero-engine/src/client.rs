@@ -62,10 +62,12 @@ pub struct Shared {
     translators: Mutex<HashMap<TabId, Arc<dyn Translator>>>,
     /// Aero is closing: no page may hold it up.
     pub quitting: AtomicBool,
+    /// Holds cookies and the rest of a private window, only in memory.
+    private: Option<RequestContext>,
 }
 
 impl Shared {
-    pub fn new(tx: Sender<EngineEvent>) -> Shared {
+    pub fn new(tx: Sender<EngineEvent>, private: Option<RequestContext>) -> Shared {
         Shared {
             tx,
             tabs: Mutex::default(),
@@ -76,7 +78,13 @@ impl Shared {
             asks: Mutex::default(),
             translators: Mutex::default(),
             quitting: AtomicBool::new(false),
+            private,
         }
+    }
+
+    /// What the tabs live in.
+    pub fn context(&self) -> Option<RequestContext> {
+        self.private.clone().or_else(request_context_get_global_context)
     }
 
     pub fn set_translator(&self, tab: TabId, by: Option<Arc<dyn Translator>>) {
