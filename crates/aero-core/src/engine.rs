@@ -152,6 +152,9 @@ pub trait Engine: Send + Sync {
     /// Releases the tab's view to save memory, then reports `Slept`. Does
     /// nothing if its page is in use: sound, camera, unsaved input.
     fn sleep_tab(&self, tab: TabId);
+    /// Hands the memory of Chromium's waiting processes back to Windows. Does
+    /// nothing while there is a page.
+    fn release_idle(&self);
     /// `next` moves on from the current match, otherwise a new search starts.
     fn find(&self, tab: TabId, text: &str, forward: bool, next: bool);
     fn stop_find(&self, tab: TabId);

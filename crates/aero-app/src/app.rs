@@ -39,6 +39,8 @@ const MAX_SUGGESTIONS: usize = 6;
 /// name) and took off it.
 const HOME_PIN: &str = "home.pin.";
 const HOME_HIDE: &str = "home.hide.";
+/// Without any page, Aero holds more than this only by habit.
+const IDLE_BYTES: u64 = 90 * 1024 * 1024;
 const MAX_HISTORY: usize = 100;
 /// Settings key prefix; the rest of the key is the site.
 const ADBLOCK_OFF: &str = "adblock.disabled.";
@@ -269,6 +271,8 @@ pub enum Message {
     QuitAnyway,
     Tick,
     SleepTick,
+    /// A moment after the last page was closed.
+    PagesGone,
     CloseRequested,
     FinishClose,
 }
@@ -944,6 +948,14 @@ impl Aero {
         self.handle(Message::ClosePanel)
     }
 
+    /// Chromium's processes keep what the last page needed. They get time to clean up first.
+    fn pages_gone(&self) -> Task<Message> {
+        match self.created.is_empty() {
+            true => Task::perform(tokio::time::sleep(Duration::from_secs(3)), |()| Message::PagesGone),
+            false => Task::none(),
+        }
+    }
+
     /// Lets tabs the user has not looked at for a while give their memory back.
     fn sleep_unused_tabs(&mut self) {
         self.memory = process_tree_private_bytes(std::process::id());
@@ -959,6 +971,12 @@ impl Aero {
                 sleeping: !self.created.contains(&t.id),
             })
             .collect();
+        if self.created.is_empty() {
+            if self.memory > IDLE_BYTES {
+                self.engine.release_idle();
+            }
+            return;
+        }
         for id in tabs_to_sleep(&activity, now, self.memory, &self.settings.sleep_policy()) {
             // A tab the engine finds in use goes to the back of the queue.
             if let Some(v) = self.views.get_mut(&id) {
@@ -1495,6 +1513,8 @@ impl Aero {
                 self.date = date_text();
             }
             Message::SleepTick => self.sleep_unused_tabs(),
+            Message::PagesGone if self.created.is_empty() => self.engine.release_idle(),
+            Message::PagesGone => {}
             Message::CloseRequested => {
                 if self.downloads.running() > 0 && !self.closing {
                     self.panel = Some(Panel::Quit);
@@ -1704,7 +1724,8 @@ impl Aero {
             EngineEvent::Closed { tab } => {
                 let known = self.created.remove(&tab);
                 if known && !self.closing {
-                    return self.remove_tab(tab);
+                    let gone = self.pages_gone();
+                    return Task::batch([self.remove_tab(tab), gone]);
                 }
                 return self.finish_if_closed();
             }

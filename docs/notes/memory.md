@@ -16,6 +16,22 @@
 | 2026-12-22 | **v0.1.0** | Boş yeni sekme, sandbox açık, 40. sn | **67,2 MB** |
 | 2026-12-22 | **v0.1.0** | **5 site senaryosu**, sandbox açık, varsayılan ayarlar, 130. sn | **226,1 MB** |
 
+## 2026-12-23: boşta 200-300, YouTube'da 700 MB şikâyeti
+
+Hepsi release, reklam engelleyici açık. "Önce" = 0.1.1 ve aynı bayraklarla depodaki sürüm (ikisi aynı çıktı).
+
+| Senaryo | Önce | Sonra | Ne yaptı |
+|---|---|---|---|
+| Aynı sekmede art arda 5 site | 501 MB | 297 MB | `BackForwardCache` kapatıldı: gezilen sayfalar "geri" tuşu için bellekte kalıyordu |
+| YouTube, video oynuyor, 480p | 505 / 471 MB | 392 / 388 MB | V8 `--optimize-for-size` |
+| YouTube, 4K 60 kare, 47. sn | 547 MB (tampon sınırsız) | 509 MB | video tamponu en çok 30 MB (Chromium'da 150); kare kaybı 0 / 2611 |
+| Son sekme kapandıktan sonra | 181-435 MB | 30-42 MB | bekleyen süreçlerin belleği Windows'a geri verilir (`release_idle`) |
+
+- "Önce" sütunundaki 4K ölçümünde `--optimize-for-size` zaten açıktı.
+- `release_idle` belleği silmez: çalışma kümesinden çıkarır, Windows gerekirse sıkıştırır ya da diske yazar. "Ayrılan" (commit) değer aynı kalır. Yalnızca hiç sayfa yokken yapılır.
+- Bedel: `--optimize-for-size` ile küçük bir JavaScript ölçümü %6 yavaşladı (30,8 → 32,6 ms geometrik ortalama). "Geri" sayfayı önbellekten yeniden yükler.
+- Denendi, işe yaramadı: `--enable-low-end-device-mode` (üstüne kazanç yok), `Memory.simulatePressureNotification` (0 MB), elle çöp toplama (8 MB).
+
 ## 5 site senaryosu (hedef ≤ 300 MB)
 
 `scripts/measure.ps1 -ProfileDir <klasör>`; varsayılan ayarlarla zaman içinde:
