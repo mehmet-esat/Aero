@@ -17,6 +17,7 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | Extensions | Chrome extensions from the Chrome Web Store or from a folder. The package signature is checked and the requested permissions are listed in Turkish before anything is installed |
 | Private window | A second window whose cookies, cache and history stay in memory and disappear when it closes. Downloads and bookmarks are kept |
 | Import | Bookmarks and history from Chrome, Edge, Brave and Vivaldi |
+| Updates | Looks once a day at [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases) for a new version, and installs it after you agree |
 | Everyday tools | Bookmarks, history, downloads, find in page, zoom, printing, site permissions, full screen, developer tools |
 | Security | Pages run in Chromium's sandbox. Translation keys are encrypted for your Windows account |
 
@@ -37,7 +38,6 @@ With five sites the total starts at about 430 MB and falls as tabs go to sleep. 
 - **No H.264 or AAC.** The ready-made CEF build leaves out these licensed formats. YouTube works; sites that offer only H.264 do not play.
 - **No DRM.** Protected services such as Netflix and Spotify do not work.
 - **Extensions are partly supported.** Installing or removing one needs a restart. The `activeTab` permission does not work, and extensions are off in private windows.
-- **No update server yet.** Aero can check for, verify and install a new version, but no release has been published at the address it reads.
 - **No sync.**
 - The installer is not signed.
 
@@ -53,6 +53,7 @@ With five sites the total starts at about 430 MB and falls as tabs go to sleep. 
 ```powershell
 .\scripts\build.ps1      # target\release\aero.exe
 .\scripts\package.ps1    # dist\Aero-Setup-<version>.exe
+.\scripts\publish.ps1 -Notes docs\releases\<version>.md    # publishes it in Aero-Releases
 ```
 
 `cargo run` does not work. `aero.exe` is the CEF bootstrap program that carries the sandbox, and it loads the browser itself from `aero.dll`. Details are in [docs/notes/cef-api.md](docs/notes/cef-api.md).

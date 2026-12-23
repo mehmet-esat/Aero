@@ -1,0 +1,27 @@
+# scripts/publish.ps1 pushes an installer in parts to upload/v<version>, because
+# git takes no file over 100 MB. This joins them, checks the result and
+# publishes it as a release, then deletes the branch.
+name: Publish
+on:
+  push:
+    branches: ['upload/v*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#upload/}"
+          version=$(jq -r .version latest.json)
+          file=$(jq -r .file latest.json)
+          test "$tag" = "v$version"
+          test "$file" = "Aero-Setup-$version.exe"
+          cat parts/* > "$file"
+          echo "$(jq -r .sha256 latest.json)  $file" | sha256sum --check
+          gh release create "$tag" "$file" latest.json --target main --title "Aero $version" --notes-file notes.md --latest
+          git push origin --delete "$GITHUB_REF_NAME"

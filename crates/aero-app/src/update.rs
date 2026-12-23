@@ -6,10 +6,13 @@ use crate::translate::agent;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 /// Where `scripts/package.ps1`'s files are published.
 const RELEASES: &str = "https://github.com/mehmet-esat/Aero-Releases/releases/latest/download/";
 const MAX_BYTES: u64 = 500 << 20;
+/// The installer is about 140 MB; a slow connection needs its time.
+const SLOWEST: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Update {
@@ -77,7 +80,8 @@ fn newer(found: &str, own: &str) -> bool {
 /// Downloads the installer and checks that it is the one that was announced.
 pub fn download(update: &Update, profile: &Path) -> Result<PathBuf, String> {
     let failed = |e: &dyn std::fmt::Display| format!("Güncelleme indirilemedi: {e}");
-    let mut answer = agent().get(releases() + &update.file).call().map_err(|e| failed(&e))?;
+    let request = agent().get(releases() + &update.file).config().timeout_global(Some(SLOWEST)).build();
+    let mut answer = request.call().map_err(|e| failed(&e))?;
     if answer.status() != 200 {
         return Err(failed(&format!("sunucu {} dedi", answer.status().as_u16())));
     }
@@ -116,6 +120,19 @@ mod tests {
     fn only_a_later_version_is_an_update() {
         assert!(newer("0.10.0", "0.9.9") && newer("1.0.0", "0.9.9"));
         assert!(!newer("0.2.0", "0.2.0") && !newer("0.1.9", "0.2.0") && !newer("yeni", "0.2.0"));
+    }
+
+    /// After publishing: `cargo test -p aero-app published -- --ignored`.
+    #[test]
+    #[ignore = "downloads the published installer"]
+    fn the_published_version_can_be_downloaded() {
+        let text = agent().get(releases() + "latest.json").call().unwrap().body_mut().read_to_string().unwrap();
+        let u = parse(&text).unwrap();
+        let dir = std::env::temp_dir().join("aero-published");
+        let file = download(&u, &dir).unwrap();
+        println!("{} {} bytes", u.version, std::fs::metadata(file).unwrap().len());
+        tidy(&dir);
+        look().unwrap();
     }
 
     #[test]

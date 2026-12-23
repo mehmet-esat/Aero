@@ -7,8 +7,12 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . "$PSScriptRoot\env.ps1"
 $flags = @('build', '-p', 'aero-app', '--manifest-path', "$root\Cargo.toml"); if (-not $Dev) { $flags += '--release' }
+# A release is given to others: without this, panic messages carry the name of the Windows account.
+$before = $env:CARGO_ENCODED_RUSTFLAGS
+if (-not $Dev) { $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$root=aero", "--remap-path-prefix=$env:USERPROFILE=~" -join [char]0x1f }
 # Cargo reports on stderr; that is not an error.
 $ErrorActionPreference = 'Continue'; cargo @flags; $ErrorActionPreference = 'Stop'
+$env:CARGO_ENCODED_RUSTFLAGS = $before
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$root\target" }
 $out = "$target\$(if ($Dev) { 'debug' } else { 'release' })"
