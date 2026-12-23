@@ -1,5 +1,5 @@
 # Makes dist\Aero-Setup-<version>.exe. Needs NSIS 3 (makensis.exe).
-# -NoBuild packs what the last build left behind.
+# -NoBuild packs what the last build left behind. Signs everything if AERO_SIGN is set, see sign.ps1.
 param([switch]$NoBuild)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -25,11 +25,19 @@ Copy-Item "$from\locales\en-US*.pak", "$from\locales\tr*.pak" "$stage\locales"
 Copy-Item "$from\CREDITS.html" "$stage\Chromium-CREDITS.html"
 Copy-Item "$root\LICENSE" "$stage\LICENSE.txt"
 
+# All that nobody has signed yet: Aero does not start if only some of its files are signed.
+$sign = @()
+if ($env:AERO_SIGN) {
+  & "$PSScriptRoot\sign.ps1" (Get-ChildItem $stage -Recurse -Include *.exe, *.dll | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -eq 'NotSigned' } | ForEach-Object FullName)
+  $sign = "/DSIGN=$PSScriptRoot\sign.ps1"
+}
+
 # The uninstaller removes exactly these files.
 $rel = Get-ChildItem $stage -Recurse -File | ForEach-Object { $_.FullName.Substring($stage.Length + 1) }
 (@($rel | ForEach-Object { "Delete `"`$INSTDIR\$_`"" }) + 'RMDir "$INSTDIR\locales"') | Set-Content "$stage.remove.nsh" -Encoding utf8
-& $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DSTAGE=$stage" "/DOUT=$out" "/DICON=$root\crates\aero-app\assets\logo\aero.ico" "$root\installer\aero.nsi"
+& $makensis /V2 /INPUTCHARSET UTF8 @sign "/DVERSION=$version" "/DSTAGE=$stage" "/DOUT=$out" "/DICON=$root\crates\aero-app\assets\logo\aero.ico" "$root\installer\aero.nsi"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if ($env:AERO_SIGN) { & "$PSScriptRoot\sign.ps1" $out }
 # What Aero reads to find a newer version, see update.rs. Published beside the installer.
 $hash = (Get-FileHash $out).Hash.ToLower()
 [IO.File]::WriteAllText("$root\dist\latest.json", (@{ version = $version; file = (Split-Path $out -Leaf); sha256 = $hash } | ConvertTo-Json))

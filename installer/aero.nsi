@@ -10,6 +10,9 @@ Unicode true
 
 Name "${APP}"
 OutFile "${OUT}"
+!ifdef SIGN
+  !uninstfinalize 'powershell -NoProfile -ExecutionPolicy Bypass -File "${SIGN}" "%1"' = 0
+!endif
 InstallDir "$LOCALAPPDATA\Programs\Aero"
 InstallDirRegKey HKCU "${UNINST}" "InstallLocation"
 RequestExecutionLevel user

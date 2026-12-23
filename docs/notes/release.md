@@ -6,7 +6,7 @@
 .\scripts\package.ps1
 ```
 
-`dist\Aero-Setup-<sürüm>.exe` çıkar. NSIS 3 gerekir (`makensis.exe`; PATH'te, `Program Files (x86)\NSIS`'te ya da Tauri'nin indirdiği kopyada aranır). Kurucu yalnızca o kullanıcıya kurar, yönetici izni istemez. İmzalı değildir: internetten indirilirse Windows SmartScreen uyarır.
+`dist\Aero-Setup-<sürüm>.exe` çıkar. NSIS 3 gerekir (`makensis.exe`; PATH'te, `Program Files (x86)\NSIS`'te ya da Tauri'nin indirdiği kopyada aranır). Kurucu yalnızca o kullanıcıya kurar, yönetici izni istemez. Sertifika olmadığı için imzalı değildir: internetten indirilirse Windows SmartScreen uyarır. İmzalamak için `AERO_SIGN`, bkz. [signing.md](signing.md).
 
 Aero açıkken `target\release\aero.dll` kilitlidir. O zaman başka klasöre derle: `$env:CARGO_TARGET_DIR = "$PWD\target\alt"`.
 

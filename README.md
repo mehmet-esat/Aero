@@ -51,7 +51,7 @@ These are the values once pages have settled. While a page loads, and while you 
 - **Extensions are partly supported.** The `activeTab` permission does not work, and extensions are off in private windows.
 - **Sync covers bookmarks and settings only**, and relies on another program to carry the files between computers.
 - **After a restart all tabs are in one window**, whichever window they were in before.
-- The installer is not signed.
+- **The installer is not signed**, so Windows warns when it is downloaded. The packaging script can sign everything as soon as there is a certificate, see [docs/notes/signing.md](docs/notes/signing.md).
 
 ## Requirements for building
 
