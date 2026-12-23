@@ -50,6 +50,14 @@ Sekme açıp kapatırken ölçülen (YouTube açık, altı eklenti, 180 Hz ekran
 | Yavaş kareden sonra kare aralığı | yarım saniye boyunca 73'ten 38 ms'ye | 5,5-11,5 ms |
 | Sürüklerken bir kare | ölçülmedi, sekme yalnızca yer değiştiriyordu | 0,3-0,4 ms |
 
+Hızlı fare: iced yeni bir kare istenince öncekini unutur (`iced_winit`, `Window::request_redraw`). Saniyede 1000 hareket bildiren farede her hareket, sırası gelmiş kareyi bir sonraki yenilemeye atıyordu ve fare durana kadar neredeyse hiç kare çizilmiyordu. Fareye yanıt veren parça bu yüzden `next_frame` değil `frame_for_mouse` ister: istenmiş kare ertelenmez, zamanı geçmişse hemen çizilir. Denemeler saniyede en az 1000 iletiyle yapılmalı; 125 ile bu hata görünmüyor.
+
+| Sürüklerken (180 Hz ekran) | 0.2.4 | Sonra |
+| --- | --- | --- |
+| 125 Hz fare | saniyede 145 kare | 175 kare |
+| 1000 Hz fare | 46 kare, en uzun ara 494 ms | 185 kare, en uzun ara 11 ms |
+| 4000 Hz fare | 48 kare, en uzun ara 703 ms | 171 kare, en uzun ara 22 ms |
+
 ## Pencere çerçevesi (`aero-app/src/frame.rs`)
 
 Windows'un başlık çubuğu yok, sekmeler en üstte. winit'e göre pencere hâlâ çerçeveli (`decorations: true`); gölge, kenardan boyutlandırma, yaslama ve büyütme düğmesindeki düzen listesi böyle kalıyor.

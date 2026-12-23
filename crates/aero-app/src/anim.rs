@@ -10,6 +10,7 @@ use crate::frame::{self, Part};
 use crate::view::El;
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, overlay, renderer};
+use iced_tiny_skia::window::compositor::frames;
 use iced::{Background, Border, Color, Element, Event, Length, Padding, Rectangle, Renderer, Size, Theme, Vector, window};
 use std::time::{Duration, Instant};
 
@@ -53,8 +54,41 @@ pub fn passed(since: Instant, time: Duration) -> f32 {
 /// Asks for a frame right after the screen has shown the one before: one frame
 /// for each picture of the screen, at even distances. Where a frame takes longer
 /// than a picture stays, every second or third gets one.
+///
+/// To be asked while drawing; what answers the mouse asks [`frame_for_mouse`].
 pub fn next_frame(shell: &mut Shell<'_, Message>) {
-    shell.request_redraw_at(Instant::now() + until_refresh().unwrap_or(FRAME));
+    let at = Instant::now() + until_refresh().unwrap_or(FRAME);
+    ASKED.set(Some((frames() + 1, at)));
+    shell.request_redraw_at(at);
+}
+
+thread_local! {
+    /// The last frame that was asked for: how many were drawn before it, and when.
+    static ASKED: std::cell::Cell<Option<(u64, Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The same after a movement of the mouse. iced forgets a frame when another one is
+/// asked for. With a mouse that reports every millisecond each frame would be put off
+/// just before its time, and nothing would move until the mouse rests.
+pub fn frame_for_mouse(shell: &mut Shell<'_, Message>) {
+    let (drawn, now) = (frames(), Instant::now());
+    let asked = ASKED.get().filter(|(before, _)| *before == drawn).map(|(_, at)| at);
+    match frame_after(asked, now, || until_refresh().unwrap_or(FRAME)) {
+        Some(at) => {
+            ASKED.set(Some((drawn, at)));
+            shell.request_redraw_at(at);
+        }
+        None => shell.request_redraw(),
+    }
+}
+
+/// When to draw, if a frame may have been asked for already that is not drawn yet.
+/// `None` is at once: its time has come.
+fn frame_after(asked: Option<Instant>, now: Instant, wait: impl FnOnce() -> Duration) -> Option<Instant> {
+    match asked {
+        Some(at) => (at > now).then_some(at),
+        None => Some(now + wait()),
+    }
 }
 
 fn until_refresh() -> Option<Duration> {
@@ -1093,6 +1127,33 @@ mod tests {
         let half = mix(faint, grey, 0.5);
         assert!(half.r * half.a < 0.2, "{half:?}");
         assert_eq!((ease(0.0), ease(1.0), ease(2.0)), (0.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn a_fast_mouse_does_not_put_frames_off() {
+        // A screen with 180 pictures a second, in ticks of a microsecond.
+        const PERIOD: i64 = 5_556;
+        let start = Instant::now();
+        let after = |t: i64| start + Duration::from_micros(t as u64);
+        for every in [125, 250, 1_000, 2_000, 8_000] {
+            let (mut asked, mut frames) = (None, 0);
+            for t in (0..1_000_000).step_by(25) {
+                // The window wakes for the mouse, or when the time has come.
+                let mouse = t % every == 0;
+                let mut draws = !mouse && asked.is_some_and(|at| at <= after(t));
+                if mouse {
+                    let wait = || Duration::from_micros(wait_for_refresh(t, t - t % PERIOD, PERIOD, 1_000_000, 400).unwrap() as u64);
+                    let next = frame_after(asked, after(t), wait);
+                    draws = next.is_none();
+                    asked = next;
+                }
+                if draws {
+                    (asked, frames) = (None, frames + 1);
+                }
+            }
+            let least = 1_000_000 / PERIOD.max(every) * 95 / 100;
+            assert!(frames >= least, "a report every {every} us: {frames} frames");
+        }
     }
 
     #[test]

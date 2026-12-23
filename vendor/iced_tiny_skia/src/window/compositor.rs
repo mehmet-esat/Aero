@@ -9,7 +9,7 @@ use crate::{Layer, Renderer, Settings};
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// Aero: set when Windows asks for parts of the window to be painted again; the
@@ -25,6 +25,13 @@ pub fn frame_time() -> Duration {
     let mut all = FRAME_TIMES.lock().map_or([0; 5], |t| *t);
     all.sort_unstable();
     Duration::from_micros(all[2].into())
+}
+
+/// Aero: how many frames were drawn so far.
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+
+pub fn frames() -> u64 {
+    FRAMES.load(Relaxed)
 }
 
 pub struct Compositor {
@@ -244,6 +251,7 @@ pub fn present(
         let rects: Vec<_> = changed.iter().filter_map(rect).collect();
         buffer.present_with_damage(&rects)
     };
+    FRAMES.fetch_add(1, Relaxed);
     if let Ok(mut all) = FRAME_TIMES.lock() {
         all.rotate_left(1);
         all[4] = start.elapsed().as_micros() as u32;

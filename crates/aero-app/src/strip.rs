@@ -1,7 +1,7 @@
 //! The tabs, in a row or a column. A tab in the user's hand stays under the mouse
 //! and above the others, which make room; let go, it glides to its place.
 
-use crate::anim::{LONGEST, LOOK_OUT, Spring, as_content, ease, mix, next_frame, passed, whole};
+use crate::anim::{LONGEST, LOOK_OUT, Spring, as_content, ease, frame_for_mouse, mix, next_frame, passed, whole};
 use crate::app::Message;
 use crate::view::El;
 use aero_core::ids::TabId;
@@ -373,7 +373,7 @@ impl Strip<'_> {
         if let Some(to) = all.drag(self.along(p.x, p.y), &slots) {
             shell.publish(Message::TabMoved(TabId(id), to));
         }
-        next_frame(shell);
+        frame_for_mouse(shell);
     }
 }
 
