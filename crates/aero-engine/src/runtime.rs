@@ -9,6 +9,8 @@ use aero_core::geometry::PhysRect;
 use aero_core::ids::TabId;
 use aero_core::permission::Permission;
 use cef::*;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::atomic::Ordering;
@@ -18,6 +20,7 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRoundRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
+    IsWindowVisible,
     SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow, WS_CLIPCHILDREN,
     WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
 };
@@ -321,12 +324,64 @@ fn detach(hwnd: isize) {
     }
 }
 
-pub(crate) fn apply_visible(browser: &Browser, visible: bool) {
-    if let Some(host) = browser.host() {
-        let hwnd = host.window_handle().0 as HWND;
-        unsafe { ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE }) };
-        host.was_hidden(!visible as i32);
+/// A page that was hidden has nothing to show at first, and its window would be
+/// white. It gets this long to draw before the window appears.
+const DRAW_MS: i64 = 60;
+/// Beside a page that is being closed, drawing takes longer.
+const DRAW_AFTER_CLOSE_MS: i64 = 130;
+
+thread_local! {
+    /// The browsers whose windows appear shortly, on the UI thread.
+    static APPEARING: RefCell<HashSet<i32>> = RefCell::default();
+    /// Those about to go; they stay until the next one is there.
+    static LEAVING: RefCell<HashSet<i32>> = RefCell::default();
+    static LAST_CLOSE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+fn leave(browser: &Browser) {
+    if LEAVING.with_borrow_mut(|l| l.remove(&browser.identifier()))
+        && let Some(host) = browser.host()
+    {
+        unsafe { ShowWindow(host.window_handle().0 as HWND, SW_HIDE) };
+        host.was_hidden(1);
     }
+}
+
+pub(crate) fn apply_visible(browser: &Browser, visible: bool) {
+    let Some(host) = browser.host() else { return };
+    let (hwnd, id) = (host.window_handle().0 as HWND, browser.identifier());
+    if !visible {
+        APPEARING.with_borrow_mut(|a| a.remove(&id));
+        if unsafe { IsWindowVisible(hwnd) } == 0 {
+            host.was_hidden(1);
+        } else if LEAVING.with_borrow_mut(|l| l.insert(id)) {
+            // The order to show the next page may still be on its way here.
+            let browser = browser.clone();
+            crate::ui_task::post_ui(move || match APPEARING.with_borrow(|a| a.is_empty()) {
+                true => leave(&browser),
+                false => crate::ui_task::post_ui_after(DRAW_MS + 15, move || leave(&browser)),
+            });
+        }
+        return;
+    }
+    LEAVING.with_borrow_mut(|l| l.remove(&id));
+    if unsafe { IsWindowVisible(hwnd) } != 0 {
+        host.was_hidden(0);
+        return;
+    }
+    if !APPEARING.with_borrow_mut(|a| a.insert(id)) {
+        return;
+    }
+    host.was_hidden(0);
+    let browser = browser.clone();
+    let closing = LAST_CLOSE.get().is_some_and(|t| t.elapsed() < Duration::from_millis(200));
+    crate::ui_task::post_ui_after(if closing { DRAW_AFTER_CLOSE_MS } else { DRAW_MS }, move || {
+        if APPEARING.with_borrow_mut(|a| a.remove(&id))
+            && let Some(host) = browser.host()
+        {
+            unsafe { ShowWindow(host.window_handle().0 as HWND, SW_SHOW) };
+        }
+    });
 }
 
 pub(crate) fn apply_shape(browser: &Browser, s: ViewShape) {
@@ -570,6 +625,7 @@ impl Engine for CefEngine {
         let again = self.shared.page_use(tab, |u| std::mem::replace(&mut u.closing, true));
         let shared = self.shared.clone();
         self.with_browser(tab, move |b| {
+            LAST_CLOSE.set(Some(Instant::now()));
             if shared.page_use(tab, |u| !u.downloads.is_empty()) {
                 // The page goes, its browser stays: closing it ends its downloads.
                 shared.retire(tab, &b);

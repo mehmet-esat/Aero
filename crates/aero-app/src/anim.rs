@@ -29,11 +29,15 @@ fn next_frame(shell: &mut Shell<'_, Message>) {
 }
 
 fn mix(a: Color, b: Color, t: f32) -> Color {
-    // What cannot be seen has no colour to pass through.
-    let a = if a.a == 0.0 { Color { a: 0.0, ..b } } else { a };
-    let b = if b.a == 0.0 { Color { a: 0.0, ..a } } else { b };
-    let m = |x: f32, y: f32| x + (y - x) * t;
-    Color { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }
+    // Each colour counts as much as it can be seen; else a faint white on its
+    // way to a dark grey would light up in between.
+    let (x, y) = (a.a * (1.0 - t), b.a * t);
+    let all = x + y;
+    if all <= 0.0 {
+        return Color { a: 0.0, ..b };
+    }
+    let m = |p: f32, q: f32| (p * x + q * y) / all;
+    Color { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: all }
 }
 
 /// The parts of a wrapper that are those of what it wraps.
@@ -785,6 +789,11 @@ mod tests {
         // From nothing: the new colour getting stronger, not a dark one.
         assert_eq!(mix(Color::TRANSPARENT, red, 0.5), Color { a: 0.5, ..red });
         assert_eq!(mix(red, Color::TRANSPARENT, 0.5), Color { a: 0.5, ..red });
+        // A faint white on its way to a dark grey gets no lighter than what it
+        // would be on black.
+        let (faint, grey) = (Color { a: 0.05, ..Color::WHITE }, Color::from_rgb(0.2, 0.2, 0.2));
+        let half = mix(faint, grey, 0.5);
+        assert!(half.r * half.a < 0.2, "{half:?}");
         assert_eq!((ease(0.0), ease(1.0), ease(2.0)), (0.0, 1.0, 1.0));
     }
 }

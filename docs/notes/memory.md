@@ -87,3 +87,13 @@ Boşta işlemci: ana süreç 10 sn'de 16 ms.
 Notlar:
 - Kabuk arayüzü iced'in **tiny-skia** (yazılım) çizicisiyle çalışıyor; wgpu yok. Bunun iki nedeni var: (1) wgpu'nun flip-model sunumu CEF alt pencerelerini örtüyordu, (2) kabuk için ayrı GPU cihazı açılmıyor.
 - bbc.com ölçümü: iki kopya ayrı profillerle aynı anda yan yana açıldı, yaklaşık 25 sn sonra her kopyanın süreç ağacı ayrı toplandı. Farkın çoğu reklam çerçevelerinin açtığı ek süreçlerden geliyor; kapalıyken sonuç gösterilen reklama göre çok oynuyor.
+
+## 0.2.1, 2560x1440, bir pencerede YouTube (oynuyor) ve GitHub
+
+| Açılıştan sonra | Görev Yöneticisi değeri | Ayrılan (commit) |
+| --- | --- | --- |
+| 14 sn | 506 MB | 787 MB |
+| 36 sn | 233 MB | 789 MB |
+| 58 sn | 256 MB | 783 MB |
+
+Ayrılan miktar düşmüyor: sayfanın yüklerken kullandığı, sonra dokunmadığı bellek Windows'a geri veriliyor, Chromium'un kendi ayırdığı küçülmüyor.

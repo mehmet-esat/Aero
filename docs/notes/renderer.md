@@ -28,3 +28,4 @@ Bütün parçalar kendi karesini kendisi ister (`request_redraw_at`), uygulama d
 
 - `button`: durumlar arasında renk geçişi. `appear`: belirme ve küçük kayma. `glide`: sekmelerin yerine kayması. `smooth`: tekerlek adımını harekete çevirme. `Loading`: yükleme çizgisi.
 - Menü açılırken `Message::PanelAt` her karede menünün yerini bildirir, sayfanın penceresinde o kadar boşluk açılır (`Aero::shape`). Sayfa bu yüzden artık gizlenmiyor.
+- Sayfalar arası geçiş (`aero-engine/src/runtime.rs`, `apply_visible`): gizlenmiş sayfanın penceresi ilk anda beyazdır. Bu yüzden yeni sayfa 60 ms (sekme kapanıyorsa 130 ms) çizdikten sonra gösterilir, eskisi o zamana kadar yerinde kalır. Seri ekran görüntüsüyle denendi.
