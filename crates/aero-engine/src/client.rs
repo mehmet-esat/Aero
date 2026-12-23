@@ -268,6 +268,7 @@ wrap_client! {
             (on_wheel(shared, message)
                 || on_sound(shared, tab, browser, message)
                 || crate::store::on_message(shared, tab, message)
+                || crate::reader::on_message(shared, tab, message)
                 || crate::translate::on_message(shared, tab, frame.as_deref_mut(), message)
                 || on_answer(shared, tab, frame, message)) as i32
         }
@@ -473,6 +474,7 @@ wrap_load_handler! {
             if !is_popup(browser) {
                 self.shared.send(EngineEvent::LoadEnd { tab: self.tab, http_status: http_status_code });
                 crate::translate::ask_language(frame);
+                crate::reader::ask(frame);
             }
         }
 

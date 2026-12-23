@@ -6,6 +6,7 @@
 //! `<id>/<version>` beside it.
 
 use crate::translate::agent;
+use aero_core::engine::WantedExtension;
 use iced::widget::image::Handle;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -51,6 +52,11 @@ pub struct Extensions {
     pub list: Vec<Extension>,
     /// What Chromium has loaded: id and version.
     running: BTreeSet<(String, String)>,
+    /// Whose files changed since.
+    fresh: BTreeSet<String>,
+    /// Chromium is taking in a change, and another one came meanwhile.
+    setting: bool,
+    again: bool,
     /// When the store was last asked for updates, in seconds since 1970.
     checked: u64,
 }
@@ -78,7 +84,33 @@ fn read_list(dir: &Path) -> Value {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
-/// The folders Chromium should load.
+/// Keeps Chromium from installing what other programs registered for Chrome. It
+/// looks for that at its start, so the preference has to be there before.
+pub fn prepare(profile: &Path) {
+    let file = profile.join("cef").join("Default").join("Preferences");
+    let mut all = match std::fs::read(&file) {
+        Ok(text) => match serde_json::from_slice(&text) {
+            Ok(Value::Object(all)) => all,
+            // Chromium knows what to do with a damaged one.
+            _ => return,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(_) => return,
+    };
+    let Some(ours) = all.entry("extensions").or_insert_with(|| json!({})).as_object_mut() else { return };
+    if ours.insert("block_external_extensions".into(), true.into()) == Some(true.into()) {
+        return;
+    }
+    let new = file.with_extension("aero");
+    let done = std::fs::create_dir_all(profile.join("cef").join("Default"))
+        .and_then(|()| std::fs::write(&new, Value::Object(all).to_string()))
+        .and_then(|()| std::fs::rename(&new, &file));
+    if let Err(e) = done {
+        eprintln!("Preferences: {e}");
+    }
+}
+
+/// The folders Chromium should load at its start.
 pub fn folders(profile: &Path) -> Vec<PathBuf> {
     let all = Extensions::load(profile).list;
     // The folders are handed over in one line, separated by commas.
@@ -163,7 +195,8 @@ impl Extensions {
             })
             .collect();
         let running = state(&list);
-        Extensions { dir, list, running, checked: saved["checked"].as_u64().unwrap_or(0) }
+        let checked = saved["checked"].as_u64().unwrap_or(0);
+        Extensions { dir, list, running, fresh: BTreeSet::new(), setting: false, again: false, checked }
     }
 
     fn save(&self) -> Result<(), String> {
@@ -190,9 +223,46 @@ impl Extensions {
         self.list.iter().filter(|e| self.running.contains(&(e.id.clone(), e.version.clone())))
     }
 
-    /// Chromium still has the old list.
+    /// Chromium has another list, and could not be brought to take this one.
     pub fn restart_due(&self) -> bool {
-        state(&self.list) != self.running
+        !self.setting && state(&self.list) != self.running
+    }
+
+    /// A change is on its way to Chromium.
+    pub fn setting(&self) -> bool {
+        self.setting
+    }
+
+    /// What to ask Chromium for, where it has something else.
+    pub fn wanted(&mut self) -> Option<Vec<WantedExtension>> {
+        if self.setting {
+            self.again = true;
+            return None;
+        }
+        if self.fresh.is_empty() && state(&self.list) == self.running {
+            return None;
+        }
+        self.setting = true;
+        let fresh = std::mem::take(&mut self.fresh);
+        let on = self.list.iter().filter(|e| e.on);
+        Some(
+            on.map(|e| WantedExtension {
+                id: e.id.clone(),
+                version: e.version.clone(),
+                folder: e.folder.clone(),
+                fresh: fresh.contains(&e.id),
+            })
+            .collect(),
+        )
+    }
+
+    /// Takes in the answer, and says what to ask for next.
+    pub fn set(&mut self, working: Option<Vec<(String, String)>>) -> Option<Vec<WantedExtension>> {
+        self.setting = false;
+        if let Some(working) = working {
+            self.running = working.into_iter().collect();
+        }
+        std::mem::take(&mut self.again).then(|| self.wanted()).flatten()
     }
 
     /// Takes in what [`fetch`] or [`from_folder`] has prepared.
@@ -207,6 +277,9 @@ impl Extensions {
         })();
         moved.map_err(|e| format!("Eklenti yerine konamadı: {e}"))?;
         let on = self.get(&new.id).map_or(new.on, |old| old.on);
+        if self.running.contains(&(new.id.clone(), new.version.clone())) {
+            self.fresh.insert(new.id.clone());
+        }
         self.list.retain(|e| e.id != new.id);
         self.list.push(Extension { folder, on, ..new });
         self.list.sort_by_key(|e| e.name.to_lowercase());
@@ -731,9 +804,28 @@ mod tests {
 
         let mut all = Extensions::load(&p);
         assert!(!all.restart_due());
+        assert_eq!(all.wanted(), None);
         all.add(new).unwrap();
         assert!(all.restart_due());
         assert_eq!(all.working().count(), 0);
+        // Chromium takes it in; a change meanwhile waits for the answer.
+        let want = all.wanted().unwrap();
+        assert_eq!((want[0].id.as_str(), want[0].version.as_str(), want[0].fresh), (ID, "1.2.0", false));
+        assert!(!all.restart_due());
+        assert_eq!(all.wanted(), None);
+        let works = vec![(ID.to_string(), "1.2.0".to_string())];
+        assert_eq!(all.set(Some(works.clone())), None);
+        assert_eq!(all.working().count(), 1);
+        // The same version once more, with other files.
+        all.add(unpack(CRX, ID, &staging(&p, ID).unwrap()).unwrap()).unwrap();
+        assert!(all.wanted().unwrap()[0].fresh);
+        assert_eq!(all.set(Some(works)), None);
+        // One Chromium does not take waits for a restart.
+        all.switch(ID, false).unwrap();
+        assert_eq!(all.wanted(), Some(vec![]));
+        assert_eq!(all.set(None), None);
+        assert!(all.restart_due());
+        all.switch(ID, true).unwrap();
         assert_eq!(folders(&p), [p.join("extensions").join(ID).join("1.2.0")]);
         all.switch(ID, false).unwrap();
         assert!(folders(&p).is_empty());
@@ -753,6 +845,22 @@ mod tests {
         for cut in [0, 3, 11, 20, 400] {
             assert!(check_crx(&CRX[..cut], ID).is_none(), "{cut}");
         }
+    }
+
+    #[test]
+    fn chromium_is_told_to_leave_other_programs_extensions_alone() {
+        let p = profile("prefs");
+        let file = p.join("cef").join("Default").join("Preferences");
+        let read = || -> Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
+        prepare(&p);
+        assert_eq!(read()["extensions"]["block_external_extensions"], true);
+        std::fs::write(&file, r#"{"a":[1,2.5],"extensions":{"b":"c"}}"#).unwrap();
+        prepare(&p);
+        assert_eq!(read(), json!({"a": [1, 2.5], "extensions": {"b": "c", "block_external_extensions": true}}));
+        std::fs::write(&file, "broken").unwrap();
+        prepare(&p);
+        assert_eq!(std::fs::read(&file).unwrap(), b"broken");
+        std::fs::remove_dir_all(&p).unwrap();
     }
 
     #[test]

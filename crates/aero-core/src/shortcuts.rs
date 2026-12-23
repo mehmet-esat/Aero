@@ -29,6 +29,7 @@ pub enum Shortcut {
     History,
     Print,
     FullScreen,
+    Reader,
     DevTools,
     /// Stops loading or closes what is open. The page still gets the key too.
     Escape,
@@ -51,6 +52,7 @@ pub mod vk {
     pub const F3: u32 = 0x72;
     pub const F4: u32 = 0x73;
     pub const F5: u32 = 0x74;
+    pub const F9: u32 = 0x78;
     pub const F11: u32 = 0x7A;
     pub const F12: u32 = 0x7B;
     pub const F24: u32 = 0x87;
@@ -108,6 +110,7 @@ pub fn shortcut(key: u32, m: Mods) -> Option<Shortcut> {
         },
         (false, false, false) => match key {
             vk::F5 => Some(Reload),
+            vk::F9 => Some(Reader),
             vk::F3 => Some(FindStep { forward: true }),
             vk::F11 => Some(FullScreen),
             vk::F12 => Some(DevTools),

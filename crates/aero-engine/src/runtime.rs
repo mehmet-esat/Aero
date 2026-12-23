@@ -3,7 +3,7 @@
 use crate::client::{AeroClient, Pending, Shared};
 use crate::page_use::{AeroRenderer, sleep_if_unused};
 use crate::ui_task::on_ui;
-use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, ViewShape};
+use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, ViewShape, WantedExtension};
 use aero_core::filter::RequestFilter;
 use aero_core::geometry::PhysRect;
 use aero_core::ids::TabId;
@@ -56,7 +56,7 @@ pub fn run_subprocess_if_needed(sandbox: &Sandbox) -> Option<i32> {
     if !is_sub {
         return None;
     }
-    let mut app = AeroApp::new(Arc::default(), Arc::default(), String::new());
+    let mut app = AeroApp::new(Arc::default(), Arc::default(), None);
     Some(execute_process(Some(&main_args), Some(&mut app), sandbox.0))
 }
 
@@ -72,8 +72,8 @@ wrap_app! {
     struct AeroApp {
         ready: Arc<Mutex<Option<Sender<()>>>>,
         events: Arc<Mutex<Option<Sender<EngineEvent>>>>,
-        // Folders of the extensions to load, separated by commas.
-        extensions: String,
+        // Folders of the extensions to load, separated by commas; `None` for no extensions at all.
+        extensions: Option<String>,
     }
 
     impl App {
@@ -85,14 +85,17 @@ wrap_app! {
             let Some(cl) = command_line else { return };
             // Keeps Chromium from creating its own spare renderer ahead of time.
             cl.append_switch(Some(&CefString::from("disable-spare-renderer")));
-            // Without one of these two, Chromium installs what other programs registered
-            // for Chrome (HKCU\Software\Google\Chrome\Extensions). The last leaves out
-            // "Gemini in Chrome", which CEF carries along. The PDF viewer stays.
-            if self.extensions.is_empty() {
-                cl.append_switch(Some(&CefString::from("disable-extensions")));
-            } else {
-                let only = CefString::from("disable-extensions-except");
-                cl.append_switch_with_value(Some(&only), Some(&CefString::from(self.extensions.as_str())));
+            // `disable-extensions-except` would refuse all that are added later. What other
+            // programs registered for Chrome (HKCU\Software\Google\Chrome\Extensions) is
+            // kept out by a preference, see `prepare` in the shell. The last switch leaves
+            // out "Gemini in Chrome", which CEF carries along. The PDF viewer stays.
+            match &self.extensions {
+                None => cl.append_switch(Some(&CefString::from("disable-extensions"))),
+                Some(folders) if folders.is_empty() => {}
+                Some(folders) => {
+                    let load = CefString::from("load-extension");
+                    cl.append_switch_with_value(Some(&load), Some(&CefString::from(folders.as_str())));
+                }
             }
             cl.append_switch(Some(&CefString::from("disable-component-extensions-with-background-pages")));
             // From the fifth on, tabs of the same site share a process; different
@@ -190,9 +193,9 @@ impl From<String> for InitError {
 }
 
 /// Initializes CEF with its profile under `profile_dir` and waits until it is
-/// ready to create browsers. `extensions` are folders of unpacked extensions;
-/// Chromium takes them only at the start. With `private`, Chromium keeps cookies,
-/// the cache and what sites store only in memory.
+/// ready to create browsers. `extensions` are folders of unpacked extensions to
+/// start with. With `private`, Chromium runs no extensions, and keeps cookies, the
+/// cache and what sites store only in memory.
 pub fn init(
     profile_dir: &Path,
     extensions: &[PathBuf],
@@ -219,6 +222,7 @@ pub fn init(
     let (ready_tx, ready_rx) = mpsc::channel();
     let (tx, rx) = mpsc::channel();
     let extensions = extensions.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join(",");
+    let extensions = (!private).then_some(extensions);
     let mut app = AeroApp::new(Arc::new(Mutex::new(Some(ready_tx))), Arc::new(Mutex::new(Some(tx.clone()))), extensions);
     let settings = Settings {
         no_sandbox: 0,
@@ -459,6 +463,13 @@ impl Placement {
     }
 }
 
+/// Opens `url` in a window nobody sees. On the CEF UI thread.
+pub(crate) fn open_hidden(shared: &Shared, client: &mut Client, url: &str) {
+    let (info, url) = (Placement::Hidden.window_info(), CefString::from(url));
+    let settings = BrowserSettings::default();
+    browser_host_create_browser(Some(&info), Some(client), Some(&url), Some(&settings), None, shared.context().as_mut());
+}
+
 impl CefEngine {
     fn with_browser(&self, tab: TabId, f: impl FnOnce(Browser) + Send + 'static) {
         let shared = self.shared.clone();
@@ -679,6 +690,15 @@ impl Engine for CefEngine {
     fn undo_translation(&self, tab: TabId) {
         let shared = self.shared.clone();
         self.with_browser(tab, move |b| crate::translate::undo(&shared, tab, &b));
+    }
+
+    fn set_reader(&self, tab: TabId, look: Option<&str>) {
+        let look = look.map(str::to_string);
+        self.with_browser(tab, move |b| crate::reader::set(&b, look.as_deref()));
+    }
+
+    fn set_extensions(&self, want: Vec<WantedExtension>) {
+        crate::extensions::set(&self.shared, want);
     }
 
     fn exit_fullscreen(&self, tab: TabId) {

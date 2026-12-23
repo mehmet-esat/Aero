@@ -14,7 +14,7 @@ use crate::update::{self, State as UpdateState, Update};
 use crate::wallpaper::{self, Picture};
 use crate::{secret, site_icons, split, strip, theme, view};
 use aero_adblock::Guard;
-use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, ViewShape};
+use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, PopupKind, Reading, ViewShape};
 use aero_core::filter::{Danger, site_of};
 use aero_core::geometry::{PhysRect, logical_to_physical};
 use aero_core::ids::{GroupId, TabId};
@@ -53,6 +53,8 @@ const ADBLOCK_OFF: &str = "adblock.disabled.";
 const ZOOM: &str = "zoom.";
 /// Settings key prefix; the rest is the service, the value its locked key.
 const TRANSLATE_KEY: &str = "translate.key.";
+/// How the reading view looks, in its own words.
+const READER_LOOK: &str = "reader.look";
 /// The version that ran last.
 const VERSION_SEEN: &str = "version.seen";
 /// There while the first setup has not been gone through.
@@ -78,6 +80,7 @@ pub struct TabView {
     pub lang: String,
     /// The page has been translated in place.
     pub translated: bool,
+    pub reader: Reading,
     /// The current page still has to be written to the history. Waits for the
     /// load to finish, so addresses that fail never get there.
     visit_due: bool,
@@ -264,6 +267,7 @@ pub struct Aero {
     pub key_input: String,
     /// The chosen translation service has its key.
     pub has_key: bool,
+    reader_look: String,
     /// The page, not the shell, has the keyboard.
     pub page_focus: bool,
     /// `false` with `--open-urls`: such a run leaves the saved session alone.
@@ -624,6 +628,7 @@ impl Aero {
             notice: None,
             key_input: String::new(),
             has_key: false,
+            reader_look: String::new(),
             page_focus: false,
             keep_session,
             profile,
@@ -631,6 +636,7 @@ impl Aero {
             session_save_pending: false,
         };
         me.has_key = me.translate_key().is_some();
+        me.reader_look = me.store.get_setting(READER_LOOK).ok().flatten().unwrap_or_default();
         me.apply_theme();
         me.load_home();
         let open = window::oldest().and_then(|id| Task::done(Message::WindowOpened(id)));
@@ -789,7 +795,7 @@ impl Aero {
     pub fn shows_restart(&self) -> bool {
         let tab = self.tabs.active().filter(|t| t.state.is_web() && !self.private);
         let e = tab.and_then(|t| extensions::in_store(&t.url)).and_then(|id| self.extensions.get(id));
-        e.is_some_and(|e| e.on && !self.extensions.working().any(|w| w.id == e.id))
+        !self.extensions.setting() && e.is_some_and(|e| e.on && !self.extensions.working().any(|w| w.id == e.id))
     }
 
     /// The toolbar has a button for extensions.
@@ -938,7 +944,15 @@ impl Aero {
     /// After a change to the list of extensions.
     fn extensions_changed(&mut self, done: Result<(), String>) {
         self.notice = done.err();
+        self.set_extensions();
         self.sync_views();
+    }
+
+    /// Tells Chromium of a change to the extensions.
+    fn set_extensions(&mut self) {
+        if let Some(want) = self.extensions.wanted() {
+            self.engine.set_extensions(want);
+        }
     }
 
     /// Where the suggestion list goes, in window coordinates: below the address
@@ -1315,6 +1329,7 @@ impl Aero {
         let v = self.views.entry(id).or_default();
         if std::mem::take(&mut v.translated) {
             self.engine.undo_translation(id);
+            self.read_again(id);
             return Task::none();
         }
         let (service, target) = (self.settings.translator, self.settings.translate_to);
@@ -1328,6 +1343,23 @@ impl Aero {
         self.views.entry(id).or_default().translated = true;
         self.engine.translate(id, Arc::new(Keyed { service, key, target: target.into() }));
         Task::none()
+    }
+
+    /// Whether the page has something to read, and is shown that way.
+    pub fn reading(&self) -> Option<bool> {
+        let v = self.active_view();
+        match v.reader {
+            Reading::Possible => v.error.is_none().then_some(false),
+            Reading::Open => v.error.is_none().then_some(true),
+            _ => None,
+        }
+    }
+
+    /// The page's text has changed under the reading view.
+    fn read_again(&self, tab: TabId) {
+        if self.views.get(&tab).is_some_and(|v| v.reader == Reading::Open) {
+            self.engine.set_reader(tab, Some(&self.reader_look));
+        }
     }
 
     fn apply_theme(&self) {
@@ -1564,11 +1596,18 @@ impl Aero {
             Shortcut::Bookmark => self.toggle_bookmark(),
             Shortcut::Downloads => return self.update(Message::TogglePanel(Panel::Downloads)),
             Shortcut::History => return self.update(Message::TogglePanel(Panel::History)),
-            Shortcut::Print | Shortcut::DevTools | Shortcut::FullScreen => {
+            Shortcut::Print | Shortcut::DevTools | Shortcut::FullScreen | Shortcut::Reader => {
                 if let Some(id) = self.active_page() {
                     match s {
                         Shortcut::Print => self.engine.print(id),
                         Shortcut::DevTools => self.engine.open_dev_tools(id),
+                        Shortcut::Reader => {
+                            self.drop_panel();
+                            self.notice = None;
+                            self.sync_views();
+                            let open = self.reading() == Some(true);
+                            self.engine.set_reader(id, (!open).then_some(&self.reader_look));
+                        }
                         _ => return self.enter_fullscreen(id),
                     }
                 }
@@ -2324,6 +2363,7 @@ impl Aero {
                         eprintln!("{e}");
                     }
                 }
+                self.set_extensions();
             }
             Message::Restart => {
                 RESTART.store(true, Ordering::Relaxed);
@@ -2347,13 +2387,14 @@ impl Aero {
                     }
                     let mut said = format!("{name}: {marks} yeni yer imi, {pages} yeni sayfa ve {new} yeni eklenti aktarıldı.");
                     if new > 0 {
-                        said += " Eklentiler Aero yeniden başlayınca çalışır; içlerindeki ayarlar aktarılmaz.";
+                        said += " Eklentilerin içindeki ayarlar aktarılmaz.";
                     }
                     if !f.left_out.is_empty() {
                         said += &format!(" Chromium’un artık çalıştırmadığı eski eklentiler atlandı: {}.", f.left_out.join(", "));
                     }
                     Ok(said)
                 }));
+                self.set_extensions();
                 self.bookmarks_changed(Ok(()));
                 self.load_home();
                 return self.fetch_icons();
@@ -2639,6 +2680,7 @@ impl Aero {
                 let v = self.views.entry(tab).or_default();
                 v.lang.clear();
                 v.translated = false;
+                v.reader = Reading::No;
                 v.sound = false;
                 if v.muted {
                     // The view may be a new one, after a sleep.
@@ -2687,6 +2729,15 @@ impl Aero {
                 return self.opened(id, true);
             }
             EngineEvent::ExtensionTab { url } => return self.open_tab(Some(url), true),
+            EngineEvent::ExtensionsSet { working, error } => {
+                if let Some(e) = error {
+                    self.notice = Some(format!("Eklentilerde bir sorun çıktı: {e}"));
+                }
+                if let Some(want) = self.extensions.set(working) {
+                    self.engine.set_extensions(want);
+                }
+                self.sync_views();
+            }
             EngineEvent::SearchRequested { text, .. } => {
                 return self.open_tab(Some(search_url(&text, self.settings.search.template())), true);
             }
@@ -2740,6 +2791,27 @@ impl Aero {
                     v.lang = code;
                 }
             }
+            EngineEvent::Reader { tab, state } => {
+                if let Some(v) = self.views.get_mut(&tab) {
+                    v.reader = state;
+                }
+                if Some(tab) == self.active_id() && self.panel.is_none() {
+                    match state {
+                        Reading::Open => self.focus_page(),
+                        Reading::Nothing => {
+                            self.notice = Some("Bu sayfada okunacak bir yazı bulunamadı.".into());
+                            self.sync_views();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // It comes from the page's process, so nothing is made of it but giving it back.
+            EngineEvent::ReaderLook { look, .. } if look.len() < 200 => {
+                _ = self.store.set_setting(READER_LOOK, &look);
+                self.reader_look = look;
+            }
+            EngineEvent::Translated { tab, error: None } => self.read_again(tab),
             EngineEvent::Translated { tab, error: Some(e) } => {
                 if let Some(v) = self.views.get_mut(&tab) {
                     v.translated = false;

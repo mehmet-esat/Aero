@@ -254,6 +254,7 @@ wrap_render_process_handler! {
         ) {
             if let Some(f) = frame {
                 crate::translate::forget(f);
+                crate::reader::forget(f);
                 // The frame's next page may have started already.
                 WATCHES.with_borrow_mut(|w| {
                     let key = uf(&f.identifier());
@@ -272,7 +273,7 @@ wrap_render_process_handler! {
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
             let (Some(frame), Some(message)) = (frame, message) else { return 0 };
-            if crate::translate::on_renderer_message(frame, message) {
+            if crate::translate::on_renderer_message(frame, message) || crate::reader::on_renderer_message(frame, message) {
                 return 1;
             }
             if uf(&message.name()) != MESSAGE {

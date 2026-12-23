@@ -483,7 +483,12 @@ fn nav_bar(s: &Aero) -> El<'_> {
         let color = if translated { theme::accent() } else { theme::NAV_TEXT };
         icon_btn_color(icons::translate(), Message::Translate, color)
     });
-    let right = 51.0 + if zoom.is_some() { 54.0 } else { 0.0 } + if translate.is_some() { 42.0 } else { 0.0 };
+    let reader = s.reading().map(|open| {
+        let color = if open { theme::accent() } else { theme::NAV_TEXT };
+        icon_btn_color(icons::reader(), Message::Shortcut(Shortcut::Reader), color)
+    });
+    let buttons = translate.is_some() as u32 + reader.is_some() as u32;
+    let right = 51.0 + if zoom.is_some() { 54.0 } else { 0.0 } + buttons as f32 * 42.0;
     let address = field(
         s,
         text_input("Ara veya adres gir", &s.address)
@@ -492,7 +497,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
             .on_submit(Message::AddressSubmit)
             .size(13)
             .padding(Padding { top: 9.0, right, bottom: 9.0, left: 41.0 }),
-        row![icon(icons::search(), theme::ICON, theme::NAV_TEXT), space::horizontal(), zoom, translate, star]
+        row![icon(icons::search(), theme::ICON, theme::NAV_TEXT), space::horizontal(), zoom, reader, translate, star]
             .spacing(9)
             .align_y(Alignment::Center)
             .padding(Padding { right: 9.0, left: 15.0, ..Padding::ZERO }),
@@ -699,7 +704,7 @@ fn store_bar(s: &Aero) -> Option<El<'_>> {
             Some(action("Aero'ya ekle", true, Message::FetchExtension(id.to_string()))),
         ),
         None if s.shows_restart() => (
-            "Eklenti eklendi. Aero yeniden başlayınca çalışır, sekmelerin geri açılır.",
+            "Eklenti şimdi çalıştırılamadı. Aero yeniden başlayınca çalışır, sekmelerin geri açılır.",
             Some(action("Yeniden başlat", true, Message::Restart)),
         ),
         None => return None,
@@ -1043,6 +1048,8 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             if s.tabs.active().is_some_and(|t| t.state.is_web()) {
                 let label = if s.is_translated() { "Çeviriyi geri al" } else { "Sayfayı çevir" };
                 items.push(option(label.into(), Message::Translate));
+                let label = if s.reading() == Some(true) { "Okuma modunu kapat   (F9)" } else { "Okuma modu   (F9)" };
+                items.push(option(label.into(), Message::Shortcut(Shortcut::Reader)));
             }
             items.push(option("Yer imleri".into(), Message::TogglePanel(Panel::Bookmarks)));
             items.push(option("Geçmiş   (Ctrl+H)".into(), Message::TogglePanel(Panel::History)));

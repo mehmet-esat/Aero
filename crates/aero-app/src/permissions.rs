@@ -219,6 +219,8 @@ mod tests {
         fn set_zoom(&self, _: TabId, _: f64) {}
         fn translate(&self, _: TabId, _: std::sync::Arc<dyn aero_core::translate::Translator>) {}
         fn undo_translation(&self, _: TabId) {}
+        fn set_reader(&self, _: TabId, _: Option<&str>) {}
+        fn set_extensions(&self, _: Vec<aero_core::engine::WantedExtension>) {}
         fn exit_fullscreen(&self, _: TabId) {}
         fn set_muted(&self, _: TabId, _: bool) {}
         fn clear_site(&self, _: TabId, _: &str) {}

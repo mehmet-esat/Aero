@@ -18,11 +18,12 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves: from a visit, from the browser you imported from, or by asking a site on the bar for its icon. They are deleted with the history |
 | Translation | In place, with Google and no key, or with Gemini or DeepL and your own key. Google's address for this is not an official service and may stop working |
 | Passwords | Saving, filling in, and a page to view and delete saved ones, through Chromium's password manager |
-| Extensions | Chrome extensions from the Chrome Web Store or from a folder. The package signature is checked and the requested permissions are listed in Turkish before anything is installed |
+| Extensions | Chrome extensions from the Chrome Web Store or from a folder. The package signature is checked and the requested permissions are listed in Turkish before anything is installed. Installing, switching off and removing work without a restart |
 | Private window | A second window whose cookies, cache and history stay in memory and disappear when it closes. Downloads and bookmarks are kept |
 | Import | Bookmarks, history and extensions from Chrome, Edge, Brave and Vivaldi. What an extension has stored is not carried over, and Manifest V2 extensions are left out |
 | Profile menu | Passwords, bookmarks, history, clearing data, private window, look and settings in one place. Everything stays on this computer; there is no account |
 | Site data | Cookies and stored data, deleted for one site from the shield menu, or for all with a time range |
+| Reading view | Shows the text of an article without what is around it (`F9`, or the book in the address field, which appears where there is something to read). Text size, typeface, line width and three colours, remembered for the next time |
 | Screen sharing | A tab, a window or a screen, chosen in Chromium's own dialog |
 | Updates | Looks half a minute after the start and every three hours at [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases) for a new version, downloads it, checks its SHA-256 and says so with a bar and a button beside the profile. It is installed when you click; Aero then opens again with your tabs. The download can be made to wait for your click, too |
 | Everyday tools | Bookmarks, history, downloads, find in page, zoom, printing, site permissions, full screen, developer tools |
@@ -45,7 +46,7 @@ These are the values once pages have settled. While a page loads, and while you 
 
 - **No H.264 or AAC.** The ready-made CEF build leaves out these licensed formats. YouTube works; sites that offer only H.264 do not play.
 - **No DRM.** Protected services such as Netflix and Spotify do not work.
-- **Extensions are partly supported.** Installing or removing one needs a restart. The `activeTab` permission does not work, and extensions are off in private windows.
+- **Extensions are partly supported.** The `activeTab` permission does not work, and extensions are off in private windows.
 - **No sync.**
 - The installer is not signed.
 
@@ -103,6 +104,7 @@ The home page, the settings and sleeping tabs are drawn by the application, so t
 | `Ctrl` + `D`, `H`, `J` | Bookmark, history, downloads |
 | `Ctrl` + `P` | Print |
 | `F5`, `Ctrl` + `F5` | Reload, reload without cache |
+| `F9` | Reading view |
 | `F11`, `F12` | Full screen, developer tools |
 
 ## Documentation

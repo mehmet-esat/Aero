@@ -10,6 +10,16 @@ use crate::translate::Translator;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// An extension that should work.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct WantedExtension {
+    pub id: String,
+    pub version: String,
+    pub folder: PathBuf,
+    /// Its files changed, although its version did not.
+    pub fresh: bool,
+}
+
 /// How a page-initiated open should be shown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PopupKind {
@@ -58,6 +68,17 @@ pub enum PermissionAnswer {
     Dismiss,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Reading {
+    /// Nothing to read here.
+    #[default]
+    No,
+    Possible,
+    Open,
+    /// It looked like it, but no text was found.
+    Nothing,
+}
+
 /// Events the engine reports to the shell, in order, on one channel.
 #[derive(Clone, PartialEq, Debug)]
 pub enum EngineEvent {
@@ -101,9 +122,17 @@ pub enum EngineEvent {
     Language { tab: TabId, code: String },
     /// Everything asked for so far is translated, or `error` says why not.
     Translated { tab: TabId, error: Option<String> },
+    /// Whether the page can be shown as nothing but text, or is.
+    Reader { tab: TabId, state: Reading },
+    /// How the user wants the text to look, in the reading view's own words. Only
+    /// good for giving it back to [`Engine::set_reader`].
+    ReaderLook { tab: TabId, look: String },
     /// The store's own "add" button was pressed on an extension's page.
     StoreButton { tab: TabId },
     PopupClosed,
+    /// The answer to [`Engine::set_extensions`]: id and version of all that work now,
+    /// where that is known, and what went wrong.
+    ExtensionsSet { working: Option<Vec<(String, String)>>, error: Option<String> },
     /// Matches of the current search. `active` counts from 1; 0 means that none
     /// is selected yet. `done` once the whole page has been searched.
     FindResult { tab: TabId, count: u32, active: u32, done: bool },
@@ -144,11 +173,13 @@ impl EngineEvent {
             | Slept { tab }
             | Language { tab, .. }
             | Translated { tab, .. }
+            | Reader { tab, .. }
+            | ReaderLook { tab, .. }
             | StoreButton { tab }
             | FindResult { tab, .. }
             | ExtensionPopupSize { tab, .. }
             | PermissionAsked { tab, .. } => Some(*tab),
-            Shortcut(_) | Relaunched { .. } | ExtensionTab { .. } | PopupClosed | Download(_) | PermissionGone { .. } => None,
+            Shortcut(_) | Relaunched { .. } | ExtensionTab { .. } | ExtensionsSet { .. } | PopupClosed | Download(_) | PermissionGone { .. } => None,
         }
     }
 }
@@ -182,6 +213,10 @@ pub trait Engine: Send + Sync {
     /// Translates the page's texts in place, and what it adds later.
     fn translate(&self, tab: TabId, by: Arc<dyn Translator>);
     fn undo_translation(&self, tab: TabId);
+    /// Shows the page's text without all that is around it, or the page again.
+    fn set_reader(&self, tab: TabId, look: Option<&str>);
+    /// Has these extensions work and no others, without a restart.
+    fn set_extensions(&self, want: Vec<WantedExtension>);
     fn exit_fullscreen(&self, tab: TabId);
     fn set_muted(&self, tab: TabId, muted: bool);
     /// Deletes the cookies of `site` and what the tab's page has stored, then

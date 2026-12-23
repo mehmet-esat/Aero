@@ -67,6 +67,7 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     let started = if cli.private {
         aero_engine::init(&private, &[], true, &sandbox)
     } else {
+        extensions::prepare(&profile);
         aero_engine::init(&profile, &extensions::folders(&profile), false, &sandbox)
     };
     let (engine, events) = match started {

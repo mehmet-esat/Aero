@@ -7,12 +7,14 @@
 mod chrome;
 mod client;
 mod download;
+mod extensions;
 mod input;
 mod memory;
 mod menu;
 mod page_use;
 mod site_data;
 mod permission;
+mod reader;
 mod request;
 mod rules;
 mod runtime;
