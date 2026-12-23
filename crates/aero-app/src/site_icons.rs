@@ -1,16 +1,24 @@
 //! The icons of visited sites, kept in the profile so that the new-tab page can
-//! show them. They come from the pages themselves: no icon service learns which
-//! sites the user goes to. They tell where the user has been, so they are
-//! deleted together with the history.
+//! show them. They come from the pages, from the browser that was imported or
+//! from the site itself: no icon service learns which sites the user goes to.
+//! They tell where the user has been, so they are deleted together with the
+//! history.
 
+use crate::translate::agent;
 use iced::widget::image::Handle;
 use image::{RgbaImage, imageops};
 use std::collections::HashSet;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+use ureq::ResponseExt;
+use url::{Host, Url};
 
 const DIR: &str = "site-icons";
 /// Tabs show icons at 16 logical pixels; this is enough for a 200 % screen.
 const TAB_PX: u32 = 32;
+/// The new-tab page shows them at 28; this is what pages are asked for, too.
+const HOME_PX: u32 = 64;
 
 /// `site` is a host; an IPv6 one has characters Windows does not allow in names.
 fn file_name(site: &str) -> String {
@@ -42,6 +50,115 @@ pub fn for_tab(icon: &RgbaImage) -> Handle {
         return handle(icon.clone());
     }
     handle(imageops::resize(icon, TAB_PX, TAB_PX, imageops::FilterType::Triangle))
+}
+
+/// Keeps an icon file another browser had, unless there is one already.
+pub fn take_over(profile: &Path, site: &str, file: &[u8]) {
+    if !path(profile, site).exists()
+        && let Some(icon) = decode(file)
+        && let Err(e) = save(profile, site, &icon)
+    {
+        eprintln!("site icons: {e}");
+    }
+}
+
+/// Whether to ask a site for its icon: one on the internet, not in the house.
+pub fn is_public(url: &str) -> bool {
+    let host = Url::parse(url).ok().and_then(|u| Some(u.host()?.to_owned()));
+    matches!(host, Some(Host::Domain(name)) if name.contains('.') && !name.ends_with(".local"))
+}
+
+/// Asks the site itself for its icon, when it was never opened in Aero. Sends no
+/// cookies, so the site does not learn who asks.
+pub fn fetch(url: &str) -> Option<RgbaImage> {
+    let page = Url::parse(url).ok()?;
+    // The head of a page is at its start; the rest is not needed.
+    let mut icons = match get(&page, 512 << 10) {
+        Some((at, html)) => links(&String::from_utf8_lossy(&html), &at),
+        None => Vec::new(),
+    };
+    icons.truncate(3);
+    icons.extend(["/favicon.ico", "/apple-touch-icon.png"].iter().filter_map(|p| page.join(p).ok()));
+    icons.iter().find_map(|i| decode(&get(i, 1 << 20)?.1))
+}
+
+/// The start of a file and where it was in the end.
+fn get(url: &Url, most: u64) -> Option<(Url, Vec<u8>)> {
+    let major = aero_engine::CHROMIUM;
+    // The same as the pages in Aero send; some sites answer nothing else.
+    let who = format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36");
+    let request = agent().get(url.as_str()).header("User-Agent", who);
+    let mut answer = request.config().timeout_global(Some(Duration::from_secs(15))).build().call().ok()?;
+    if answer.status() != 200 {
+        return None;
+    }
+    let at = Url::parse(&answer.get_uri().to_string()).unwrap_or_else(|_| url.clone());
+    let mut start = Vec::new();
+    answer.body_mut().as_reader().take(most).read_to_end(&mut start).ok()?;
+    Some((at, start))
+}
+
+/// The icons a page names, the best one first.
+fn links(html: &str, page: &Url) -> Vec<Url> {
+    let mut all = Vec::new();
+    for tag in html.split('<').filter(|t| t.get(..5).is_some_and(|n| n.trim_end().eq_ignore_ascii_case("link"))) {
+        let tag = tag.split('>').next().unwrap_or_default();
+        let rel = attribute(tag, "rel").unwrap_or_default().to_ascii_lowercase();
+        let touch = rel.split_whitespace().any(|r| r.starts_with("apple-touch-icon"));
+        if !touch && !rel.split_whitespace().any(|r| r == "icon") {
+            continue;
+        }
+        let Some(url) = attribute(tag, "href").and_then(|h| page.join(h.replace("&amp;", "&").trim()).ok()) else { continue };
+        if !matches!(url.scheme(), "http" | "https") || url.path().ends_with(".svg") {
+            continue;
+        }
+        let sizes = attribute(tag, "sizes").unwrap_or_default();
+        let size = sizes.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u32>().ok()).max();
+        let size = size.unwrap_or(if touch { 180 } else { 32 });
+        // Large enough, but no larger than that; else the largest.
+        all.push((if size >= HOME_PX - 8 { size } else { 100_000 - size }, url));
+    }
+    all.sort_by_key(|(rank, _)| *rank);
+    all.into_iter().map(|(_, url)| url).collect()
+}
+
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let mut rest = tag;
+    while let Some(eq) = rest.find('=') {
+        let key = rest[..eq].trim_end().rsplit(|c: char| c.is_whitespace() || c == '"' || c == '\'').next().unwrap_or_default();
+        let value = rest[eq + 1..].trim_start();
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
+        let (value, after) = match quote {
+            Some(q) => value[1..].split_once(q).unwrap_or((&value[1..], "")),
+            None => value.split_once(char::is_whitespace).unwrap_or((value, "")),
+        };
+        if key.eq_ignore_ascii_case(name) {
+            return Some(value);
+        }
+        rest = after;
+    }
+    None
+}
+
+/// Reads an icon from the internet: only real pictures of a sensible size.
+fn decode(file: &[u8]) -> Option<RgbaImage> {
+    let mut reader = image::ImageReader::new(Cursor::new(file)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(32 << 20);
+    reader.limits(limits);
+    let icon = reader.decode().ok()?.into_rgba8();
+    let (w, h) = icon.dimensions();
+    if w.min(h) < 16 || icon.pixels().all(|p| p.0[3] == 0) {
+        return None;
+    }
+    if w.max(h) <= HOME_PX {
+        return Some(icon);
+    }
+    let part = HOME_PX as f32 / w.max(h) as f32;
+    let to = |n: u32| ((n as f32 * part).round() as u32).max(1);
+    Some(imageops::resize(&icon, to(w), to(h), imageops::FilterType::Triangle))
 }
 
 /// Deletes the icons of all other sites.
@@ -79,6 +196,49 @@ mod tests {
         assert!(load(&dir, "a.test").is_none() && load(&dir, "[::1]").is_none());
         assert!(load(&dir, "b.test").is_some());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn finds_the_icons_a_page_names() {
+        let page = Url::parse("https://a.test/x/y").unwrap();
+        let html = r#"<html><head><LINK rel="stylesheet" href="a.css"><link rel='shortcut icon' href=/old.ico>
+            <link href="//b.test/t.png?a=1&amp;b=2" rel="apple-touch-icon"><link rel="icon" sizes="16x16" href="small.png">
+            <link rel="icon" type="image/svg+xml" href="/v.svg"><link rel="icon" sizes="96x96" href="i.png">
+            <link rel="icon" href="data:image/png;base64,AA=="><link rel="mask-icon" href="m.png">"#;
+        let found: Vec<String> = links(html, &page).iter().map(Url::to_string).collect();
+        assert_eq!(found, ["https://a.test/x/i.png", "https://b.test/t.png?a=1&b=2", "https://a.test/old.ico", "https://a.test/x/small.png"]);
+        assert!(links("<link rel=icon", &page).is_empty() && links("<ş <linkş", &page).is_empty());
+    }
+
+    #[test]
+    fn only_sites_on_the_internet_are_asked() {
+        assert!(is_public("https://web.whatsapp.com/") && is_public("http://a.com.tr"));
+        for not in ["http://localhost:3000/", "http://192.168.1.1/", "http://[::1]/", "http://nas/", "http://tv.local/", "aero://settings"] {
+            assert!(!is_public(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn icon_files_are_checked_and_made_small() {
+        let file = |w, h, alpha| {
+            let mut out = Cursor::new(Vec::new());
+            RgbaImage::from_pixel(w, h, image::Rgba([9, 9, 9, alpha])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        assert_eq!(decode(&file(180, 90, 255)).unwrap().dimensions(), (64, 32));
+        assert_eq!(decode(&file(32, 32, 255)).unwrap().dimensions(), (32, 32));
+        for bad in [file(1, 1, 255), file(32, 32, 0), file(3000, 16, 255), b"<html>".to_vec()] {
+            assert!(decode(&bad).is_none());
+        }
+    }
+
+    /// `cargo test -p aero-app --lib icons_of_real -- --ignored --nocapture`
+    #[test]
+    #[ignore = "asks sites on the internet"]
+    fn icons_of_real_sites() {
+        for url in ["https://web.whatsapp.com/", "https://tr.wikipedia.org/", "https://www.rust-lang.org/", "https://www.instagram.com/"] {
+            println!("{url} {:?}", fetch(url).map(|i| i.dimensions()));
+        }
     }
 
     #[test]

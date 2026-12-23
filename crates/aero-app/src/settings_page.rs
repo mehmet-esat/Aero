@@ -69,7 +69,11 @@ pub fn view(s: &Aero) -> El<'_> {
                 "Bağlantıların Aero'da açılması için Windows ayarlarında Aero'yu seç.",
                 chips([("Windows ayarlarını aç", false, Message::ChooseDefaultBrowser)]),
             ),
-        ].spacing(18).push(import(s))),
+        ].spacing(18).push(import(s)).push((!s.private).then(|| item(
+            "Kurulum sayfası",
+            "İlk açılıştaki adımlar: aktarma, görünüm, sekmeler, arama.",
+            chips([("Yeniden aç", false, Message::OpenSetup)]),
+        )))),
         section("Görünüm", column![
             item(
                 "Ana sayfa ve renkler",
@@ -121,21 +125,34 @@ pub fn view(s: &Aero) -> El<'_> {
 fn updates(s: &Aero) -> El<'_> {
     let look = || chips([("Şimdi bak", false, Message::LookForUpdate)]);
     let (title, about, choices) = match &s.update {
-        UpdateState::Unknown => ("Yeni sürüm", "Günde bir kez kendiliğinden bakılır.".to_string(), look()),
+        UpdateState::Unknown => ("Yeni sürüm", "Aero açıkken birkaç saatte bir kendiliğinden bakılır.".to_string(), look()),
         UpdateState::Looking => ("Yeni sürüm", "Bakılıyor...".into(), row![].into()),
         UpdateState::Current => ("Yeni sürüm", "Daha yeni bir sürüm yok.".into(), look()),
-        UpdateState::Ready(u) => (
+        UpdateState::Found(u) => (
+            "Yeni sürüm çıktı",
+            format!("Aero {}. Önce indirilir, sonra Aero yeniden açılır ve sekmelerin geri gelir.", u.version),
+            chips([("İndir ve kur", true, Message::InstallUpdate)]),
+        ),
+        UpdateState::Ready(u, _) => (
             "Yeni sürüm hazır",
-            format!("Aero {}. Kurulunca Aero yeniden açılır, sekmelerin geri gelir.", u.version),
+            format!("Aero {} indirildi. Kurulunca Aero yeniden açılır, sekmelerin geri gelir.", u.version),
             chips([("Kur ve yeniden başlat", true, Message::InstallUpdate)]),
         ),
         UpdateState::Loading(u) => ("Yeni sürüm", format!("Aero {} indiriliyor...", u.version), row![].into()),
         UpdateState::Failed(why) => ("Yeni sürüm", why.clone(), look()),
     };
-    row![container(column![text(title).size(14), note(about)].spacing(3)).width(Length::Fill), choices]
-        .spacing(16)
-        .align_y(Alignment::Center)
-        .into()
+    let state = row![container(column![text(title).size(14), note(about)].spacing(3)).width(Length::Fill), choices];
+    let auto = s.settings.auto_update;
+    column![
+        state.spacing(16).align_y(Alignment::Center),
+        item(
+            "Kendiliğinden indir",
+            "Yeni sürüm arkada iner, hazır olunca haber verilir. Kapalıyken yalnızca haber verilir.",
+            chips([("Açık", auto, Message::SetAutoUpdate(true)), ("Kapalı", !auto, Message::SetAutoUpdate(false))]),
+        ),
+    ]
+    .spacing(18)
+    .into()
 }
 
 /// Bookmarks, history and extensions of another browser, if there is one.
@@ -235,7 +252,7 @@ fn section<'a>(title: &'a str, content: impl Into<El<'a>>) -> El<'a> {
 }
 
 /// A setting: what it does on the left, the choices on the right.
-fn item<'a>(title: &'a str, about: &'a str, choices: El<'a>) -> El<'a> {
+pub fn item<'a>(title: &'a str, about: &'a str, choices: El<'a>) -> El<'a> {
     let mut left = column![text(title).size(14)].spacing(3);
     if !about.is_empty() {
         left = left.push(note(about));

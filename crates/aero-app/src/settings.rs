@@ -211,6 +211,7 @@ const ADBLOCK: &str = "adblock.enabled";
 const TAB_LAYOUT: &str = "tabs.layout";
 const SLEEP_MINUTES: &str = "sleep.minutes";
 const MEMORY_MB: &str = "sleep.memory_mb";
+const AUTO_UPDATE: &str = "update.auto";
 
 /// What the settings page offers; 0 switches the limit off.
 pub const SLEEP_CHOICES: [u32; 4] = [5, 10, 30, 0];
@@ -241,6 +242,8 @@ pub struct Settings {
     pub home_sites: bool,
     pub home_clock: bool,
     pub clock_font: ClockFont,
+    /// Downloads new versions without asking.
+    pub auto_update: bool,
 }
 
 impl Default for Settings {
@@ -261,6 +264,7 @@ impl Default for Settings {
             home_sites: true,
             home_clock: true,
             clock_font: ClockFont::default(),
+            auto_update: true,
         }
     }
 }
@@ -292,6 +296,7 @@ impl Settings {
             home_clock: flag(HOME_CLOCK, d.home_clock),
             clock_font: ClockFont::ALL.into_iter().find(|f| clock_font.as_deref() == Some(f.name())).unwrap_or_default(),
             clock: flag(CLOCK, d.clock),
+            auto_update: flag(AUTO_UPDATE, d.auto_update),
             translator: Service::ALL.into_iter().find(|t| translator.as_deref() == Some(t.name())).unwrap_or(d.translator),
             translate_to: TARGETS.iter().find(|t| to.as_deref() == Some(t.0)).map_or(d.translate_to, |t| t.0),
         }
@@ -320,6 +325,7 @@ impl Settings {
             (TRANSLATOR, self.translator.name()),
             (TRANSLATE_TO, self.translate_to),
             (CLOCK, flag(self.clock)),
+            (AUTO_UPDATE, flag(self.auto_update)),
         ];
         for (key, value) in all {
             if let Err(e) = store.set_setting(key, value) {
@@ -374,6 +380,7 @@ mod tests {
             home_sites: false,
             home_clock: false,
             clock_font: ClockFont::Classic,
+            auto_update: false,
         };
         s.save(&store);
         assert_eq!(Settings::load(&store, nowhere), s);

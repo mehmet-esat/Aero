@@ -128,3 +128,9 @@ YouTube 1080p + kullanıcının altı eklentisi, 2560 piksel genişlik, tek penc
 
 - Bu senaryoda sayfalara kimse dokunmaz, yani en iyi durumdur: duran sayfaların belleği geri verilmiştir, dokununca bir kısmı döner.
 - Yan etkisi: toplam artık 300 MB bütçesini az aşar, bu yüzden sekmeler bütçeden değil çoğunlukla 10 dakikalık süreden uyur. O zamana kadar ayrılan bellekleri durur.
+
+## 0.2.3: hareketler ve kurulum sayfası belleği artırdı mı?
+
+YouTube 1080p + altı eklenti, 0.2.2 ile aynı düzen, tek tur (çalışma kümesi / ayrılan, MB): 9 sn 607 / 988, 16 sn 81 / 990, 33 sn 274 / 898, 40 sn 246 / 856. Kararlı değer 0.2.2 ile aynı (291). Tepe bu turda 100 MB yüksek; sayfanın o anda ne yaptığına bağlı oynadığı için tek turdan sonuç çıkmaz.
+
+Dikkat: altı eklentiden biri ilk açılışta kendi giriş sekmesini öne açıyor. Kapatılmadan ölçülürse video arka planda kalır ve değerler karşılaştırılamaz.

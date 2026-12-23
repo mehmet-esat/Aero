@@ -139,3 +139,24 @@ fn takes_in_another_browsers_history_once() {
     assert_eq!(s.bookmarks().unwrap()[0].title, "Benim adım");
     assert_eq!(s.suggest("sirket", 5).unwrap()[0].visits, 7);
 }
+
+#[test]
+fn reads_the_icons_of_another_browser() {
+    let file = std::env::temp_dir().join(format!("aero-favicons-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch(
+        "CREATE TABLE icon_mapping (id INTEGER PRIMARY KEY, page_url TEXT, icon_id INTEGER);
+         CREATE TABLE favicon_bitmaps (id INTEGER PRIMARY KEY, icon_id INTEGER, image_data BLOB, width INTEGER);
+         INSERT INTO icon_mapping (page_url, icon_id) VALUES ('a/1', 1), ('a/2', 1), ('a/3', 2), ('b/1', 3), ('c/1', 1);
+         INSERT INTO favicon_bitmaps (icon_id, image_data, width) VALUES
+            (1, x'10', 16), (1, x'20', 32), (2, x'30', 64), (3, x'', 16), (1, NULL, 48);",
+    )
+    .unwrap();
+    drop(db);
+    let site = |url: &str| url.split_once('/').map(|(site, _)| site.to_string());
+    let wanted = std::collections::HashSet::from(["a".to_string(), "b".to_string()]);
+    // The icon most pages have, at its largest; b's was never loaded.
+    assert_eq!(aero_store::chromium_icons(&file, &wanted, site).unwrap(), [("a".to_string(), vec![0x20])]);
+    std::fs::remove_file(&file).unwrap();
+}

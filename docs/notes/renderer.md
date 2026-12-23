@@ -14,6 +14,9 @@
 - Yalnızca değişen bölgeler çizilir; üst üste binenler birleştirilir (`window/compositor.rs`).
 - Resimler istenen boyda bir kez ölçeklenip saklanır, aslı bellekten atılır (`raster.rs`).
 - SVG simgeleri için sistem yazı tipleri yüklenmez (`vector.rs`).
+- Ekrana da yalnızca değişen bölgeler kopyalanır (`present_with_damage`). Saniyede bir ve Windows pencerenin bir yerini yeniden isteyince (`EXPOSED`, `frame.rs` içindeki `WM_PAINT`) tamamı gider.
+- 400 bin pikselden büyük boyamalar en çok dört iş parçacığına bölünür (`Canvas::each_row`).
+- `compositor::frame_time`: son karelerin ne kadar sürdüğü; `anim.rs` kareleri buna göre aralar.
 - `Renderer::fade` ve `set_opacity`: sonrasında çizilen her şeyi saydamlaştırır. `aero-app/src/anim.rs` bununla belirme yapar.
 
 ## iced yükseltilince
@@ -26,7 +29,9 @@
 
 Bütün parçalar kendi karesini kendisi ister (`request_redraw_at`), uygulama durumu değişmez. Hareket yokken kare istenmez.
 
-- `button`: durumlar arasında renk geçişi. `appear`: belirme ve küçük kayma. `glide`: sekmelerin yerine kayması. `smooth`: tekerlek adımını harekete çevirme. `Loading`: yükleme çizgisi.
+- `button`: durumlar arasında renk geçişi, istenirse üstüne gelince yükselme (`lift`). `appear`: belirme, küçük kayma, gecikmeyle sıralama (`after`), kapanırken geri gitme (`leaves`) ve menülerde açılma (`unfold`). `glide`: sekmelerin yerine ve genişliğine kayması (yay, `Spring`). `smooth`: tekerlek adımını harekete çevirme. `Steps`: kurulum sayfasının noktaları. `Loading`: yükleme çizgisi.
+- Zamanlama ekranın yenilenmesine bağlıdır (`next_frame`, `DwmGetCompositionTimingInfo`): her ekran karesine bir çizim, eşit aralıkla. Çizim bir ekran karesine sığmıyorsa her ikincisi ya da üçüncüsü kullanılır.
+- Ölçüm (180 Hz ekran, 2560x1395 piksel pencere, kareler arası orta süre / çizim ve kopyalama): önce 11,1 / 2,8 ms, sonra 5,6 / 0,5 ms; web sayfası üstünde menü 5,6 / 1,7 ms. Tam pencere boyunca belirme 11 ms'de bir kare.
 - Menü açılırken `Message::PanelAt` her karede menünün yerini bildirir, sayfanın penceresinde o kadar boşluk açılır (`Aero::shape`). Sayfa bu yüzden artık gizlenmiyor.
 - Sayfalar arası geçiş (`aero-engine/src/runtime.rs`, `apply_visible`): gizlenmiş sayfanın penceresi ilk anda beyazdır. Bu yüzden yeni sayfa 60 ms (sekme kapanıyorsa 130 ms) çizdikten sonra gösterilir, eskisi o zamana kadar yerinde kalır. Seri ekran görüntüsüyle denendi.
 
@@ -36,6 +41,7 @@ Windows'un başlık çubuğu yok, sekmeler en üstte. winit'e göre pencere hâl
 
 - `WM_NCCALCSIZE` üst çerçeveyi kaldırır; büyütülmüş pencere ekranın dışına taştığı kadar içeri alınır.
 - `WM_NCHITTEST` neyin ne olduğunu söyler: üst kenar boyutlandırır, sekmelerin yanındaki boşluk ve logo taşır, büyütme düğmesi `HTMAXBUTTON`'dır. Yerler çizerken kaydedilir (`anim::part`).
+- Küçült, büyüt ve kapat düğmelerine basıldığını iced değil `frame.rs` anlar (`HTMINBUTTON`, `HTMAXBUTTON`, `HTCLOSE`; `WM_NCLBUTTONUP`): iced bir turdaki bütün fare iletilerini son fare yeriyle değerlendirdiği için basış kaybolabiliyordu, açık menü varken de ilk tıklama yalnızca menüyü kapatıyordu.
 - `HTMAXBUTTON` üstündeki fare iletileri pencereye gelmez, elle iletilir.
 - Pencere görünmeden açılır, çerçeve kurulunca gösterilir; yoksa eski başlık bir an görünür. `window::set_mode` ile gösterilmeli: Win32 ile gösterilirse winit pencereyi gizli sanır ve büyütünce saklar.
 - Boş görünen ad kutularının nedeni: iced ipucu penceresine sonsuz kırpma alanı veriyor, ölçekle çarpılınca NaN olup sıfıra dönüyordu (`region.rs`, `end`).

@@ -15,6 +15,7 @@ mod icons;
 mod permissions;
 mod secret;
 mod settings;
+mod setup;
 mod site_icons;
 mod settings_page;
 mod smoke;
@@ -77,11 +78,11 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     };
     if !cli.private {
         extensions::tidy(&profile);
-        update::tidy(&profile);
     }
     let result = app::run(engine.clone(), events, profile, cli.private, cli.open_urls, cli.open);
-    if let Some(installer) = app::INSTALL.get() {
-        update::install(installer);
+    let installer = app::INSTALL.lock().unwrap().take();
+    if let Some(installer) = installer {
+        update::install(&installer);
     } else if app::RESTART.load(std::sync::atomic::Ordering::Relaxed) {
         start_again(cli.profile, cli.test_window);
     }

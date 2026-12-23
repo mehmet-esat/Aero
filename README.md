@@ -2,16 +2,17 @@
 
 A web browser for Windows 11 that aims to use little memory. The engine is Chromium, through CEF. The interface is written in Rust with iced and drawn without a web page of its own. The interface is in Turkish.
 
-**Status:** version 0.2.2.
+**Status:** version 0.2.3.
 
 ## Features
 
 | Area | What is included |
 | --- | --- |
+| First start | A setup page in six short steps: import from another browser, wallpaper and colour, place of the tabs, search and blocking, default browser. Every step can be skipped, no account is needed, and the settings open it again |
 | Memory | Tabs that are not used go to sleep, with a time limit and a memory budget you can set. Every few seconds, processes that hold memory they no longer touch hand it back to Windows |
 | Blocking | Advertisements and trackers, including those on YouTube. Can be turned off per site |
 | Tabs | In place of the title bar or on the left, restored at the next start. A sign shows which tab makes a sound, and a click on it mutes the tab |
-| Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves and are deleted with the history |
+| Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves: from a visit, from the browser you imported from, or by asking a site on the bar for its icon. They are deleted with the history |
 | Translation | In place, with Google and no key, or with Gemini or DeepL and your own key. Google's address for this is not an official service and may stop working |
 | Passwords | Saving, filling in, and a page to view and delete saved ones, through Chromium's password manager |
 | Extensions | Chrome extensions from the Chrome Web Store or from a folder. The package signature is checked and the requested permissions are listed in Turkish before anything is installed |
@@ -20,13 +21,13 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | Profile menu | Passwords, bookmarks, history, clearing data, private window, look and settings in one place. Everything stays on this computer; there is no account |
 | Site data | Cookies and stored data, deleted for one site from the shield menu, or for all with a time range |
 | Screen sharing | A tab, a window or a screen, chosen in Chromium's own dialog |
-| Updates | Looks once a day at [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases) for a new version, and installs it after you agree |
+| Updates | Looks half a minute after the start and every three hours at [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases) for a new version, downloads it, checks its SHA-256 and says so with a bar and a button beside the profile. It is installed when you click; Aero then opens again with your tabs. The download can be made to wait for your click, too |
 | Everyday tools | Bookmarks, history, downloads, find in page, zoom, printing, site permissions, full screen, developer tools |
 | Security | Pages run in Chromium's sandbox. Translation keys are encrypted for your Windows account |
 
 ## Measurements
 
-Measured with version 0.2.2 and the sandbox on. Memory is the sum of the private working sets of all processes, the value Task Manager shows.
+Measured with version 0.2.2 and the sandbox on; the YouTube case was repeated with 0.2.3 and gave 274 MB. Memory is the sum of the private working sets of all processes, the value Task Manager shows.
 
 | Scenario | Result |
 | --- | --- |
@@ -35,7 +36,7 @@ Measured with version 0.2.2 and the sandbox on. Memory is the sum of the private
 | YouTube playing in 1080p in a 2560 pixel wide window, with six extensions, after 33 seconds | 291 MB |
 | Start to a drawn window, files already cached by Windows | 0.3 to 0.5 seconds |
 
-These are the values once pages have settled. While a page loads, and while you scroll or change videos, the total is higher: about 510 MB nine seconds after opening YouTube with six extensions. Memory handed back to Windows is not freed by Chromium: what it has reserved stays reserved, 911 MB in the YouTube case, and Windows compresses it or writes it to disk when other programs need the room. The first start after a reboot has not been measured. The method and all results are in [docs/notes/memory.md](docs/notes/memory.md).
+These are the values once pages have settled. While a page loads, and while you scroll or change videos, the total is higher: about 510 to 610 MB nine seconds after opening YouTube with six extensions. Memory handed back to Windows is not freed by Chromium: what it has reserved stays reserved, 911 MB in the YouTube case, and Windows compresses it or writes it to disk when other programs need the room. The first start after a reboot has not been measured. The method and all results are in [docs/notes/memory.md](docs/notes/memory.md).
 
 ## Known limitations
 

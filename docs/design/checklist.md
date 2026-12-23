@@ -41,7 +41,7 @@ Durumlar: ✓ tasarımla aynı · ≈ bilerek farklı (nedeni yanında) · – y
 
 ## Bilerek yapılmayanlar
 
-- **Animasyon yok.** Kabuk yazılımla çiziliyor; sekme açma/kapama animasyonu her karede pencerenin bir kısmını işlemciyle yeniden çizerdi. Plan "en çok 150 ms" diyordu, sıfır da buna uyuyor. Kısayol karelerinin 3 px yukarı kayması da bu yüzden yok.
+- **Animasyon yok** (0.2.1 ile geçersiz, bkz. `docs/notes/renderer.md`). Kabuk yazılımla çiziliyor; sekme açma/kapama animasyonu her karede pencerenin bir kısmını işlemciyle yeniden çizerdi. Plan "en çok 150 ms" diyordu, sıfır da buna uyuyor. Kısayol karelerinin 3 px yukarı kayması da bu yüzden yok.
 - **Gölge yok.** tiny-skia gölgeyi yenilenen alanın dışına da çiziyor, her tuşta üst üste binip kararıyordu.
 - **Açık tema yok.** Seçilen tasarımın yalnızca koyu hâli var.
 - **Gömülü yazı tipi yok.** Segoe UI Windows'un kendisinde; ek lisans gerekmez.

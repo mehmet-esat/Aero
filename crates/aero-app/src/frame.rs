@@ -1,15 +1,16 @@
 //! The window without Windows' title bar: the tabs are in its place, with the
 //! window's three buttons beside them. Windows still has the frame around it,
 //! and with it the shadow, moving, resizing, snapping and the list of layouts
-//! over the maximize button; it only has to be told what is where.
+//! over the maximize button; it only has to be told what is where. The three
+//! buttons are drawn by the shell and act here.
 
 use iced::Rectangle;
 use std::cell::Cell;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::Graphics::Gdi::{GetUpdateRect, ScreenToClient};
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_LBUTTON};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -20,16 +21,23 @@ pub enum Part {
     Beside,
     /// The logo: moves the window too.
     Logo,
+    Minimize,
     Maximize,
+    Close,
 }
+
+/// How many `Part`s there are.
+const ALL: usize = 5;
 
 thread_local! {
     /// Where the parts were drawn last. Windows asks on the thread that draws.
-    static PARTS: Cell<[Rectangle; 3]> = const { Cell::new([Rectangle { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }; 3]) };
+    static PARTS: Cell<[Rectangle; ALL]> = const { Cell::new([Rectangle { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }; ALL]) };
     /// Something is open that a click anywhere closes, so the shell needs the clicks.
     static COVERED: Cell<bool> = const { Cell::new(false) };
-    /// The mouse is on the maximize button, which for Windows is not in the window.
-    static ON_MAXIMIZE: Cell<bool> = const { Cell::new(false) };
+    /// The mouse is on one of the three buttons, which for Windows are not in the window.
+    static ON_BUTTON: Cell<bool> = const { Cell::new(false) };
+    /// The button that the mouse went down on.
+    static PRESSED: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 pub fn set_part(part: Part, bounds: Rectangle) {
@@ -60,7 +68,7 @@ pub fn is_maximized(hwnd: isize) -> bool {
 
 /// What a point inside the window is to Windows. `edge` is how much of the top
 /// resizes the window, in the same logical pixels as all else.
-fn hit(x: f32, y: f32, width: f32, edge: f32, parts: &[Rectangle; 3], covered: bool) -> u32 {
+fn hit(x: f32, y: f32, width: f32, edge: f32, parts: &[Rectangle; ALL], covered: bool) -> u32 {
     let at = iced::Point::new(x, y);
     if y < edge {
         // Corners reach further along the edge, as everywhere in Windows.
@@ -70,11 +78,28 @@ fn hit(x: f32, y: f32, width: f32, edge: f32, parts: &[Rectangle; 3], covered: b
             _ => HTTOP,
         };
     }
-    let [beside, logo, maximize] = parts;
+    let [beside, logo, minimize, maximize, close] = parts;
     match () {
+        _ if minimize.contains(at) => HTMINBUTTON,
         _ if maximize.contains(at) => HTMAXBUTTON,
+        _ if close.contains(at) => HTCLOSE,
         _ if !covered && (beside.contains(at) || logo.contains(at)) => HTCAPTION,
         _ => HTCLIENT,
+    }
+}
+
+/// The three buttons act here and not in the shell: whatever is open or busy
+/// there, they work, as they do in every other window.
+fn press(h: HWND, button: u32) {
+    // SAFETY: messages to our own window, the ones Windows' own buttons send.
+    unsafe {
+        let (msg, w) = match button {
+            HTMINBUTTON => (WM_SYSCOMMAND, SC_MINIMIZE),
+            HTMAXBUTTON if IsZoomed(h) != 0 => (WM_SYSCOMMAND, SC_RESTORE),
+            HTMAXBUTTON => (WM_SYSCOMMAND, SC_MAXIMIZE),
+            _ => (WM_CLOSE, 0),
+        };
+        PostMessageW(h, msg, w as WPARAM, 0);
     }
 }
 
@@ -103,6 +128,7 @@ unsafe extern "system" fn frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
             ScreenToClient(h, &mut p);
             p
         };
+        let button = Some(w as u32).filter(|b| [HTMINBUTTON, HTMAXBUTTON, HTCLOSE].contains(b));
         match msg {
             WM_NCCALCSIZE if w != 0 => {
                 let area = l as *mut RECT;
@@ -114,6 +140,13 @@ unsafe extern "system" fn frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
                     (*area).top = top + if IsZoomed(h) != 0 { beyond } else { 0 };
                 }
                 result
+            }
+            WM_PAINT => {
+                // Without an area it is only the shell that wants another frame.
+                if GetUpdateRect(h, std::ptr::null_mut(), 0) != 0 {
+                    iced_tiny_skia::window::compositor::EXPOSED.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                pass(msg, w, l)
             }
             WM_NCHITTEST => {
                 let known = pass(msg, w, l);
@@ -127,10 +160,13 @@ unsafe extern "system" fn frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
                 let (x, y, width) = (p.x as f32 / scale, p.y as f32 / scale, inside.right as f32 / scale);
                 hit(x, y, width, edge, &PARTS.get(), COVERED.get()) as LRESULT
             }
-            // The list of layouts needs the button to be Windows' own; the shell
-            // hears of the mouse on it all the same.
-            WM_NCMOUSEMOVE if w == HTMAXBUTTON as usize => {
-                ON_MAXIMIZE.set(true);
+            // The shell draws the buttons, so it still hears of the mouse on them.
+            WM_NCMOUSEMOVE if button.is_some() => {
+                ON_BUTTON.set(true);
+                // Let go somewhere else in the meantime.
+                if GetKeyState(VK_LBUTTON as i32) >= 0 {
+                    PRESSED.set(None);
+                }
                 pass(WM_MOUSEMOVE, 0, pack(to_client(l)));
                 let mut until = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -139,19 +175,24 @@ unsafe extern "system" fn frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
                     dwHoverTime: 0,
                 };
                 TrackMouseEvent(&mut until);
-                pass(msg, w, l)
+                // Windows shows its list of layouts over the maximize button.
+                if button == Some(HTMAXBUTTON) { pass(msg, w, l) } else { 0 }
             }
-            WM_NCMOUSEMOVE | WM_NCMOUSELEAVE if ON_MAXIMIZE.replace(false) => {
+            WM_NCMOUSEMOVE | WM_NCMOUSELEAVE if ON_BUTTON.replace(false) => {
                 pass(WM_MOUSELEAVE, 0, 0);
                 pass(msg, w, l)
             }
-            WM_MOUSELEAVE if ON_MAXIMIZE.get() => 0,
-            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if w == HTMAXBUTTON as usize => {
-                pass(WM_LBUTTONDOWN, 1, pack(to_client(l)));
+            WM_MOUSELEAVE if ON_BUTTON.get() => 0,
+            // Passed on, Windows would wait here for the mouse to come up and draw
+            // the buttons of old.
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if button.is_some() => {
+                PRESSED.set(button);
                 0
             }
-            WM_NCLBUTTONUP if w == HTMAXBUTTON as usize => {
-                pass(WM_LBUTTONUP, 0, pack(to_client(l)));
+            WM_NCLBUTTONUP if button.is_some() => {
+                if PRESSED.take() == button {
+                    press(h, w as u32);
+                }
                 0
             }
             // Maximized, the tabs begin a little below the edge of the screen;
@@ -178,11 +219,12 @@ mod tests {
     #[test]
     fn the_top_of_the_window_acts_like_a_title_bar() {
         let part = |x, width| Rectangle { x, y: 0.0, width, height: 46.0 };
-        let parts = [part(400.0, 300.0), part(0.0, 40.0), part(850.0, 46.0)];
+        let parts = [part(400.0, 300.0), part(0.0, 40.0), part(804.0, 46.0), part(850.0, 46.0), part(896.0, 46.0)];
         let hit = |x, y, edge, covered| super::hit(x, y, 1000.0, edge, &parts, covered);
         assert_eq!((hit(500.0, 20.0, 5.0, false), hit(20.0, 20.0, 5.0, false)), (HTCAPTION, HTCAPTION));
         assert_eq!((hit(200.0, 20.0, 5.0, false), hit(500.0, 60.0, 5.0, false)), (HTCLIENT, HTCLIENT), "a tab, the toolbar");
-        assert_eq!(hit(860.0, 20.0, 5.0, true), HTMAXBUTTON);
+        // Also while a menu is open.
+        assert_eq!([810.0, 860.0, 900.0].map(|x| hit(x, 20.0, 5.0, true)), [HTMINBUTTON, HTMAXBUTTON, HTCLOSE]);
         assert_eq!(hit(500.0, 20.0, 5.0, true), HTCLIENT, "the click closes what is open");
         assert_eq!((hit(500.0, 2.0, 5.0, false), hit(3.0, 2.0, 5.0, false), hit(998.0, 2.0, 5.0, false)), (HTTOP, HTTOPLEFT, HTTOPRIGHT));
         assert_eq!(hit(500.0, 0.0, 0.0, false), HTCAPTION, "maximized: no edge to pull");

@@ -22,7 +22,9 @@ Chromium'un güvenlik yamaları yalnızca CEF yükseltilince gelir. Bu yüzden a
 6. `.\scripts\measure.ps1 -ProfileDir <boş klasör>` → `memory.md`'ye yaz; hedef 5 site ≤ 300 MB. `.\scripts\startup.ps1` açılış süresini ölçer (hedef < 1 sn).
 7. Elle bak: YouTube, tam ekran, indirme, kamera izni, Google girişi, sekme uyutma.
 8. `.\scripts\package.ps1`, commit, `git tag v<sürüm>`.
-9. `docs\releases\<sürüm>.md` yaz (İngilizce, herkese açık), sonra `.\scripts\publish.ps1 -Notes docs\releases\<sürüm>.md`. Betik kurucuyu 45 MB'lık parçalarla herkese açık `Aero-Releases` reposunun `upload/v<sürüm>` dalına gönderir (git 100 MB'tan büyük dosya almıyor); oradaki iş akışı birleştirir, SHA-256'yı denetler, sürümü yayımlar ve dalı siler. Kurulu Aero'lar günde bir `latest.json`'a bakar. Repodaki dosyaların aslı `releases\` klasöründe.
+9. `docs\releases\<sürüm>.md` yaz (İngilizce, herkese açık), sonra `.\scripts\publish.ps1 -Notes docs\releases\<sürüm>.md`. Betik kurucuyu 45 MB'lık parçalarla herkese açık `Aero-Releases` reposunun `upload/v<sürüm>` dalına gönderir (git 100 MB'tan büyük dosya almıyor); oradaki iş akışı birleştirir, SHA-256'yı denetler, sürümü yayımlar ve dalı siler. Kurulu Aero'lar açılıştan yarım dakika sonra ve üç saatte bir `latest.json`'a bakar, yeni sürümü indirip haber verir; kurmak kullanıcının tıklamasıyla olur (kapanırken kendiliğinden kurmak, hemen yeniden açılan Aero ile dosyaları değiştiren kurucuyu çakıştırırdı).
+
+    Güncelleme ekranlarını denemek: `build.ps1 -Dev` ile derle, `AERO_RELEASES` değişkenine yerel bir sunucunun adresini ver (`latest.json` ve küçük bir `.exe` yeter); yalnızca geliştirme derlemesi bu değişkene bakar. Repodaki dosyaların aslı `releases\` klasöründe.
 10. Yayımlanan dosyada Windows hesap adı geçmemeli: `build.ps1` yolları gizler, `publish.ps1` denetler ve bulursa durur.
 
 Kullanıcı bilgisayarı kullanırken: ölçüm betiklerine `-ExtraArgs '--test-window','x,y'` ver; pencere orada açılır ve odağı almaz.

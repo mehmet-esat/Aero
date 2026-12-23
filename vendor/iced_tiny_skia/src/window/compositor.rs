@@ -8,6 +8,20 @@ use crate::{Layer, Renderer, Settings};
 
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+/// Aero: set when Windows asks for parts of the window to be painted again; the
+/// next frame then goes to the screen as a whole.
+pub static EXPOSED: AtomicBool = AtomicBool::new(true);
+
+/// Aero: how long the slowest of the last frames took, in microseconds.
+static FRAME_TIME: AtomicU32 = AtomicU32::new(0);
+
+/// Aero: how long a frame takes at the moment, from drawing to the screen.
+pub fn frame_time() -> Duration {
+    Duration::from_micros(FRAME_TIME.load(Relaxed).into())
+}
 
 pub struct Compositor {
     context: softbuffer::Context<Box<dyn compositor::Display>>,
@@ -22,6 +36,8 @@ pub struct Surface {
     layer_stack: VecDeque<Vec<Layer>>,
     background_color: Color,
     max_age: u8,
+    /// When all of the buffer went to the screen last.
+    whole: Option<Instant>,
 }
 
 impl crate::graphics::Compositor for Compositor {
@@ -72,6 +88,7 @@ impl crate::graphics::Compositor for Compositor {
             layer_stack: VecDeque::new(),
             background_color: Color::BLACK,
             max_age: 0,
+            whole: None,
         };
 
         if width > 0 && height > 0 {
@@ -96,6 +113,7 @@ impl crate::graphics::Compositor for Compositor {
             .expect("Resize surface");
 
         surface.layer_stack.clear();
+        surface.whole = None;
     }
 
     fn information(&self) -> Information {
@@ -150,6 +168,7 @@ pub fn present(
     background_color: Color,
     on_pre_present: impl FnOnce(),
 ) -> Result<(), compositor::SurfaceError> {
+    let start = Instant::now();
     let physical_size = viewport.physical_size();
 
     let mut buffer = surface
@@ -183,6 +202,7 @@ pub fn present(
         })
         .unwrap_or_else(|| vec![Rectangle::with_size(viewport.logical_size())]);
 
+    let mut changed = Vec::new();
     if damage.is_empty() {
         if let Some(last_layers) = last_layers {
             surface.layer_stack.push_front(last_layers.clone());
@@ -202,12 +222,36 @@ pub fn present(
             height: physical_size.height as i32,
         };
         let damage = regions(&damage, viewport.scale_factor());
+        let all = canvas.all();
+        changed = damage.iter().filter_map(|d| d.and(all)).collect();
 
         renderer.draw(&mut canvas, viewport, &damage, background_color);
     }
 
     on_pre_present();
-    buffer.present().map_err(|_| compositor::SurfaceError::Lost)
+    // Copying all of a large window takes longer than drawing a button, so only
+    // what changed goes to the screen. All of it does once a second, should
+    // Windows have lost something without a word.
+    let old = surface.whole.is_none_or(|t| t.elapsed() > Duration::from_secs(1));
+    let shown = if EXPOSED.swap(false, Relaxed) || old {
+        surface.whole = Some(start);
+        buffer.present()
+    } else {
+        let rects: Vec<_> = changed.iter().filter_map(rect).collect();
+        buffer.present_with_damage(&rects)
+    };
+    let took = start.elapsed().as_micros() as u32;
+    FRAME_TIME.store(took.max(FRAME_TIME.load(Relaxed) / 8 * 7), Relaxed);
+    shown.map_err(|_| compositor::SurfaceError::Lost)
+}
+
+fn rect(r: &Region) -> Option<softbuffer::Rect> {
+    Some(softbuffer::Rect {
+        x: r.x0 as u32,
+        y: r.y0 as u32,
+        width: NonZeroU32::new((r.x1 - r.x0) as u32)?,
+        height: NonZeroU32::new((r.y1 - r.y0) as u32)?,
+    })
 }
 
 /// Whole pixels to draw again. Every region costs a walk through all layers, so

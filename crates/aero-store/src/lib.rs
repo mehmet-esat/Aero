@@ -1,6 +1,7 @@
 //! The profile database: history, bookmarks, the open tabs and settings.
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub type Result<T> = rusqlite::Result<T>;
@@ -50,6 +51,38 @@ pub fn chromium_history(file: &Path) -> Result<Vec<Visit>> {
         Ok(Visit { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)?, last_unix: r.get::<_, i64>(3)? / 1_000_000 - EPOCH })
     })?
     .collect()
+}
+
+/// The icons in the favicon file of a browser built on Chromium, as that browser
+/// kept them, one for each of `sites`. `site_of` tells an address's site.
+pub fn chromium_icons(
+    file: &Path,
+    sites: &HashSet<String>,
+    site_of: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<(String, Vec<u8>)>> {
+    let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    // Some pages of a site have an icon of their own; most show the site's.
+    let mut pages: HashMap<String, HashMap<i64, u32>> = HashMap::new();
+    let mut all = db.prepare("SELECT page_url, icon_id FROM icon_mapping")?;
+    let mut rows = all.query([])?;
+    while let Some(r) = rows.next()? {
+        if let Some(site) = site_of(r.get_ref(0)?.as_str().unwrap_or_default()).filter(|s| sites.contains(s)) {
+            *pages.entry(site).or_default().entry(r.get(1)?).or_default() += 1;
+        }
+    }
+    // The largest that is no larger than it needs to be.
+    let mut largest = db.prepare(
+        "SELECT image_data FROM favicon_bitmaps WHERE icon_id = ?1 AND length(image_data) > 0
+         ORDER BY min(width, 64) DESC, width LIMIT 1",
+    )?;
+    let mut found = Vec::new();
+    for (site, icons) in pages {
+        let Some((icon, _)) = icons.into_iter().max_by_key(|(id, n)| (*n, *id)) else { continue };
+        if let Some(data) = largest.query_row([icon], |r| r.get(0)).optional()? {
+            found.push((site, data));
+        }
+    }
+    Ok(found)
 }
 
 pub struct Store {

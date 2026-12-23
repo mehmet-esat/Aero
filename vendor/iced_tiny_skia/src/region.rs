@@ -77,10 +77,44 @@ impl Canvas<'_> {
         Region { x0: 0, y0: 0, x1: self.width, y1: self.height }
     }
 
-    fn row(&mut self, y: i32, x0: i32, x1: i32) -> &mut [u32] {
-        let start = (y * self.width) as usize;
-        &mut self.pixels[start + x0 as usize..start + x1 as usize]
+    /// Does the same work on each row of a region that lies inside. A large one
+    /// is shared among threads: a picture as large as the window that fades in
+    /// is painted anew for every frame.
+    fn each_row(&mut self, at: Region, work: impl Fn(i32, &mut [u32]) + Sync) {
+        let width = self.width as usize;
+        let rows =
+            &mut self.pixels[at.y0 as usize * width..at.y1 as usize * width];
+        let band = |first: i32, rows: &mut [u32]| {
+            for (y, row) in (first..).zip(rows.chunks_exact_mut(width)) {
+                work(y, &mut row[at.x0 as usize..at.x1 as usize]);
+            }
+        };
+        if at.area() < LARGE {
+            return band(at.y0, rows);
+        }
+        let high = ((at.y1 - at.y0) as usize).div_ceil(threads());
+        std::thread::scope(|all| {
+            let mut bands = (at.y0..).step_by(high).zip(rows.chunks_mut(high * width));
+            let own = bands.next();
+            for (first, rows) in bands {
+                let _ = all.spawn(move || band(first, rows));
+            }
+            if let Some((first, rows)) = own {
+                band(first, rows);
+            }
+        });
     }
+}
+
+/// From so many pixels on, threads are worth starting.
+const LARGE: i64 = 400_000;
+
+/// A page or a game beside us needs the processor, too.
+fn threads() -> usize {
+    static ALL: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+        std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 4))
+    });
+    *ALL
 }
 
 /// All four bytes times `a` / 255.
@@ -111,9 +145,7 @@ fn paint_span(row: &mut [u32], c: u32) {
 /// Replaces what is there.
 pub fn clear(to: &mut Canvas<'_>, at: Region, c: u32) {
     if let Some(at) = at.and(to.all()) {
-        for y in at.y0..at.y1 {
-            to.row(y, at.x0, at.x1).fill(c);
-        }
+        to.each_row(at, |_, row| row.fill(c));
     }
 }
 
@@ -133,11 +165,10 @@ pub fn blit(
         return;
     };
     let a = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
-    for row in at.y0..at.y1 {
+    to.each_row(at, |row, to| {
         let start = (row - y) as usize * w as usize;
         let from = &from
             [start + (at.x0 - x) as usize..start + (at.x1 - x) as usize];
-        let to = to.row(row, at.x0, at.x1);
         if a == 255 && opaque {
             to.copy_from_slice(from);
         } else if a == 255 {
@@ -152,7 +183,7 @@ pub fn blit(
                 *d = over(*d, scale(*s, a));
             }
         }
-    }
+    });
 }
 
 pub enum Fill {
@@ -234,7 +265,7 @@ pub fn shape(
         }
     };
 
-    for y in at.y0..at.y1 {
+    to.each_row(at, |y, row| {
         let py = y as f32 + 0.5;
         // How far from each side the row is not yet the same everywhere.
         let (up, down) = (py - b.y, bottom - py);
@@ -251,7 +282,6 @@ pub fn shape(
         let x0 = ((b.x + side(tl, bl)).ceil() as i32).clamp(at.x0, at.x1);
         let x1 = ((right - side(tr, br)).floor() as i32).clamp(x0, at.x1);
 
-        let row = to.row(y, at.x0, at.x1);
         let (left, rest) = row.split_at_mut((x0 - at.x0) as usize);
         let (middle, end) = rest.split_at_mut((x1 - x0) as usize);
         for (row, from) in [(left, at.x0), (end, x1)] {
@@ -275,7 +305,7 @@ pub fn shape(
                 }
             }
         }
-    }
+    });
 }
 
 #[cfg(test)]
@@ -321,6 +351,27 @@ mod tests {
                 assert_eq!(part[i], if inside { whole[i] } else { 0xFF00_0000 }, "{x},{y}");
             }
         }
+    }
+
+    #[test]
+    fn threads_draw_what_one_would() {
+        let (w, h) = (900u32, 700u32);
+        assert!(i64::from(w * h) > LARGE);
+        let picture: Vec<u32> = (0..w * h).map(|i| 0xFF00_0000 | i.wrapping_mul(2_654_435_761) >> 8).collect();
+        let all = Region { x0: 0, y0: 0, x1: w as i32, y1: h as i32 };
+        let paint = |clips: &[Region]| {
+            let mut pixels = vec![0xFF20_4060; (w * h) as usize];
+            let mut to = Canvas { pixels: &mut pixels, width: w as i32, height: h as i32 };
+            for &clip in clips {
+                blit(&mut to, clip, &picture, (w, h), (0, 0), 0.4, true);
+                let bounds = Rectangle { x: 5.0, y: 5.0, width: 880.0, height: 680.0 };
+                let line = Fill::Line { colors: vec![0x8080_0000, 0x8000_0080], dx: 0.001, dy: 0.0, start: 0.0 };
+                shape(&mut to, clip, &Shape { bounds, radii: [20.0; 4] }, &line, Some((2.0, RED)));
+            }
+            pixels
+        };
+        let strips: Vec<Region> = (0..h as i32).step_by(100).map(|y| Region { y0: y, y1: y + 100, ..all }).collect();
+        assert!(paint(&[all]) == paint(&strips));
     }
 
     #[test]

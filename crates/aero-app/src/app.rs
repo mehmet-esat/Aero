@@ -50,9 +50,11 @@ const MAX_HISTORY: usize = 100;
 const ADBLOCK_OFF: &str = "adblock.disabled.";
 const ZOOM: &str = "zoom.";
 /// Settings key prefix; the rest is the service, the value its locked key.
-/// When a newer Aero was last looked for, in days since 1970.
-const UPDATE_LOOKED: &str = "update.looked";
 const TRANSLATE_KEY: &str = "translate.key.";
+/// The version that ran last.
+const VERSION_SEEN: &str = "version.seen";
+/// There while the first setup has not been gone through.
+const SETUP: &str = "setup.due";
 
 /// Per-tab UI state that the tab list itself does not hold.
 #[derive(Default, Clone)]
@@ -115,6 +117,17 @@ pub enum Panel {
     AddExtension,
     /// Closing would cut off downloads.
     Quit,
+    /// A new version of Aero.
+    Update,
+}
+
+/// What the bar about Aero itself says.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum News {
+    /// A new version was found, see `Aero::update`.
+    Update,
+    /// This is the first start of this version.
+    Updated,
 }
 
 /// The popup of an extension, open below the toolbar.
@@ -159,11 +172,19 @@ pub struct Aero {
     pub home: Home,
     /// Sites whose icon was saved in this run.
     icons_saved: HashSet<String>,
+    /// Sites that were asked for their icon in this run.
+    icons_asked: HashSet<String>,
     pub own_picture: Option<Picture>,
     pub picture_error: Option<String>,
     /// The address being typed for a new site on the new-tab page.
     pub site_input: String,
     pub panel: Option<Panel>,
+    /// The panel that was closed and is folding up.
+    pub leaving: Option<Panel>,
+    /// The picture on the new-tab page before the one that is fading in.
+    pub backdrop_before: Option<Backdrop>,
+    /// The step of the first setup, over the whole window.
+    pub setup: Option<usize>,
     /// How much of the panel there is so far: the page leaves a gap for it.
     panel_rect: Option<(Panel, (f32, f32, f32, f32))>,
     /// Where the tabs are in the strip, and on their way to.
@@ -172,6 +193,10 @@ pub struct Aero {
     /// Other browsers to take bookmarks and history from.
     pub others: Vec<import::Source>,
     pub update: UpdateState,
+    update_looked: Option<Instant>,
+    /// The user asked for the update that is being downloaded.
+    update_asked: bool,
+    pub news: Option<News>,
     /// How the last import went.
     pub imported: Option<Result<String, String>>,
     /// Unpacked and waiting for the user's yes.
@@ -267,6 +292,17 @@ pub enum Message {
     TogglePanel(Panel),
     ClosePanel,
     PanelAt(iced::Rectangle),
+    /// A closed panel has folded up.
+    PanelGone,
+    /// The picture on the new-tab page has faded in.
+    BackdropShown,
+    /// Goes to a step of the first setup.
+    SetupStep(usize),
+    SetupNext,
+    SetupDone,
+    OpenSetup,
+    /// Sites have given their icons.
+    IconsFetched,
     Mute(TabId, bool),
     ClearSite(String),
     SetLayout(TabLayout),
@@ -306,7 +342,7 @@ pub enum Message {
     DropBookmark(i64),
     OpenInTab(String),
     /// One of Chromium's own pages, in a tab in front.
-    OpenOwn(&'static str),
+    OpenOwn(String),
     Minimize,
     Maximize,
     CancelDownload(u32),
@@ -337,9 +373,11 @@ pub enum Message {
     ExtensionUpdates(Vec<Extension>),
     Restart,
     Import(import::Source),
+    SetAutoUpdate(bool),
+    CloseNews,
     LookForUpdate,
     UpdateLooked(Result<Option<Update>, String>),
-    /// Downloads the update that was found, installs it and starts Aero again.
+    /// Installs the update that was found, once it is downloaded, and starts Aero again.
     InstallUpdate,
     UpdateLoaded(Result<PathBuf, String>),
     Imported(String, Option<Result<Arc<import::Found>, String>>),
@@ -353,7 +391,7 @@ pub enum Message {
 pub static RESTART: AtomicBool = AtomicBool::new(false);
 
 /// The installer to start once Aero has closed.
-pub static INSTALL: OnceLock<PathBuf> = OnceLock::new();
+pub static INSTALL: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn look_for_update() -> Task<Message> {
     in_background(update::look).map(|r| Message::UpdateLooked(r.unwrap_or(Ok(None))))
@@ -413,6 +451,7 @@ impl Aero {
         open_urls: Vec<String>,
         open: Vec<String>,
     ) -> (Self, Task<Message>) {
+        let first = !profile.join("aero.db").exists();
         let store = Store::open(&profile.join("aero.db")).or_else(|e| {
             eprintln!("aero.db: {e}; this run keeps no history");
             Store::open_in_memory()
@@ -422,6 +461,9 @@ impl Aero {
         if private {
             let copy = store.private_copy(permissions::PREFIX).expect("SQLite works in memory");
             shared = Some(std::mem::replace(&mut store, copy));
+        }
+        if first && !private {
+            let _ = store.set_setting(SETUP, "1");
         }
         let settings = Settings::load(&store, &profile);
         let off = store.settings_with_prefix(ADBLOCK_OFF).unwrap_or_default();
@@ -454,6 +496,12 @@ impl Aero {
         if tabs.active().is_none() {
             tabs.open(None, true);
         }
+        // Not over something the user or a test wanted to see.
+        let empty = open_urls.is_empty() && open.is_empty();
+        let setup = (empty && !private && store.get_setting(SETUP).ok().flatten().is_some()).then_some(0);
+        let version = env!("CARGO_PKG_VERSION");
+        let updated = !first && !private && store.get_setting(VERSION_SEEN).ok().flatten().is_some_and(|v| v != version);
+        let _ = store.set_setting(VERSION_SEEN, version);
         let views = tabs.iter().map(|t| (t.id, TabView::opened())).collect();
         let own_picture = wallpaper::load(&profile);
         let mut me = Aero {
@@ -475,16 +523,23 @@ impl Aero {
             newtab_query: String::new(),
             home: Home::default(),
             icons_saved: HashSet::new(),
+            icons_asked: HashSet::new(),
             own_picture,
             picture_error: None,
             site_input: String::new(),
             panel: None,
+            leaving: None,
+            backdrop_before: None,
+            setup,
             panel_rect: None,
             tracks: anim::Tracks::default(),
             extensions: Extensions::load(if private { Path::new("") } else { &profile }),
             others: if private { Vec::new() } else { import::sources() },
             imported: None,
             update: UpdateState::default(),
+            update_looked: None,
+            update_asked: false,
+            news: updated.then_some(News::Updated),
             offered: None,
             fetching: false,
             popup: None,
@@ -527,7 +582,8 @@ impl Aero {
         me.load_home();
         let open = window::oldest().and_then(|id| Task::done(Message::WindowOpened(id)));
         let updates = me.update_extensions();
-        (me, Task::batch([open, updates]))
+        let icons = me.fetch_icons();
+        (me, Task::batch([open, updates, icons]))
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -536,6 +592,13 @@ impl Aero {
             iced::time::every(Duration::from_secs(10)).map(|_| Message::Tick),
             iced::time::every(Duration::from_secs(30)).map(|_| Message::SleepTick),
             window::close_requests().map(|_| Message::CloseRequested),
+            if self.setup.is_none() { Subscription::none() } else {
+                event::listen_with(|e, status, _| {
+                    let enter = keyboard::Key::Named(keyboard::key::Named::Enter);
+                    let pressed = matches!(&e, iced::Event::Keyboard(keyboard::Event::KeyPressed { key, repeat: false, .. }) if *key == enter);
+                    (pressed && status == event::Status::Ignored).then_some(Message::SetupNext)
+                })
+            },
             event::listen_with(|e, _, _| match e {
                 iced::Event::Window(window::Event::Resized(s)) => Some(Message::Resized(s)),
                 iced::Event::Window(window::Event::Rescaled(f)) => Some(Message::Scale(f)),
@@ -593,7 +656,8 @@ impl Aero {
             return (0.0, 0.0, self.size.width, self.size.height);
         }
         let (left, top) = self.page_origin();
-        let bars = self.notice.is_some() as u32
+        let bars = self.news.is_some() as u32
+            + self.notice.is_some() as u32
             + (self.store_offer().is_some() || self.shows_restart()) as u32
             + self.find.is_some() as u32
             + self.permissions.current(self.active_id()).is_some() as u32;
@@ -614,6 +678,7 @@ impl Aero {
         let active = self.active_id();
         for id in &self.created {
             let show = Some(*id) == active
+                && self.setup.is_none()
                 && self.views.get(id).is_some_and(|v| v.error.is_none());
             if show {
                 self.engine.set_bounds(*id, rect);
@@ -656,6 +721,13 @@ impl Aero {
         !self.extensions.list.is_empty()
     }
 
+    /// Closes the panel; it folds up while everything else goes on.
+    fn drop_panel(&mut self) {
+        if let Some(p) = self.panel.take() {
+            self.leaving = Some(p);
+        }
+    }
+
     fn close_popup(&mut self) {
         if let Some(p) = self.popup.take() {
             self.engine.close_tab(p.tab);
@@ -666,7 +738,7 @@ impl Aero {
     fn open_popup(&mut self, page: &str) {
         let Some(hwnd) = self.hwnd else { return };
         let url = self.tabs.active().map(|t| t.url.clone()).unwrap_or_default();
-        self.panel = None;
+        self.drop_panel();
         self.close_popup();
         self.popups += 1;
         self.popup = Some(Popup { tab: TabId(self.popups), size: theme::POPUP_START });
@@ -716,15 +788,58 @@ impl Aero {
             .map(|new| Message::ExtensionUpdates(new.unwrap_or_default()))
     }
 
-    /// Looks for a newer Aero once a day.
+    /// Looks for a newer Aero soon after the start and then every few hours.
     fn update_due(&mut self) -> Task<Message> {
-        let today = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400).to_string();
-        let looked = self.store.get_setting(UPDATE_LOOKED).ok().flatten();
-        if self.private || self.update != UpdateState::Unknown || looked.as_ref() == Some(&today) || !update::possible() {
+        let busy = matches!(self.update, UpdateState::Looking | UpdateState::Loading(_) | UpdateState::Ready(..));
+        let soon = self.update_looked.is_some_and(|at| at.elapsed() < update::EVERY);
+        if self.private || busy || soon || !update::possible() {
             return Task::none();
         }
-        let _ = self.store.set_setting(UPDATE_LOOKED, &today);
+        self.update_looked = Some(Instant::now());
         look_for_update()
+    }
+
+    fn load_update(&mut self, u: Update) -> Task<Message> {
+        let profile = self.profile.clone();
+        self.update = UpdateState::Loading(u.clone());
+        in_background(move || update::download(&u, &profile))
+            .map(|r| Message::UpdateLoaded(r.unwrap_or_else(|| Err("Güncelleme indirilemedi.".into()))))
+    }
+
+    /// Shows the bar about Aero itself.
+    fn tell(&mut self, news: Option<News>) {
+        self.news = news;
+        self.sync_views();
+    }
+
+    /// Asks the sites on the new-tab page that have no icon yet for theirs.
+    fn fetch_icons(&mut self) -> Task<Message> {
+        if self.private || !self.settings.home_sites || self.setup.is_some() {
+            return Task::none();
+        }
+        let missing = self.home.sites.iter().filter(|s| crate::icons::site_mark(&s.url).is_none() && site_icons::is_public(&s.url));
+        let missing = missing.filter_map(|s| Some((site_of(&s.url)?, s.url.clone())));
+        let missing: Vec<_> =
+            missing.filter(|(site, _)| !self.home.icons.contains_key(site) && self.icons_asked.insert(site.clone())).collect();
+        if missing.is_empty() {
+            return Task::none();
+        }
+        let profile = self.profile.clone();
+        in_background(move || {
+            std::thread::scope(|all| {
+                for (site, url) in &missing {
+                    let profile = &profile;
+                    all.spawn(move || {
+                        if let Some(icon) = site_icons::fetch(url)
+                            && let Err(e) = site_icons::save(profile, site, &icon)
+                        {
+                            eprintln!("site icons: {e}");
+                        }
+                    });
+                }
+            });
+        })
+        .map(|_| Message::IconsFetched)
     }
 
     /// After a change to the list of extensions.
@@ -743,8 +858,9 @@ impl Aero {
         let x = left + theme::ADDR_LEFT;
         let avatar = if self.is_narrow() { 0.0 } else { theme::AVATAR_W };
         let puzzle = if self.shows_puzzle() { theme::PUZZLE_W } else { 0.0 };
+        let update = if self.update.new_version().is_some() { theme::UPDATE_W } else { 0.0 };
         let caption = if self.settings.tab_layout == TabLayout::Left { theme::NAV_CAPTION_W } else { 0.0 };
-        let w = self.size.width - x - theme::ADDR_RIGHT - avatar - puzzle - caption;
+        let w = self.size.width - x - theme::ADDR_RIGHT - avatar - puzzle - update - caption;
         let h = self.suggestions.len() as f32 * theme::SUGGEST_ROW_H + 2.0 * theme::SUGGEST_PAD;
         Some((x, self.page_origin().1 + 1.0, w, h))
     }
@@ -759,14 +875,19 @@ impl Aero {
     fn shape(&self, page: PhysRect) -> ViewShape {
         let px = |v: f32| (v * self.scale).round() as i32;
         let full = self.fullscreen.is_some();
+        // Not the place of the panel before.
+        let panel = |p: &Option<Panel>| {
+            let at = self.panel_rect.as_ref().filter(|(of, _)| p.as_ref() == Some(of));
+            at.map(|(_, r)| *r).filter(|(_, _, _, h)| *h > 0.0)
+        };
         let (over, over_radius) = if full {
             (self.hint_rect(), theme::HINT_RADIUS)
         } else if self.panel.is_some() {
-            // Not the place of the panel before.
-            let at = self.panel_rect.as_ref().filter(|(p, _)| self.panel.as_ref() == Some(p));
-            (at.map(|(_, r)| *r), theme::PANEL_RADIUS)
+            (panel(&self.panel), theme::PANEL_RADIUS)
         } else if self.popup.is_some() {
             (self.popup_rect(), theme::POPUP_RADIUS)
+        } else if self.suggestions.is_empty() {
+            (panel(&self.leaving), theme::PANEL_RADIUS)
         } else {
             (self.suggestions_rect(), theme::SUGGEST_RADIUS)
         };
@@ -840,7 +961,7 @@ impl Aero {
         v.loading = true;
         self.address = url.clone();
         self.editing = false;
-        self.panel = None;
+        self.drop_panel();
         self.suggestion = None;
         self.suggestions.clear();
         self.session_dirty = true;
@@ -887,7 +1008,7 @@ impl Aero {
         self.clear_asked = false;
         self.address = tab.url.clone();
         self.editing = false;
-        self.panel = None;
+        self.drop_panel();
         self.close_popup();
         self.suggestion = None;
         self.suggestions.clear();
@@ -908,12 +1029,16 @@ impl Aero {
             self.newtab_query.clear();
             self.load_home();
         }
-        if tab.state == TabState::NewTab { window.chain(operation::focus(NEWTAB_SEARCH_ID)) } else { window }
+        if tab.state != TabState::NewTab {
+            return window;
+        }
+        let icons = self.fetch_icons();
+        Task::batch([window.chain(operation::focus(NEWTAB_SEARCH_ID)), icons])
     }
 
     fn open_find(&mut self) -> Task<Message> {
         let Some(id) = self.active_page() else { return Task::none() };
-        self.panel = None;
+        self.drop_panel();
         if self.find.is_none() {
             let text = self.find_text.clone();
             if !text.is_empty() {
@@ -1024,7 +1149,7 @@ impl Aero {
     fn enter_fullscreen(&mut self, tab: TabId) -> Task<Message> {
         let Some(id) = self.window else { return Task::none() };
         self.close_find(tab);
-        self.panel = None;
+        self.drop_panel();
         self.fullscreen = Some(tab);
         self.fullscreen_hint = true;
         self.before_fullscreen = self.hwnd.and_then(normal_rect);
@@ -1038,6 +1163,7 @@ impl Aero {
         if self.closing {
             return Task::none();
         }
+        self.end_setup();
         // `--profile <dir>`: Chromium separates the folder from its switch.
         let open: Vec<String> = args.into_iter().filter(|a| Path::new(a) != self.profile).collect();
         let mut tasks = vec![self.leave_fullscreen()];
@@ -1069,7 +1195,7 @@ impl Aero {
     }
 
     fn translate(&mut self) -> Task<Message> {
-        self.panel = None;
+        self.drop_panel();
         let Some(id) = self.active_page() else {
             self.sync_views();
             return Task::none();
@@ -1115,6 +1241,13 @@ impl Aero {
         let sites = home::sites(&pins, &hidden.into_iter().map(|(site, _)| site).collect(), &top);
         let icons = sites.iter().filter_map(|s| site_of(&s.url)).filter_map(|s| Some((s.clone(), site_icons::load(&self.profile, &s)?)));
         self.home = Home { icons: icons.collect(), sites, ..Default::default() };
+    }
+
+    fn end_setup(&mut self) {
+        if self.setup.take().is_some() {
+            self.keep(SETUP, None);
+            self.sync_views();
+        }
     }
 
     /// Icons tell which sites were visited: only those in the history or on the new-tab page stay.
@@ -1270,6 +1403,9 @@ impl Aero {
     }
 
     fn on_shortcut(&mut self, s: Shortcut) -> Task<Message> {
+        if self.setup.is_some() {
+            return Task::none();
+        }
         if self.fullscreen.is_some() && !matches!(s, Shortcut::Zoom(_) | Shortcut::Reload | Shortcut::Bookmark) {
             let window = self.leave_fullscreen();
             return if matches!(s, Shortcut::Escape | Shortcut::FullScreen) { window } else { window.chain(self.on_shortcut(s)) };
@@ -1277,7 +1413,7 @@ impl Aero {
         match s {
             Shortcut::NewTab => return self.open_tab(None, true),
             Shortcut::NewPrivate => {
-                self.panel = None;
+                self.drop_panel();
                 self.sync_views();
                 self.open_private();
             }
@@ -1303,7 +1439,7 @@ impl Aero {
                 }
             }
             Shortcut::FocusAddress => {
-                self.panel = None;
+                self.drop_panel();
                 self.sync_views();
                 return self.focus_address();
             }
@@ -1419,6 +1555,7 @@ impl Aero {
             }
             Message::Scale(s) => {
                 self.scale = s;
+                anim::set_scale(s);
                 self.sync_views();
             }
             Message::Resized(s) => {
@@ -1544,7 +1681,7 @@ impl Aero {
                 if let Err(e) = saved {
                     eprintln!("settings: {e}");
                 }
-                self.panel = None;
+                self.drop_panel();
                 self.sync_views();
                 return self.reload(true);
             }
@@ -1554,7 +1691,12 @@ impl Aero {
             }
             Message::TogglePanel(p) => {
                 let downloads = p == Panel::Downloads;
-                self.panel = if self.panel.as_ref() == Some(&p) { None } else { Some(p) };
+                if self.panel.as_ref() == Some(&p) {
+                    self.drop_panel();
+                } else {
+                    self.leaving = None;
+                    self.panel = Some(p);
+                }
                 self.picture_error = None;
                 self.close_popup();
                 if self.panel == Some(Panel::Menu) {
@@ -1586,8 +1728,46 @@ impl Aero {
                 }
             }
             Message::PanelAt(r) => {
-                self.panel_rect = self.panel.clone().map(|p| (p, (r.x, r.y, r.width, r.height)));
+                let p = self.panel.as_ref().or(self.leaving.as_ref());
+                self.panel_rect = p.map(|p| (p.clone(), (r.x, r.y, r.width, r.height)));
                 self.sync_views();
+            }
+            Message::PanelGone => {
+                self.leaving = None;
+                // What only a panel showed.
+                if self.panel != Some(Panel::AddExtension) {
+                    self.offered = None;
+                }
+                if self.panel != Some(Panel::History) {
+                    self.history = Vec::new();
+                }
+                self.sync_views();
+            }
+            Message::BackdropShown => self.backdrop_before = None,
+            Message::SetupStep(step) => self.setup = Some(step.min(crate::setup::steps(self).len() - 1)),
+            Message::SetupNext => match self.setup {
+                Some(at) if at + 1 < crate::setup::steps(self).len() => self.setup = Some(at + 1),
+                Some(_) => return self.handle(Message::SetupDone),
+                None => {}
+            },
+            Message::SetupDone => {
+                self.end_setup();
+                self.load_home();
+                if self.extensions.restart_due() {
+                    return self.handle(Message::Restart);
+                }
+                return self.show_active();
+            }
+            Message::OpenSetup => {
+                self.drop_panel();
+                self.imported = None;
+                self.setup = Some(0);
+                self.sync_views();
+            }
+            Message::IconsFetched => {
+                let icons = self.home.sites.iter().filter_map(|s| site_of(&s.url));
+                let icons = icons.filter_map(|s| Some((s.clone(), site_icons::load(&self.profile, &s)?))).collect();
+                self.home.icons = icons;
             }
             Message::Mute(id, on) => {
                 if let Some(v) = self.views.get_mut(&id) {
@@ -1608,16 +1788,16 @@ impl Aero {
                 if self.panel == Some(Panel::Downloads) {
                     self.downloads.unseen = false;
                 }
-                self.panel = None;
-                self.offered = None;
+                self.drop_panel();
                 RESTART.store(false, Ordering::Relaxed);
-                self.history = Vec::new();
+                *INSTALL.lock().unwrap() = None;
                 self.sync_views();
             }
             Message::SetLayout(l) => {
                 self.settings.tab_layout = l;
+                self.tracks = anim::Tracks::default();
                 self.settings.save(&self.store);
-                self.panel = None;
+                self.drop_panel();
                 self.sync_views();
             }
             Message::SetSleepMinutes(m) => {
@@ -1642,7 +1822,9 @@ impl Aero {
                 self.filter.set_enabled(on);
             }
             Message::SetBackdrop(b) => {
-                self.settings.backdrop = b;
+                let before = std::mem::replace(&mut self.settings.backdrop, b);
+                // The user's own picture may just have been replaced by another.
+                self.backdrop_before = Some(before).filter(|old| *old != b);
                 self.settings.save(&self.store);
                 self.apply_theme();
             }
@@ -1694,9 +1876,11 @@ impl Aero {
                     self.keep(&format!("{HOME_HIDE}{site}"), None);
                     self.keep(&format!("{HOME_PIN}{url}"), Some(&name));
                     self.load_home();
+                    let icons = self.fetch_icons();
                     if self.panel == Some(Panel::AddSite) {
-                        return self.handle(Message::ClosePanel);
+                        return Task::batch([icons, self.handle(Message::ClosePanel)]);
                     }
+                    return icons;
                 }
             }
             Message::PinSite(url, name) => {
@@ -1763,11 +1947,11 @@ impl Aero {
                 self.bookmarks_changed(done);
             }
             Message::OpenInTab(url) => {
-                self.panel = None;
+                self.drop_panel();
                 return self.open_tab(Some(url), false);
             }
             Message::OpenOwn(url) => {
-                self.panel = None;
+                self.drop_panel();
                 return self.open_tab(Some(url.to_string()), true);
             }
             Message::Minimize => return self.window.map_or_else(Task::none, |id| window::minimize(id, true)),
@@ -1815,7 +1999,7 @@ impl Aero {
                 self.sync_views();
             }
             Message::QuitAnyway => {
-                self.panel = None;
+                self.drop_panel();
                 return self.quit();
             }
             Message::FetchExtension(id) if !self.fetching => {
@@ -1837,6 +2021,7 @@ impl Aero {
                 match got {
                     Some(Ok(e)) => {
                         self.offered = Some(e);
+                        self.leaving = None;
                         self.panel = Some(Panel::AddExtension);
                     }
                     Some(Err(e)) => self.notice = Some(e),
@@ -1848,6 +2033,7 @@ impl Aero {
                 if let Some(e) = self.offered.take() {
                     let done = self.extensions.add(e);
                     self.panel = done.is_ok().then_some(Panel::Extensions);
+                    self.leaving = None;
                     self.extensions_changed(done);
                 }
             }
@@ -1913,6 +2099,8 @@ impl Aero {
                     Ok(said)
                 }));
                 self.bookmarks_changed(Ok(()));
+                self.load_home();
+                return self.fetch_icons();
             }
             Message::Tick => {
                 self.clock = clock_text();
@@ -1925,32 +2113,69 @@ impl Aero {
                 self.sleep_unused_tabs();
                 return self.update_due();
             }
+            Message::SetAutoUpdate(on) => {
+                self.settings.auto_update = on;
+                self.settings.save(&self.store);
+                if let (true, UpdateState::Found(u)) = (on, &self.update) {
+                    return self.load_update(u.clone());
+                }
+            }
+            Message::CloseNews => self.tell(None),
             Message::LookForUpdate => {
+                self.update_looked = Some(Instant::now());
                 self.update = UpdateState::Looking;
                 return look_for_update();
             }
-            Message::UpdateLooked(found) => {
-                self.update = match found {
-                    Ok(Some(u)) => UpdateState::Ready(u),
-                    Ok(None) => UpdateState::Current,
-                    // Nobody asked when it was the daily look.
-                    Err(_) if self.update == UpdateState::Unknown => UpdateState::Unknown,
-                    Err(e) => UpdateState::Failed(e),
-                };
-            }
-            Message::InstallUpdate => {
-                if let UpdateState::Ready(u) = &self.update {
-                    let (u, profile) = (u.clone(), self.profile.clone());
-                    self.update = UpdateState::Loading(u.clone());
-                    return in_background(move || update::download(&u, &profile))
-                        .map(|r| Message::UpdateLoaded(r.unwrap_or_else(|| Err("Güncelleme indirilemedi.".into()))));
+            Message::UpdateLooked(Ok(Some(u))) => {
+                let known = self.update == UpdateState::Found(u.clone());
+                if self.settings.auto_update {
+                    return self.load_update(u);
+                }
+                self.update = UpdateState::Found(u);
+                if !known {
+                    self.tell(Some(News::Update));
                 }
             }
-            Message::UpdateLoaded(Ok(installer)) => {
-                let _ = INSTALL.set(installer);
-                return self.handle(Message::CloseRequested);
+            Message::UpdateLooked(Ok(None)) => {
+                self.update = UpdateState::Current;
+                let profile = self.profile.clone();
+                std::thread::spawn(move || update::tidy(&profile));
             }
-            Message::UpdateLoaded(Err(e)) => self.update = UpdateState::Failed(e),
+            // Said only where the user asked; else the next look may do better.
+            Message::UpdateLooked(Err(e)) => {
+                if self.update == UpdateState::Looking {
+                    self.update = UpdateState::Failed(e);
+                }
+            }
+            Message::InstallUpdate => match &self.update {
+                UpdateState::Ready(_, installer) => {
+                    *INSTALL.lock().unwrap() = Some(installer.clone());
+                    return self.handle(Message::CloseRequested);
+                }
+                UpdateState::Found(u) => {
+                    let u = u.clone();
+                    self.update_asked = true;
+                    self.tell(None);
+                    return self.load_update(u);
+                }
+                _ => {}
+            },
+            Message::UpdateLoaded(Ok(installer)) => {
+                if let UpdateState::Loading(u) = &self.update {
+                    self.update = UpdateState::Ready(u.clone(), installer);
+                    if std::mem::take(&mut self.update_asked) {
+                        return self.handle(Message::InstallUpdate);
+                    }
+                    self.tell(Some(News::Update));
+                }
+            }
+            Message::UpdateLoaded(Err(e)) => {
+                if std::mem::take(&mut self.update_asked) {
+                    self.notice = Some(e.clone());
+                    self.sync_views();
+                }
+                self.update = UpdateState::Failed(e);
+            }
             Message::CloseRequested => {
                 if self.downloads.running() > 0 && !self.closing {
                     self.panel = Some(Panel::Quit);

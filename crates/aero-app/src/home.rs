@@ -124,7 +124,7 @@ fn built_in(b: Backdrop, small: bool) -> Option<image::Handle> {
 }
 
 /// The picture behind the page, or a plain wash of the theme's colour.
-fn picture<'a>(s: &Aero, b: Backdrop, small: bool, radius: f32) -> El<'a> {
+pub fn picture<'a>(s: &Aero, b: Backdrop, small: bool, radius: f32) -> El<'a> {
     let own = || s.own_picture.as_ref().map(|p| if small { p.small.clone() } else { p.full.clone() });
     let handle = if b == Backdrop::Own { own() } else { built_in(b, small) };
     // The picture keeps its proportions, so it is cut at the edges. The renderer
@@ -137,11 +137,25 @@ fn picture<'a>(s: &Aero, b: Backdrop, small: bool, radius: f32) -> El<'a> {
     }
 }
 
-fn wash<'a>(angle: f32, stops: [(f32, Color); 2], radius: f32) -> El<'a> {
+/// The chosen picture. A new one fades in over the one before.
+pub fn backdrop<'a>(s: &Aero, radius: f32) -> El<'a> {
+    let b = s.settings.backdrop;
+    let new = appear(b, (0.0, 0.0), 700, picture(s, b, false, radius));
+    // Read and drawn only as long as it can be seen.
+    let old = match s.backdrop_before {
+        Some(old) => picture(s, old, false, radius),
+        None => Space::new().width(Length::Fill).height(Length::Fill).into(),
+    };
+    stack![old, new.ended(s.backdrop_before.map(|_| Message::BackdropShown))].into()
+}
+
+pub fn wash<'a>(angle: f32, stops: [(f32, Color); 2], radius: f32) -> El<'a> {
     let g = gradient::Linear::new(angle).add_stop(stops[0].0, stops[0].1).add_stop(stops[1].0, stops[1].1);
+    // One colour is much less work.
+    let look = if stops[0].1 == stops[1].1 { Background::Color(stops[0].1) } else { Background::Gradient(g.into()) };
     container(Space::new().width(Length::Fill).height(Length::Fill))
         .style(move |_| container::Style {
-            background: Some(Background::Gradient(g.into())),
+            background: Some(look),
             border: Border { radius: radius.into(), ..Border::default() },
             ..Default::default()
         })
@@ -204,7 +218,9 @@ pub fn view(s: &Aero) -> El<'_> {
     let dark = 1.0 - (1.0 - shade) * (1.0 - s.settings.dim as f32 / 100.0);
     let veil = (dark > 0.0 && b != Backdrop::Plain).then(|| veil(dark));
 
-    let at = layout(s.size.width, s.size.height, s.settings.home_clock);
+    // The bars above take from the page's height.
+    let height = s.page_rect().3 + 2.0 + theme::STRIP_H + theme::NAV_H + theme::PAGE_PAD;
+    let at = layout(s.size.width, height, s.settings.home_clock);
     let clock = at.clock.map(|size| {
         column![
             on_photo(&s.clock, size, s.settings.clock_font.font(), 2.0),
@@ -214,6 +230,7 @@ pub fn view(s: &Aero) -> El<'_> {
         ]
         .align_x(Alignment::Center)
     });
+    let clock = clock.map(|c| appear("clock", (0.0, 26.0), 900, c));
     let typed = !s.newtab_query.trim().is_empty();
     let answers = typed.then(|| answers(s, at.rows));
     let private = (s.private && !typed).then(|| {
@@ -222,7 +239,7 @@ pub fn view(s: &Aero) -> El<'_> {
     });
     let middle = column![Space::new().height(at.top)]
         .push(clock)
-        .push(search(s))
+        .push(appear("search", (0.0, 26.0), 900, search(s)).after(70))
         .push(Space::new().height(10))
         .push(answers)
         .push(private)
@@ -243,10 +260,8 @@ pub fn view(s: &Aero) -> El<'_> {
         .align_x(Alignment::End)
         .align_y(Alignment::End)
         .padding(18);
-    // A new picture comes in over the plain page; what stands on it rises a little.
-    let middle = appear("middle", (0.0, 16.0), 420, middle);
-    let dock = dock.map(|d| appear("dock", (0.0, 22.0), 420, d));
-    stack![appear(b, (0.0, 0.0), 260, picture(s, b, false, radius))].push(veil).push(middle).push(dock).push(corner).into()
+    let dock = dock.map(|d| appear("dock", (0.0, 30.0), 900, d).after(140));
+    stack![backdrop(s, radius)].push(veil).push(middle).push(dock).push(corner).into()
 }
 
 /// The field in the middle; Enter and the arrow do the same.
@@ -291,7 +306,7 @@ fn named<'a>(content: impl Into<El<'a>>, name: &'a str, side: tooltip::Position)
 /// The sites as a bar of icons along the bottom, and a button to add one.
 fn dock(s: &Aero, room: usize) -> El<'_> {
     let tile = |face: El<'static>, msg| {
-        button(container(face).center(TILE)).padding(0).on_press(msg).style(|_, status| {
+        button(container(face).center(TILE)).padding(0).lift(4.0).on_press(msg).style(|_, status| {
             let a = match status {
                 button::Status::Hovered => 0.17,
                 button::Status::Pressed => 0.24,
@@ -402,10 +417,9 @@ pub fn site_field(s: &Aero) -> El<'_> {
     small_field(s, input.on_input(Message::SiteInput).on_submit(Message::SiteAdd).size(13).padding([8, 14]))
 }
 
-pub fn personalize(s: &Aero) -> Vec<El<'_>> {
+/// All pictures to choose from, and a file of the user's own.
+pub fn pictures(s: &Aero) -> El<'_> {
     let st = &s.settings;
-    let head = |t| container(text(t).size(14).font(SEMIBOLD)).padding(Padding { top: 14.0, bottom: 8.0, ..Padding::ZERO });
-
     let mut tiles: Vec<El> = Backdrop::ALL
         .into_iter()
         .filter(|b| *b != Backdrop::Own || s.own_picture.is_some())
@@ -432,23 +446,13 @@ pub fn personalize(s: &Aero) -> Vec<El<'_>> {
             .style(word_style)
             .into()
     }));
-    let mut items: Vec<El> = vec![head("Duvar kâğıdı").into(), row(tiles).spacing(8).wrap().vertical_spacing(10).into()];
-    if let Some(by) = st.backdrop.credit() {
-        items.push(container(note(format!("Fotoğraf: {by}"))).padding(Padding { top: 8.0, ..Padding::ZERO }).into());
-    }
-    if let Some(e) = &s.picture_error {
-        items.push(text(e.as_str()).size(12).color(theme::DENIED_TEXT).into());
-    }
-    if st.backdrop != Backdrop::Plain {
-        items.push(head("Resmi karart").into());
-        items.push(crate::settings_page::chips([0u8, 20, 40, 60].map(|d| {
-            (if d == 0 { "Kapalı".to_string() } else { format!("%{d}") }, st.dim == d, Message::SetDim(d))
-        })));
-    }
+    row(tiles).spacing(8).wrap().vertical_spacing(10).into()
+}
 
-    items.push(head("Renk teması").into());
+/// The colours to choose from.
+pub fn colors(s: &Aero) -> El<'_> {
     let dots = theme::ACCENTS.iter().map(|(name, hex)| {
-        let on = st.accent.as_deref() == Some(*name);
+        let on = s.settings.accent.as_deref() == Some(*name);
         let c = theme::rgb(*hex);
         button(container(Space::new()).center(26).style(move |_| container::Style {
             background: Some(Background::Color(c)),
@@ -463,9 +467,34 @@ pub fn personalize(s: &Aero) -> Vec<El<'_>> {
         })
         .into()
     });
-    items.push(row(dots).spacing(3).into());
+    row(dots).spacing(3).into()
+}
+
+pub fn own_color(s: &Aero) -> El<'_> {
+    crate::settings_page::chips([("Rengi duvar kâğıdından al", s.settings.accent.is_none(), Message::SetAccent(None))])
+}
+
+pub fn personalize(s: &Aero) -> Vec<El<'_>> {
+    let st = &s.settings;
+    let head = |t| container(text(t).size(14).font(SEMIBOLD)).padding(Padding { top: 14.0, bottom: 8.0, ..Padding::ZERO });
+    let mut items: Vec<El> = vec![head("Duvar kâğıdı").into(), pictures(s)];
+    if let Some(by) = st.backdrop.credit() {
+        items.push(container(note(format!("Fotoğraf: {by}"))).padding(Padding { top: 8.0, ..Padding::ZERO }).into());
+    }
+    if let Some(e) = &s.picture_error {
+        items.push(text(e.as_str()).size(12).color(theme::DENIED_TEXT).into());
+    }
+    if st.backdrop != Backdrop::Plain {
+        items.push(head("Resmi karart").into());
+        items.push(crate::settings_page::chips([0u8, 20, 40, 60].map(|d| {
+            (if d == 0 { "Kapalı".to_string() } else { format!("%{d}") }, st.dim == d, Message::SetDim(d))
+        })));
+    }
+
+    items.push(head("Renk teması").into());
+    items.push(colors(s));
     items.push(Space::new().height(8).into());
-    items.push(crate::settings_page::chips([("Rengi duvar kâğıdından al", st.accent.is_none(), Message::SetAccent(None))]));
+    items.push(own_color(s));
 
     items.push(head("Ana sayfada göster").into());
     items.push(crate::settings_page::chips([

@@ -2,8 +2,11 @@
 //! are built on Chromium and keep them in the same places.
 
 use crate::extensions::{self, Extension};
+use crate::site_icons;
+use aero_core::filter::site_of;
 use aero_store::Visit;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Where each browser keeps its profiles, below `%LOCALAPPDATA%`.
@@ -73,8 +76,38 @@ pub fn read(from: &Source, own: &Path) -> Result<Found, String> {
         let _ = std::fs::remove_file(&copy);
         visits = read.map_err(|e| format!("{} geçmişi okunamadı, tarayıcıyı kapatıp yeniden dene. ({e})", from.name))?;
     }
+    if let Err(e) = icons(from, own, &visits) {
+        // The sites show their first letter then, until they are opened.
+        eprintln!("import: {e}");
+    }
     let (extensions, left_out) = extensions::from_browser(&from.dir, own);
     Ok(Found { bookmarks: flat(&bookmarks), history: visits, extensions, left_out })
+}
+
+/// Takes over the icons of the most visited sites, for the new-tab page.
+fn icons(from: &Source, own: &Path, visits: &[Visit]) -> Result<(), String> {
+    const MOST: usize = 300;
+    let file = from.dir.join("Favicons");
+    if visits.is_empty() || !file.exists() {
+        return Ok(());
+    }
+    let mut count: HashMap<String, i64> = HashMap::new();
+    for v in visits {
+        if let Some(site) = site_of(&v.url) {
+            *count.entry(site).or_default() += v.visits;
+        }
+    }
+    let mut sites: Vec<(String, i64)> = count.into_iter().collect();
+    sites.sort_by_key(|(_, n)| -n);
+    let sites = sites.into_iter().take(MOST).map(|(site, _)| site).collect();
+    let copy = own.join("import-icons.db");
+    let read = std::fs::copy(&file, &copy).map_err(|e| e.to_string());
+    let read = read.and_then(|_| aero_store::chromium_icons(&copy, &sites, site_of).map_err(|e| e.to_string()));
+    let _ = std::fs::remove_file(&copy);
+    for (site, icon) in read? {
+        site_icons::take_over(own, &site, &icon);
+    }
+    Ok(())
 }
 
 /// All bookmarks of the file in their order; Aero has no folders.

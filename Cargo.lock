@@ -46,7 +46,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aero-adblock"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "adblock",
  "aero-core",
@@ -56,26 +56,28 @@ dependencies = [
 
 [[package]]
 name = "aero-app"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aero-adblock",
  "aero-core",
  "aero-engine",
  "aero-store",
  "iced",
+ "iced_tiny_skia",
  "image",
  "raw-window-handle",
  "resvg",
  "serde_json",
  "tokio",
  "ureq",
+ "url",
  "windows-sys 0.61.2",
  "zip",
 ]
 
 [[package]]
 name = "aero-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "psl",
  "url",
@@ -83,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "aero-engine"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aero-core",
  "cef",
@@ -93,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "aero-store"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "rusqlite",
 ]

@@ -1,19 +1,19 @@
 //! Draws the window from `docs/design/Rota-v2.html` (and the v3 left rail).
 
-use crate::anim::{Loading, appear, button, glide, part, smooth};
-use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, Panel};
+use crate::anim::{Birth, Loading, appear, button, glide, on_hover, part, smooth};
+use crate::app::{ADDRESS_ID, Aero, FIND_ID, HISTORY_ID, Message, News, Panel};
 use crate::extensions::Extension;
 use crate::frame::{self, Part};
 use crate::permissions::{self, Choice};
 use crate::settings::TabLayout;
-use crate::update::State as UpdateState;
-use crate::{downloads, home, icons, settings_page, theme};
+use crate::update::{self, State as UpdateState};
+use crate::{downloads, home, icons, settings_page, setup, theme};
 use aero_core::engine::{Download, DownloadState};
 use aero_core::shortcuts::Shortcut;
 use aero_core::tabs::{Tab, TabState};
 use iced::widget::svg::Handle;
 use iced::widget::{
-    Space, column, container, hover, image, mouse_area, opaque, progress_bar, row, scrollable, space, stack, svg, text, text_input,
+    Space, column, container, image, mouse_area, opaque, progress_bar, row, scrollable, space, stack, svg, text, text_input,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Shadow, font};
 
@@ -23,6 +23,9 @@ pub const SEMIBOLD: Font = Font { weight: font::Weight::Semibold, ..Font::with_n
 
 pub fn view(s: &Aero) -> El<'_> {
     frame::set_covered(s.panel.is_some());
+    if let Some(step) = s.setup {
+        return setup::view(s, step);
+    }
     let page = page_area(s);
     let body: El = match s.settings.tab_layout {
         // The page's own window covers everything.
@@ -31,8 +34,8 @@ pub fn view(s: &Aero) -> El<'_> {
         TabLayout::Left => row![rail(s), column![nav_bar(s), bars(s), page]].into(),
     };
     let over = match &s.panel {
-        Some(p) => Some(placed(s, p)),
-        None => fullscreen_hint(s).or_else(|| suggestions(s)),
+        Some(p) => Some(placed(s, p, false)),
+        None => fullscreen_hint(s).or_else(|| suggestions(s)).or_else(|| Some(placed(s, s.leaving.as_ref()?, true))),
     };
     // Always a stack: a different root widget would reset the state of every
     // widget below it, and the address field would lose the keyboard mid-word.
@@ -81,7 +84,7 @@ fn icon_btn_color<'a>(h: Handle, on: Message, color: Color) -> El<'a> {
 }
 
 /// The accented button of a question, and next to it the plain ones.
-fn action<'a>(label: &'a str, main: bool, on: Message) -> El<'a> {
+pub fn action<'a>(label: &'a str, main: bool, on: Message) -> El<'a> {
     let color = if main { theme::go_text() } else { Color::WHITE };
     let bg = if main { theme::go_bg() } else { theme::HOVER };
     button(text(label).size(13).color(color)).padding([7, 12]).on_press(on).style(btn_style(Some(bg))).into()
@@ -188,7 +191,7 @@ fn shows_clock(s: &Aero) -> bool {
 }
 
 /// Minimize, maximize and close; Windows' own are gone with its title bar.
-fn window_buttons<'a>(s: &Aero, h: f32) -> El<'a> {
+pub fn window_buttons<'a>(s: &Aero, h: f32) -> El<'a> {
     let one = |sign, on, hover: Color, pressed: Color| {
         let face = container(icon(sign, 24.0, Color::WHITE)).center_x(theme::CAPTION_BTN_W).center_y(h);
         button(face).padding(0).on_press(on).style(move |_: &iced::Theme, status| button::Style {
@@ -202,9 +205,9 @@ fn window_buttons<'a>(s: &Aero, h: f32) -> El<'a> {
     };
     let size = if s.maximized { icons::restore() } else { icons::maximize() };
     row![
-        one(icons::minimize(), Message::Minimize, theme::HOVER, theme::PRESSED),
+        part(Part::Minimize, one(icons::minimize(), Message::Minimize, theme::HOVER, theme::PRESSED)),
         part(Part::Maximize, one(size, Message::Maximize, theme::HOVER, theme::PRESSED)),
-        one(icons::close(), Message::CloseRequested, theme::CLOSE_HOVER, Color { a: 0.8, ..theme::CLOSE_HOVER }),
+        part(Part::Close, one(icons::close(), Message::CloseRequested, theme::CLOSE_HOVER, Color { a: 0.8, ..theme::CLOSE_HOVER })),
     ]
     .into()
 }
@@ -245,6 +248,9 @@ fn top_light<'a>(tab_w: f32) -> El<'a> {
     container(line).padding(Padding { left: theme::TAB_RADIUS, ..Padding::ZERO }).into()
 }
 
+/// The button beside the tabs moves with them; no tab has this number.
+const NEW_TAB: u64 = u64::MAX;
+
 fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
     let active = s.active_id();
     let tab_w = tab_width(s);
@@ -252,7 +258,7 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
         let on = Some(t.id) == active;
         let color = tab_color(t, on);
         let colors = if on { [theme::tab_active_bg(); 2] } else { [Color::TRANSPARENT, Color { a: 0.05, ..Color::WHITE }] };
-        let glide = |content: El<'a>| glide(t.id.0, &s.tracks, colors, theme::TAB_RADIUS, content);
+        let glide = |content: El<'a>| glide(t.id.0, &s.tracks, Birth::Grows, colors, theme::TAB_RADIUS, content);
         if t.pinned || tab_w < theme::TAB_ICON_ONLY_W {
             let w = if t.pinned { theme::TAB_PINNED_W } else { tab_w };
             return glide(tab_mouse(t, container(marked_icon(s, t, color)).center_x(w).center_y(theme::TAB_H)));
@@ -283,7 +289,7 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
         .align_y(Alignment::Center)
         .padding(Padding { right: 4.0, ..Padding::ZERO });
         // The close button shows on the active tab and on hover, as in the design.
-        glide(if on { stack![tab_mouse(t, base), close, top_light(tab_w)].into() } else { hover(tab_mouse(t, base), close) })
+        glide(if on { stack![tab_mouse(t, base), close, top_light(tab_w)].into() } else { stack![tab_mouse(t, base), on_hover(close)].into() })
     };
     // A hairline in the gap between two tabs that are not active.
     let mut tabs = row![].align_y(Alignment::Center);
@@ -317,7 +323,8 @@ fn tab_strip<'a>(s: &'a Aero) -> El<'a> {
     let below = |content, left, right| {
         container(content).padding(Padding { top: theme::STRIP_PAD, right, left, bottom: 0.0 }).center_y(Length::Fill)
     };
-    let left = row![brand, tabs, icon_btn(icons::plus(), Some(Message::NewTab))].spacing(5).align_y(Alignment::Center);
+    let plus = glide(NEW_TAB, &s.tracks, Birth::Never, [Color::TRANSPARENT; 2], 0.0, icon_btn(icons::plus(), Some(Message::NewTab)));
+    let left = row![brand, tabs, plus].spacing(5).align_y(Alignment::Center);
     let right = row![clock, icon_btn(icons::side(), Some(Message::SetLayout(TabLayout::Left)))].align_y(Alignment::Center);
     row![
         below(left, theme::STRIP_PAD, 0.0),
@@ -338,7 +345,7 @@ fn rail(s: &Aero) -> El<'_> {
         let color = tab_color(t, on);
         let colors = if on { [theme::tab_active_bg(); 2] } else { [Color::TRANSPARENT, theme::HOVER] };
         let tile = container(marked_icon(s, t, color)).center(theme::RAIL_TAB);
-        glide(t.id.0, &s.tracks, colors, theme::TAB_RADIUS, tab_mouse(t, tile))
+        glide(t.id.0, &s.tracks, Birth::Fades, colors, theme::TAB_RADIUS, tab_mouse(t, tile))
     });
     // More tabs than fit scroll with the wheel, without a scroll bar.
     let list = scrollable(column(tabs).spacing(8).width(theme::RAIL_W).align_x(Alignment::Center))
@@ -430,6 +437,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
             puzzle(s),
             icon_btn(icons::dots(), Some(Message::TogglePanel(Panel::Menu))),
             download_button(s),
+            update_button(s),
             avatar,
             grab,
             caption,
@@ -465,6 +473,18 @@ fn shield(s: &Aero) -> El<'_> {
 fn puzzle(s: &Aero) -> Option<El<'_>> {
     let color = if s.extensions.restart_due() { theme::accent() } else { theme::NAV_TEXT };
     s.shows_puzzle().then(|| icon_btn_color(icons::puzzle(), Message::TogglePanel(Panel::Extensions), color))
+}
+
+/// There is a new Aero: stays until it is installed, whatever became of the bar.
+fn update_button(s: &Aero) -> Option<El<'_>> {
+    s.update.new_version()?;
+    let label = container(text("Güncelle").size(12).font(SEMIBOLD).color(theme::go_text())).center_x(theme::UPDATE_W - 2.0).center_y(28);
+    let style = |t: &iced::Theme, status| button::Style {
+        border: Border { radius: 14.0.into(), ..Border::default() },
+        ..btn_style(Some(theme::go_bg()))(t, status)
+    };
+    let button = button(label).padding(0).on_press(Message::TogglePanel(Panel::Update)).style(style);
+    Some(appear("update", (10.0, 0.0), 420, button).into())
 }
 
 /// Downloads: a count while some run, coloured when one has ended unseen.
@@ -525,7 +545,7 @@ fn suggestions(s: &Aero) -> Option<El<'_>> {
         border: Border { radius: theme::SUGGEST_RADIUS.into(), width: 1.0, color: theme::PANEL_BORDER },
         ..Default::default()
     });
-    let list = appear("suggestions", (0.0, -4.0), 110, opaque(list));
+    let list = appear("suggestions", (0.0, -6.0), 240, opaque(list));
     Some(container(list).padding(Padding { top: y, left: x, ..Padding::ZERO }).into())
 }
 
@@ -533,15 +553,37 @@ fn suggestions(s: &Aero) -> Option<El<'_>> {
 
 /// Each is `theme::BAR_H` high, see `Aero::page_rect`.
 fn bars(s: &Aero) -> El<'_> {
-    column![].push(notice_bar(s)).push(store_bar(s)).push(find_bar(s)).push(permission_bar(s)).into()
+    column![].push(news_bar(s)).push(notice_bar(s)).push(store_bar(s)).push(find_bar(s)).push(permission_bar(s)).into()
 }
 
 fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
-    container(appear("bar", (0.0, -10.0), 180, content))
+    container(appear("bar", (0.0, -12.0), 360, content))
         .width(Length::Fill)
         .center_y(theme::BAR_H)
         .padding(Padding { right: theme::PAGE_PAD + 4.0, left: theme::PAGE_PAD + 10.0, ..Padding::ZERO })
         .into()
+}
+
+/// A new version is there, or was just installed.
+fn news_bar(s: &Aero) -> Option<El<'_>> {
+    let (what, about, install) = match s.news? {
+        News::Update => {
+            let v = s.update.new_version()?;
+            let ready = matches!(s.update, UpdateState::Ready(..));
+            let what = if ready { "indirildi, kurulmaya hazır." } else { "çıktı." };
+            (format!("Aero {v} {what}"), v, Some(if ready { "Kur ve yeniden başlat" } else { "İndir ve kur" }))
+        }
+        News::Updated => (format!("Aero güncellendi. Artık {} sürümünü kullanıyorsun.", env!("CARGO_PKG_VERSION")), env!("CARGO_PKG_VERSION"), None),
+    };
+    let what = text(what).size(13).color(Color::WHITE).wrapping(text::Wrapping::None);
+    let line = row![
+        icon(icons::down(), theme::ICON, theme::accent()),
+        container(what).clip(true).width(Length::Fill),
+        action("Yenilikler", false, Message::OpenOwn(update::notes(about))),
+        install.map(|label| action(label, true, Message::InstallUpdate)),
+        icon_btn(icons::x(), Some(Message::CloseNews)),
+    ];
+    Some(bar(line.spacing(8).align_y(Alignment::Center)))
 }
 
 fn notice_bar(s: &Aero) -> Option<El<'_>> {
@@ -638,9 +680,9 @@ fn page_area(s: &Aero) -> El<'_> {
     let error = s.active_id().and_then(|id| s.views.get(&id)).and_then(|v| v.error.clone());
     let id = s.active_id();
     let inner: El = match (tab.map(|t| t.state), error) {
-        (Some(TabState::NewTab), _) | (None, _) => appear(("home", id), (0.0, 0.0), 220, home::view(s)).into(),
-        (Some(TabState::Settings), _) => appear(("settings", id), (0.0, 14.0), 220, settings_page::view(s)).into(),
-        (_, Some((url, why))) => appear(("error", id), (0.0, 10.0), 220, error_page(url, why)).into(),
+        (Some(TabState::NewTab), _) | (None, _) => appear(("home", id), (0.0, 0.0), 260, home::view(s)).into(),
+        (Some(TabState::Settings), _) => appear(("settings", id), (0.0, 18.0), 420, settings_page::view(s)).into(),
+        (_, Some((url, why))) => appear(("error", id), (0.0, 14.0), 420, error_page(url, why)).into(),
         _ => Space::new().width(Length::Fill).height(Length::Fill).into(),
     };
     let pad = match s.settings.tab_layout {
@@ -693,9 +735,13 @@ fn error_page<'a>(url: String, why: String) -> El<'a> {
 
 /// A panel hangs from the button that opened it. The page stays in view, with a
 /// gap for the panel (see `Aero::shape`).
-fn placed<'a>(s: &'a Aero, p: &Panel) -> El<'a> {
+fn placed<'a>(s: &'a Aero, p: &Panel, leaves: bool) -> El<'a> {
     let (left, top) = s.page_origin();
-    let content = appear(p, (0.0, -8.0), 170, opaque(panel(s, p.clone()))).unfold(Message::PanelAt);
+    let border = Border { radius: theme::PANEL_RADIUS.into(), width: 1.0, color: theme::PANEL_BORDER };
+    let content = appear(p, (0.0, -14.0), 380, opaque(panel(s, p.clone())))
+        .unfold(Message::PanelAt, theme::panel_bg(), border)
+        .leaves(leaves)
+        .ended(leaves.then_some(Message::PanelGone));
     let all = |x, y| container(content).width(Length::Fill).height(Length::Fill).align_x(x).align_y(y);
     let top = top + theme::PANEL_GAP;
     let place = match p {
@@ -709,8 +755,11 @@ fn placed<'a>(s: &'a Aero, p: &Panel) -> El<'a> {
         Panel::AddExtension | Panel::Quit => all(Alignment::Center, Alignment::Start).padding(Padding { top, ..Padding::ZERO }),
         _ => all(Alignment::End, Alignment::Start).padding(Padding { top, right: theme::PAGE_PAD + theme::PANEL_GAP, ..Padding::ZERO }),
     };
-    let away = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::ClosePanel);
-    stack![opaque(away), place].into()
+    let away: El = match leaves {
+        true => Space::new().width(Length::Fill).height(Length::Fill).into(),
+        false => opaque(mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::ClosePanel)),
+    };
+    stack![away, place].into()
 }
 
 fn option<'a>(label: String, on: Message) -> El<'a> {
@@ -833,8 +882,8 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
     let mut items: Vec<El> = Vec::new();
     let title = match p {
         Panel::Menu => {
-            if let UpdateState::Ready(u) = &s.update {
-                items.push(option(format!("Aero {} hazır: kur ve yeniden başlat", u.version), Message::InstallUpdate));
+            if let Some(v) = s.update.new_version() {
+                items.push(option(format!("Aero {v} hazır: kur ve yeniden başlat"), Message::InstallUpdate));
             }
             items.push(option("Yeni sekme   (Ctrl+T)".into(), Message::NewTab));
             if !s.private {
@@ -875,11 +924,11 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(row![face, name].spacing(12).align_y(Alignment::Center).into());
             items.push(Space::new().height(10).into());
             if !s.private {
-                items.push(option("Parolalar".into(), Message::OpenOwn(settings_page::PASSWORDS_URL)));
+                items.push(option("Parolalar".into(), Message::OpenOwn(settings_page::PASSWORDS_URL.into())));
             }
             items.push(option("Yer imleri".into(), Message::TogglePanel(Panel::Bookmarks)));
             items.push(option("Geçmiş   (Ctrl+H)".into(), Message::TogglePanel(Panel::History)));
-            items.push(option("Tarama verilerini temizle".into(), Message::OpenOwn(settings_page::CLEAR_URL)));
+            items.push(option("Tarama verilerini temizle".into(), Message::OpenOwn(settings_page::CLEAR_URL.into())));
             if !s.private {
                 items.push(option("Gizli pencere   (Ctrl+Shift+N)".into(), Message::Shortcut(Shortcut::NewPrivate)));
             }
@@ -954,6 +1003,23 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items = s.offered.as_ref().map(offer).unwrap_or_default();
             "Eklenti eklensin mi?"
         }
+        Panel::Update => {
+            let v = s.update.new_version().unwrap_or_default();
+            items.push(text(format!("Aero {v}")).size(15).font(SEMIBOLD).into());
+            items.push(Space::new().height(6).into());
+            items.push(note(match s.update {
+                UpdateState::Ready(..) => "İndirildi ve denetlendi. Kurmak için Aero kapanır, yarım dakika kadar sonra sekmelerinle yeniden açılır.",
+                _ => "Önce indirilir (150 MB kadar), sonra Aero kapanıp sekmelerinle yeniden açılır.",
+            }));
+            items.push(Space::new().height(12).into());
+            let buttons = row![
+                action("Kur ve yeniden başlat", true, Message::InstallUpdate),
+                action("Yenilikler", false, Message::OpenOwn(update::notes(v))),
+                action("Sonra", false, Message::ClosePanel),
+            ];
+            items.push(buttons.spacing(8).into());
+            "Güncelleme"
+        }
         Panel::Quit => {
             items.push(note(format!("{} indirme sürüyor. Aero kapanırsa yarım kalır.", s.downloads.running())));
             items.push(option("Yine de kapat".into(), Message::QuitAnyway));
@@ -1011,11 +1077,6 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
         .width(theme::PANEL_W - 40.0),
     )
     .padding(20)
-    .style(|_| container::Style {
-        background: Some(Background::Color(theme::panel_bg())),
-        border: Border { radius: theme::PANEL_RADIUS.into(), width: 1.0, color: theme::PANEL_BORDER },
-        text_color: Some(Color::WHITE),
-        ..Default::default()
-    })
+    .style(|_| container::Style { text_color: Some(Color::WHITE), ..Default::default() })
     .into()
 }

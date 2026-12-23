@@ -1,15 +1,21 @@
-//! New versions of Aero. Once a day it reads a small file beside the latest
-//! installer; nothing is downloaded or installed before the user says so.
+//! New versions of Aero. Every few hours it reads a small file beside the latest
+//! installer, downloads a newer one behind the user's back and then says so.
+//! Installing closes Aero for a moment, so that waits for the user.
 
-use crate::extensions::sha256;
 use crate::translate::agent;
 use serde_json::Value;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 /// Where `scripts/package.ps1`'s files are published.
 const RELEASES: &str = "https://github.com/mehmet-esat/Aero-Releases/releases/latest/download/";
+/// What is new in a version, for people.
+const NOTES: &str = "https://github.com/mehmet-esat/Aero-Releases/releases/tag/v";
+/// Between two looks.
+pub const EVERY: Duration = Duration::from_secs(3 * 60 * 60);
 const MAX_BYTES: u64 = 500 << 20;
 /// The installer is about 140 MB; a slow connection needs its time.
 const SLOWEST: Duration = Duration::from_secs(30 * 60);
@@ -27,9 +33,26 @@ pub enum State {
     Unknown,
     Looking,
     Current,
-    Ready(Update),
+    /// There is one, and the user wants to be asked before the download.
+    Found(Update),
     Loading(Update),
+    /// Downloaded and checked.
+    Ready(Update, PathBuf),
     Failed(String),
+}
+
+impl State {
+    /// The version to tell the user about.
+    pub fn new_version(&self) -> Option<&str> {
+        match self {
+            State::Found(u) | State::Ready(u, _) => Some(&u.version),
+            _ => None,
+        }
+    }
+}
+
+pub fn notes(version: &str) -> String {
+    format!("{NOTES}{version}")
 }
 
 /// A test build can be pointed at another place.
@@ -80,27 +103,64 @@ fn newer(found: &str, own: &str) -> bool {
 /// Downloads the installer and checks that it is the one that was announced.
 pub fn download(update: &Update, profile: &Path) -> Result<PathBuf, String> {
     let failed = |e: &dyn std::fmt::Display| format!("Güncelleme indirilemedi: {e}");
+    let file = folder(profile).join(&update.file);
+    // From an earlier run that ended before it was installed.
+    if hash_of(&file).is_ok_and(|h| h == update.sha256) {
+        return Ok(file);
+    }
+    tidy(profile);
     let request = agent().get(releases() + &update.file).config().timeout_global(Some(SLOWEST)).build();
     let mut answer = request.call().map_err(|e| failed(&e))?;
     if answer.status() != 200 {
         return Err(failed(&format!("sunucu {} dedi", answer.status().as_u16())));
     }
-    let installer = answer.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| failed(&e))?;
-    let hash: String = sha256(&installer).unwrap_or_default().iter().map(|b| format!("{b:02x}")).collect();
+    // Straight to the disk: it is larger than all of Aero in memory.
+    let part = file.with_extension("part");
+    let mut installer = answer.body_mut().with_config().limit(MAX_BYTES).reader();
+    let save = || {
+        std::fs::create_dir_all(folder(profile))?;
+        std::io::copy(&mut installer, &mut File::create(&part)?)
+    };
+    let hash = { save }().and_then(|_| hash_of(&part)).map_err(|e| failed(&e))?;
     if hash != update.sha256 {
+        tidy(profile);
         return Err(failed(&"dosya bozuk ya da değiştirilmiş"));
     }
-    let dir = folder(profile);
-    let file = dir.join(&update.file);
-    std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, installer)).map_err(|e| failed(&e))?;
+    std::fs::rename(&part, &file).map_err(|e| failed(&e))?;
     Ok(file)
+}
+
+/// The SHA-256 of a file, read piece by piece.
+fn hash_of(file: &Path) -> std::io::Result<String> {
+    use windows_sys::Win32::Security::Cryptography::*;
+    let mut file = File::open(file)?;
+    let mut piece = vec![0u8; 1 << 20];
+    let mut out = [0u8; 32];
+    let mut hash: BCRYPT_HASH_HANDLE = std::ptr::null_mut();
+    // SAFETY: Windows allocates the hash, which is destroyed below; every buffer
+    // is passed with its length and outlives the calls.
+    unsafe {
+        let made = BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash, std::ptr::null_mut(), 0, std::ptr::null(), 0, 0);
+        let mut read = if made == 0 { Ok(()) } else { Err(std::io::Error::other("SHA-256")) };
+        while read.is_ok() {
+            match file.read(&mut piece) {
+                Ok(0) => break,
+                Ok(n) => _ = BCryptHashData(hash, piece.as_ptr(), n as u32, 0),
+                Err(e) => read = Err(e),
+            }
+        }
+        BCryptFinishHash(hash, out.as_mut_ptr(), 32, 0);
+        BCryptDestroyHash(hash);
+        read?;
+    }
+    Ok(out.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn folder(profile: &Path) -> PathBuf {
     profile.join("update")
 }
 
-/// Deletes the installer of an update that is done.
+/// Deletes the installers of updates that are done.
 pub fn tidy(profile: &Path) {
     let _ = std::fs::remove_dir_all(folder(profile));
 }
@@ -133,6 +193,21 @@ mod tests {
         println!("{} {} bytes", u.version, std::fs::metadata(file).unwrap().len());
         tidy(&dir);
         look().unwrap();
+    }
+
+    #[test]
+    fn a_downloaded_installer_is_taken_again() {
+        let dir = std::env::temp_dir().join(format!("aero-update-{}", std::process::id()));
+        std::fs::create_dir_all(folder(&dir)).unwrap();
+        let file = folder(&dir).join("Aero-Setup-9.0.0.exe");
+        std::fs::write(&file, "abc").unwrap();
+        let sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(hash_of(&file).unwrap(), sha256);
+        let u = Update { version: "9.0.0".into(), file: "Aero-Setup-9.0.0.exe".into(), sha256: sha256.into() };
+        assert_eq!(download(&u, &dir).unwrap(), file);
+        tidy(&dir);
+        assert!(!file.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

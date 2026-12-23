@@ -66,7 +66,7 @@ pub fn page_bg() -> Color {
     surface(0x09090b)
 }
 pub fn panel_bg() -> Color {
-    Color { a: 0.95, ..surface(0x1a191c) }
+    surface(0x1a191c)
 }
 pub fn go_bg() -> Color {
     mix(accent(), Color::WHITE, 0.2)
@@ -148,6 +148,8 @@ pub const NAV_CAPTION_W: f32 = GRAB_W + CAPTION_W + 2.0 * 2.0 - 5.0;
 pub const AVATAR_W: f32 = 2.0 + 42.0;
 /// The button for extensions, there only with some.
 pub const PUZZLE_W: f32 = 2.0 + ICON + 16.0;
+/// The button that says there is a new Aero, there only then.
+pub const UPDATE_W: f32 = 2.0 + 84.0;
 pub const LOADING_H: f32 = 2.0;
 pub const PLACEHOLDER: Color = rgb(0xa4a3aa);
 
