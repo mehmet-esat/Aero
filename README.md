@@ -4,6 +4,17 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 
 **Status:** version 0.3.0.
 
+![The home page of Aero: a large clock, a search field and a bar of sites over a photo of a glacier, with two tab groups in the title bar](docs/images/home.webp)
+
+| | |
+| --- | --- |
+| ![Two articles side by side, their tabs in a group named Uzay](docs/images/split-view.webp) | ![The memory panel with the use of each of six open tabs and buttons that put them to sleep](docs/images/memory.webp) |
+| **Tab groups and split view.** Two tabs side by side, the tabs sorted into groups with a name and a colour | **Memory.** What each open tab uses, with a button that puts it to sleep |
+| ![An article in the dark reading view, with the tabs on the left](docs/images/reading-view.webp) | ![The customisation panel with the wallpapers, beside a home page with a photo of the Carina Nebula](docs/images/customise.webp) |
+| **Reading view.** The text without what is around it. The tabs are on the left here | **Look.** Fifteen wallpapers with a matching colour each, or a picture of your own |
+
+The pictures were taken shortly after version 0.3.0, with an empty profile. The articles in them are from the Turkish Wikipedia (CC BY-SA 4.0); who took the wallpapers is written in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md).
+
 ## Features
 
 | Area | What is included |
