@@ -5,6 +5,7 @@ pub mod engine;
 pub mod filter;
 pub mod geometry;
 pub mod ids;
+pub mod lang;
 pub mod omnibox;
 pub mod permission;
 pub mod popup;

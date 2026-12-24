@@ -8,6 +8,7 @@ use crate::settings::{Backdrop, ClockFont, TabLayout};
 use crate::view::{El, Field, SEMIBOLD, btn_style, field, icon, note, small_field};
 use crate::{icons, theme};
 use aero_core::filter::site_of;
+use aero_core::lang::{self, tr, tr_with};
 use aero_core::omnibox::{Resolved, resolve};
 use aero_store::{HistoryEntry, fold};
 use iced::widget::{Space, column, container, image, mouse_area, row, space, stack, svg, text, text_input, tooltip};
@@ -20,13 +21,15 @@ pub const MAX_PAGES: usize = 5;
 pub const SITE_ID: &str = "home-site";
 
 /// Offered until the user has a history of their own. Only sites that work in Aero.
-const FIRST: [(&str, &str); 5] = [
-    ("YouTube", "https://www.youtube.com/"),
-    ("Gmail", "https://mail.google.com/"),
-    ("GitHub", "https://github.com/"),
-    ("Vikipedi", "https://tr.wikipedia.org/"),
-    ("Haritalar", "https://www.google.com/maps"),
-];
+fn first() -> [(&'static str, String); 5] {
+    [
+        ("YouTube", "https://www.youtube.com/".into()),
+        ("Gmail", "https://mail.google.com/".into()),
+        ("GitHub", "https://github.com/".into()),
+        (tr("Wikipedia"), format!("https://{}.wikipedia.org/", lang::current().code)),
+        (tr("Maps"), "https://www.google.com/maps".into()),
+    ]
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Site {
@@ -47,7 +50,7 @@ pub struct Home {
     pub pick: Option<usize>,
 }
 
-/// The user's own sites first, then the most visited ones, then [`FIRST`].
+/// The user's own sites first, then the most visited ones, then [`first`].
 /// `top` has the most visited page first; `hidden` holds sites.
 pub fn sites(pins: &[(String, String)], hidden: &HashSet<String>, top: &[HistoryEntry]) -> Vec<Site> {
     let mut all: Vec<Site> =
@@ -66,8 +69,8 @@ pub fn sites(pins: &[(String, String)], hidden: &HashSet<String>, top: &[History
         let root = e.url[end..].find('/').map_or(e.url.as_str(), |i| &e.url[..end + i + 1]);
         add(site.clone(), site_name(&site, titles), root.to_string());
     }
-    for (name, url) in FIRST {
-        add(site_of(url).unwrap_or_default(), name.into(), url.into());
+    for (name, url) in first() {
+        add(site_of(&url).unwrap_or_default(), name.into(), url);
     }
     all
 }
@@ -239,7 +242,7 @@ pub fn view(s: &Aero, width: f32) -> El<'_> {
     let typed = !s.newtab_query.trim().is_empty();
     let answers = typed.then(|| answers(s, at.rows));
     let private = (s.private && !typed).then(|| {
-        let what = "Gizli pencere: gezdiğin sayfalar, çerezler ve arama geçmişi kapatınca silinir. İndirdiğin dosyalar ve yer imleri kalır.";
+        let what = tr("Private window: the pages you visit, cookies and searches are deleted when you close it. Downloaded files and bookmarks stay.");
         container(on_photo(what, 14.0, SEMIBOLD, 1.0)).padding([12, 20])
     });
     let middle = column![Space::new().height(at.top)]
@@ -259,7 +262,7 @@ pub fn view(s: &Aero, width: f32) -> El<'_> {
         })
     });
     let edit = button(icon(icons::edit(), 18.0, Color::WHITE)).padding(12).on_press(Message::TogglePanel(Panel::Personalize)).style(btn_style(None));
-    let corner = container(named(edit, "Kişiselleştir", tooltip::Position::Left))
+    let corner = container(named(edit, tr("Customise"), tooltip::Position::Left))
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(Alignment::End)
@@ -271,7 +274,7 @@ pub fn view(s: &Aero, width: f32) -> El<'_> {
 
 /// The field in the middle; Enter and the arrow do the same.
 fn search(s: &Aero) -> El<'_> {
-    let input = text_input("Ara veya adres gir", &s.newtab_query)
+    let input = text_input(tr("Search or enter address"), &s.newtab_query)
         .id(s.field(NEWTAB_SEARCH_ID))
         .on_input(Message::NewTabInput)
         .on_submit(Message::NewTabSubmit)
@@ -331,7 +334,7 @@ fn dock(s: &Aero, room: usize) -> El<'_> {
         named(area, &site.name, tooltip::Position::Top)
     });
     let add = tile(icon(icons::plus(), 20.0, theme::NAV_TEXT), Message::TogglePanel(Panel::AddSite));
-    container(row(sites).push(named(add, "Site ekle", tooltip::Position::Top)).spacing(TILE_GAP))
+    container(row(sites).push(named(add, tr("Add a site"), tooltip::Position::Top)).spacing(TILE_GAP))
         .padding(DOCK_PAD)
         .style(|_| container::Style {
             background: Some(Background::Color(Color { a: 0.72, ..theme::window_bg() })),
@@ -376,8 +379,8 @@ fn answers(s: &Aero, rows: usize) -> El<'_> {
     let engine = s.settings.search;
     let q = s.newtab_query.trim();
     let first = match resolve(q, engine.template()) {
-        Some(Resolved::Url(u)) => (icons::globe(), u.split_once("://").map_or(u.clone(), |(_, r)| r.trim_end_matches('/').into()), "adresine git".to_string()),
-        _ => (icons::search(), q.to_string(), format!("{} ile ara", engine.name())),
+        Some(Resolved::Url(u)) => (icons::globe(), u.split_once("://").map_or(u.clone(), |(_, r)| r.trim_end_matches('/').into()), tr("open the address").to_string()),
+        _ => (icons::search(), q.to_string(), tr_with("search with {0}", &[&engine.name()])),
     };
     let line = |mark, main: String, about: String, picked: bool, msg| -> El<'_> {
         let content = row![
@@ -415,10 +418,10 @@ fn word_style(_: &iced::Theme, status: button::Status) -> button::Style {
     button::Style { background: None, text_color: if on { theme::accent() } else { Color::WHITE }, ..Default::default() }
 }
 
-// ---------- the "Kişiselleştir" panel ----------
+// ---------- the "Customise" panel ----------
 
 pub fn site_field(s: &Aero) -> El<'_> {
-    let input = text_input("Site ekle: adresini yaz, Enter’a bas", &s.site_input).id(s.field(SITE_ID));
+    let input = text_input(tr("Add a site: type its address, then press Enter"), &s.site_input).id(s.field(SITE_ID));
     small_field(s, input.on_input(Message::SiteInput).on_submit(Message::SiteAdd).size(13).padding([8, 14]))
 }
 
@@ -434,7 +437,7 @@ pub fn pictures(s: &Aero) -> El<'_> {
                 border: Border { radius: 12.0.into(), width: 2.0, color: if on { theme::accent() } else { Color::TRANSPARENT } },
                 ..Default::default()
             });
-            let label = text(b.name()).size(12).color(if on { theme::accent() } else { theme::TAB_TEXT });
+            let label = text(b.label()).size(12).color(if on { theme::accent() } else { theme::TAB_TEXT });
             button(column![face, label].spacing(5).align_x(Alignment::Center)).padding(0).on_press(Message::SetBackdrop(b)).style(word_style).into()
         })
         .collect();
@@ -445,7 +448,7 @@ pub fn pictures(s: &Aero) -> El<'_> {
     });
     // It would be copied into the profile, which a private window leaves alone.
     tiles.extend((!s.private).then(|| {
-        button(column![choose, text("Resim seç").size(12).color(theme::TAB_TEXT)].spacing(5).align_x(Alignment::Center))
+        button(column![choose, text(tr("Choose a picture")).size(12).color(theme::TAB_TEXT)].spacing(5).align_x(Alignment::Center))
             .padding(0)
             .on_press(Message::PickPicture)
             .style(word_style)
@@ -476,48 +479,48 @@ pub fn colors(s: &Aero) -> El<'_> {
 }
 
 pub fn own_color(s: &Aero) -> El<'_> {
-    crate::settings_page::chips([("Rengi duvar kâğıdından al", s.settings.accent.is_none(), Message::SetAccent(None))])
+    crate::settings_page::chips([(tr("Take the colour from the wallpaper"), s.settings.accent.is_none(), Message::SetAccent(None))])
 }
 
 pub fn personalize(s: &Aero) -> Vec<El<'_>> {
     let st = &s.settings;
     let head = |t| container(text(t).size(14).font(SEMIBOLD)).padding(Padding { top: 14.0, bottom: 8.0, ..Padding::ZERO });
-    let mut items: Vec<El> = vec![head("Duvar kâğıdı").into(), pictures(s)];
+    let mut items: Vec<El> = vec![head(tr("Wallpaper")).into(), pictures(s)];
     if let Some(by) = st.backdrop.credit() {
-        items.push(container(note(format!("Fotoğraf: {by}"))).padding(Padding { top: 8.0, ..Padding::ZERO }).into());
+        items.push(container(note(tr_with("Photo: {0}", &[&by]))).padding(Padding { top: 8.0, ..Padding::ZERO }).into());
     }
     if let Some(e) = &s.picture_error {
         items.push(text(e.as_str()).size(12).color(theme::DENIED_TEXT).into());
     }
     if st.backdrop != Backdrop::Plain {
-        items.push(head("Resmi karart").into());
+        items.push(head(tr("Darken the picture")).into());
         items.push(crate::settings_page::chips([0u8, 20, 40, 60].map(|d| {
-            (if d == 0 { "Kapalı".to_string() } else { format!("%{d}") }, st.dim == d, Message::SetDim(d))
+            (if d == 0 { tr("Off").to_string() } else { tr_with("{0}%", &[&d]) }, st.dim == d, Message::SetDim(d))
         })));
     }
 
-    items.push(head("Renk teması").into());
+    items.push(head(tr("Colour theme")).into());
     items.push(colors(s));
     items.push(Space::new().height(8).into());
     items.push(own_color(s));
 
-    items.push(head("Ana sayfada göster").into());
+    items.push(head(tr("Show on the home page")).into());
     items.push(crate::settings_page::chips([
-        ("Saat", st.home_clock, Message::SetHomeClock(!st.home_clock)),
-        ("Siteler", st.home_sites, Message::SetHomeSites(!st.home_sites)),
+        (tr("Clock"), st.home_clock, Message::SetHomeClock(!st.home_clock)),
+        (tr("Sites"), st.home_sites, Message::SetHomeSites(!st.home_sites)),
     ]));
     if st.home_clock {
-        items.push(head("Saatin yazı tipi").into());
-        items.push(crate::settings_page::chips(ClockFont::ALL.map(|f| (f.name(), st.clock_font == f, Message::SetClockFont(f)))));
+        items.push(head(tr("Typeface of the clock")).into());
+        items.push(crate::settings_page::chip_lines(ClockFont::ALL.map(|f| (f.label(), st.clock_font == f, Message::SetClockFont(f)))));
     }
-    items.push(head("Sekme çubuğu").into());
+    items.push(head(tr("Tab bar")).into());
     items.push(crate::settings_page::chips(
-        [("Üstte", TabLayout::Top), ("Solda", TabLayout::Left)].map(|(n, l)| (n, st.tab_layout == l, Message::SetLayout(l))),
+        [(tr("Top"), TabLayout::Top), (tr("Left"), TabLayout::Left)].map(|(n, l)| (n, st.tab_layout == l, Message::SetLayout(l))),
     ));
-    items.push(head("Kendi sitelerin").into());
+    items.push(head(tr("Your own sites")).into());
     items.push(site_field(s));
     items.push(Space::new().height(4).into());
-    items.push(note("Bir siteyi kaldırmak için alttaki çubukta ona sağ tıkla."));
+    items.push(note(tr("To remove a site, right-click it in the bar below.")));
     items
 }
 

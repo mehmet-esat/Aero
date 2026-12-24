@@ -14,6 +14,7 @@ use crate::{downloads, home, icons, settings_page, setup, theme};
 use aero_core::engine::{Busy, Download, DownloadState};
 use aero_core::filter::{Danger, site_of};
 use aero_core::ids::{GroupId, TabId};
+use aero_core::lang::{self, tr, tr_with};
 use aero_core::shortcuts::Shortcut;
 use aero_core::tabs::{Group, Tab, TabState};
 use iced::widget::svg::Handle;
@@ -98,9 +99,9 @@ pub fn action<'a>(label: &'a str, main: bool, on: Message) -> El<'a> {
 
 fn tab_title(t: &Tab) -> String {
     if t.state == TabState::NewTab {
-        "Yeni sekme".into()
+        tr("New tab").into()
     } else if t.state == TabState::Settings {
-        "Ayarlar".into()
+        tr("Settings").into()
     } else if !t.title.is_empty() {
         t.title.clone()
     } else {
@@ -478,7 +479,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
         icon_btn(icons::star(), live.then_some(Message::ToggleBookmark))
     };
     let zoom = (s.active_zoom() != 100).then(|| {
-        button(text(format!("%{}", s.active_zoom())).size(12)).padding([5, 8]).on_press(Message::ZoomReset).style(btn_style(None))
+        button(text(tr_with("{0}%", &[&s.active_zoom()])).size(12)).padding([5, 8]).on_press(Message::ZoomReset).style(btn_style(None))
     });
     let translated = live && s.is_translated();
     let translate = (translated || live && s.is_foreign()).then(|| {
@@ -493,7 +494,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
     let right = 51.0 + if zoom.is_some() { 54.0 } else { 0.0 } + buttons as f32 * 42.0;
     let address = field(
         s,
-        text_input("Ara veya adres gir", &s.address)
+        text_input(tr("Search or enter address"), &s.address)
             .id(s.field(ADDRESS_ID))
             .on_input(Message::AddressInput)
             .on_submit(Message::AddressSubmit)
@@ -583,7 +584,7 @@ fn puzzle(s: &Aero) -> Option<El<'_>> {
 /// There is a new Aero: stays until it is installed, whatever became of the bar.
 fn update_button(s: &Aero) -> Option<El<'_>> {
     s.update.new_version()?;
-    let label = container(text("Güncelle").size(12).font(SEMIBOLD).color(theme::go_text())).center_x(theme::UPDATE_W - 2.0).center_y(28);
+    let label = container(text(tr("Update")).size(12).font(SEMIBOLD).color(theme::go_text())).center_x(theme::UPDATE_W - 2.0).center_y(28);
     let style = |t: &iced::Theme, status| button::Style {
         border: Border { radius: 14.0.into(), ..Border::default() },
         ..btn_style(Some(theme::go_bg()))(t, status)
@@ -671,16 +672,22 @@ fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
 
 /// A new version is there, or was just installed; or the last run ended with an error.
 fn news_bar(s: &Aero) -> Option<El<'_>> {
-    let notes = |v| ("Yenilikler", Message::OpenOwn(update::notes(v)));
+    let notes = |v| (tr("What’s new"), Message::OpenOwn(update::notes(v)));
     let (what, (more, open), install) = match s.news? {
         News::Update => {
             let v = s.update.new_version()?;
             let ready = matches!(s.update, UpdateState::Ready(..));
-            let what = if ready { "indirildi, kurulmaya hazır." } else { "çıktı." };
-            (format!("Aero {v} {what}"), notes(v), Some(if ready { "Kur ve yeniden başlat" } else { "İndir ve kur" }))
+            if ready {
+                (tr_with("Aero {0} is downloaded and ready to install.", &[&v]), notes(v), Some(tr("Install and restart")))
+            } else {
+                (tr_with("Aero {0} is out.", &[&v]), notes(v), Some(tr("Download and install")))
+            }
         }
-        News::Updated => (format!("Aero güncellendi. Artık {} sürümünü kullanıyorsun.", env!("CARGO_PKG_VERSION")), notes(env!("CARGO_PKG_VERSION")), None),
-        News::Crashed => ("Aero geçen sefer bir hata yüzünden kapandı.".into(), ("Sorunu bildir", Message::OpenOwn(report::form())), None),
+        News::Updated => {
+            let v = env!("CARGO_PKG_VERSION");
+            (tr_with("Aero was updated. You are now using version {0}.", &[&v]), notes(v), None)
+        }
+        News::Crashed => (tr("Aero closed because of an error last time.").into(), (tr("Report the problem"), Message::OpenOwn(report::form())), None),
     };
     let what = text(what).size(13).color(Color::WHITE).wrapping(text::Wrapping::None);
     let line = row![
@@ -702,14 +709,14 @@ fn notice_bar(s: &Aero) -> Option<El<'_>> {
 /// On an extension's page in the store, whose own button works only in Chrome.
 fn store_bar(s: &Aero) -> Option<El<'_>> {
     let (what, add) = match s.store_offer() {
-        Some(_) if s.fetching => ("Eklenti indiriliyor...", None),
+        Some(_) if s.fetching => (tr("Downloading the extension..."), None),
         Some(id) => (
-            "Bu eklenti Aero'ya eklenebilir.",
-            Some(action("Aero'ya ekle", true, Message::FetchExtension(id.to_string()))),
+            tr("This extension can be added to Aero."),
+            Some(action(tr("Add to Aero"), true, Message::FetchExtension(id.to_string()))),
         ),
         None if s.shows_restart() => (
-            "Eklenti şimdi çalıştırılamadı. Aero yeniden başlayınca çalışır, sekmelerin geri açılır.",
-            Some(action("Yeniden başlat", true, Message::Restart)),
+            tr("The extension could not be started now. It runs once Aero restarts; your tabs open again."),
+            Some(action(tr("Restart"), true, Message::Restart)),
         ),
         None => return None,
     };
@@ -725,10 +732,10 @@ fn find_bar(s: &Aero) -> Option<El<'_>> {
     let f = s.find.as_ref()?;
     let result = match (f.text.is_empty(), f.count) {
         (true, _) => String::new(),
-        (_, 0) => "Bulunamadı".into(),
+        (_, 0) => tr("Not found").into(),
         (_, n) => format!("{} / {n}", f.active),
     };
-    let input = text_input("Sayfada bul", &f.text)
+    let input = text_input(tr("Find in page"), &f.text)
         .id(s.field(FIND_ID))
         .on_input(Message::FindInput)
         .on_submit(Message::FindSubmit)
@@ -753,14 +760,14 @@ fn permission_bar(s: &Aero) -> Option<El<'_>> {
     let ask = s.asked()?;
     let choose = |c| Message::Answer(ask.id, c);
     // A frame of another site is asked about every time.
-    let always = ask.own.then(|| action("İzin ver", true, choose(Choice::Always)));
+    let always = ask.own.then(|| action(tr("Allow"), true, choose(Choice::Always)));
     Some(bar(
         row![
             icon(icons::shield(), theme::ICON, theme::accent()),
             container(text(permissions::question(ask)).size(13).wrapping(text::Wrapping::None)).clip(true).width(Length::Fill),
             always,
-            action("Bu sefer", !ask.own, choose(Choice::Once)),
-            action("Engelle", false, choose(Choice::Block)),
+            action(tr("This time"), !ask.own, choose(Choice::Once)),
+            action(tr("Block"), false, choose(Choice::Block)),
             icon_btn(icons::x(), Some(choose(Choice::Dismiss))),
         ]
         .spacing(8)
@@ -772,7 +779,7 @@ fn permission_bar(s: &Aero) -> Option<El<'_>> {
 /// gives itself away.
 fn fullscreen_hint(s: &Aero) -> Option<El<'_>> {
     let (x, y, w, h) = s.hint_rect()?;
-    let hint = container(text("Tam ekrandan çıkmak için Esc").size(14)).center_x(w).center_y(h).style(|_| container::Style {
+    let hint = container(text(tr("Press Esc to leave full screen")).size(14)).center_x(w).center_y(h).style(|_| container::Style {
         background: Some(Background::Color(theme::suggest_bg())),
         border: Border { radius: theme::HINT_RADIUS.into(), width: 1.0, color: theme::PANEL_BORDER },
         ..Default::default()
@@ -836,11 +843,11 @@ fn error_page<'a>(url: String, why: String) -> El<'a> {
     container(
         column![
             icon(icons::globe(), 40.0, theme::NAV_TEXT),
-            text("Sayfa açılamadı").size(24).font(SEMIBOLD),
+            text(tr("The page could not be opened")).size(24).font(SEMIBOLD),
             text(url).size(13).color(theme::MUTED_TEXT),
             text(why).size(13).color(theme::PLACEHOLDER),
             Space::new().height(8),
-            button(text("Yeniden dene").size(13).color(theme::go_text()))
+            button(text(tr("Try again")).size(13).color(theme::go_text()))
                 .padding([10, 18])
                 .on_press(Message::Retry)
                 .style(|_, _| button::Style {
@@ -862,12 +869,12 @@ fn danger_page<'a>(url: String, what: Danger) -> El<'a> {
     let site = site_of(&url).unwrap_or(url);
     let (title, about) = match what {
         Danger::Phishing => (
-            "Bu site sahte olabilir",
-            "Başka bir siteyi taklit edip parolanı ya da kart bilgilerini çalmak için kurulan siteler listesinde. Buraya hiçbir bilgini yazma.",
+            tr("This site may be fake"),
+            tr("It is on a list of sites made to look like another one and steal your password or card details. Do not enter anything here."),
         ),
         Danger::Malware => (
-            "Bu site zararlı olabilir",
-            "Bilgisayarına zararlı yazılım bulaştıran siteler listesinde. Buradan bir şey indirme.",
+            tr("This site may be harmful"),
+            tr("It is on a list of sites that infect computers with malware. Do not download anything from here."),
         ),
     };
     let page = column![
@@ -877,12 +884,12 @@ fn danger_page<'a>(url: String, what: Danger) -> El<'a> {
         text(about).size(14).color(theme::MUTED_TEXT).align_x(Alignment::Center),
         Space::new().height(10),
         row![
-            action("Güvenli yere dön", true, Message::LeaveDanger),
-            action("Riski alıyorum, yine de aç", false, Message::OpenAnyway),
+            action(tr("Back to safety"), true, Message::LeaveDanger),
+            action(tr("I accept the risk, open anyway"), false, Message::OpenAnyway),
         ]
         .spacing(10),
         Space::new().height(4),
-        note("Uyarı, bu bilgisayardaki listelerden geliyor. Adres kimseye gönderilmedi."),
+        note(tr("The warning comes from lists on this computer. The address was not sent to anyone.")),
     ];
     container(page.max_width(520).spacing(10).align_x(Alignment::Center)).center(Length::Fill).padding(20).into()
 }
@@ -964,7 +971,7 @@ pub fn extension_icon<'a>(e: &Extension, size: f32) -> El<'a> {
 fn offer(e: &Extension) -> Vec<El<'_>> {
     let name = column![
         text(&e.name).size(15).font(SEMIBOLD),
-        note(format!("Sürüm {}", e.version)),
+        note(tr_with("Version {0}", &[&e.version])),
     ]
     .spacing(2);
     let mut items: Vec<El> = vec![
@@ -976,23 +983,23 @@ fn offer(e: &Extension) -> Vec<El<'_>> {
         items.push(Space::new().height(8).into());
     }
     if e.powers.is_empty() {
-        items.push(note("Özel bir izin istemiyor."));
+        items.push(note(tr("Asks for no special permission.")));
     } else {
-        items.push(note("Eklersen şunları yapabilecek:"));
+        items.push(note(tr("If you add it, it can:")));
         items.extend(e.powers.iter().map(|p| text(format!("•  {p}")).size(13).into()));
     }
     if e.needs_click {
         items.push(Space::new().height(6).into());
-        items.push(note("Yalnızca tıklandığı sayfaya erişmek istiyor. Aero bu tür erişimi henüz veremiyor, bazı özellikleri çalışmayabilir."));
+        items.push(note(tr("It only wants the page on which it is clicked. Aero cannot give that kind of access yet, so some of its features may not work.")));
     }
     if !e.from_store {
         items.push(Space::new().height(6).into());
-        items.push(note("Mağazadan gelmiyor, kimse denetlemedi. Yalnızca güveniyorsan ekle."));
+        items.push(note(tr("It does not come from the store and nobody has checked it. Add it only if you trust it.")));
     }
     items.push(Space::new().height(12).into());
     let buttons = row![
-        action("Eklentiyi ekle", true, Message::InstallExtension),
-        action("Vazgeç", false, Message::ClosePanel),
+        action(tr("Add the extension"), true, Message::InstallExtension),
+        action(tr("Cancel"), false, Message::ClosePanel),
     ];
     items.push(buttons.spacing(8).into());
     items
@@ -1010,38 +1017,45 @@ fn extension_row<'a>(e: &'a Extension, works: bool) -> El<'a> {
         .into()
 }
 
+/// An entry of a menu, with the keys that do the same.
+fn with_keys(label: &str, keys: &str) -> String {
+    format!("{label}   ({})", lang::keys(keys))
+}
+
 fn mb(bytes: u64) -> String {
-    format!("{} MB", bytes.div_ceil(1024 * 1024))
+    format!("{} {}", bytes.div_ceil(1024 * 1024), lang::current().units[1])
 }
 
 /// Who takes how much memory, the largest first, and a way to get it back.
 fn memory(s: &Aero) -> Vec<El<'_>> {
-    let Some(all) = &s.usage else { return vec![note("Ölçülüyor...")] };
+    let Some(all) = &s.usage else { return vec![note(tr("Measuring..."))] };
     let mut items = vec![text(mb(all.total())).size(26).font(SEMIBOLD).into(), Space::new().height(10).into()];
     let mut tabs: Vec<(&Tab, u64)> = all.tabs.iter().filter_map(|(id, bytes)| Some((s.tabs.get(*id)?, *bytes))).collect();
     tabs.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+    // Room for that button, whose word is longer in other languages.
+    let sleep_w = 34.0 + 7.5 * tr("Sleep").chars().count() as f32;
     let line = |lead: Option<El<'static>>, name: String, about: Option<&'static str>, bytes: u64, act: Option<El<'static>>| -> El<'static> {
         // The list keeps this free for its scroll bar.
         let rest = if lead.is_some() { 0.0 } else { 10.0 };
         let name = text(name).size(14).color(Color::WHITE).wrapping(text::Wrapping::None);
         let name = container(column![name].push(about.map(note)).spacing(2)).clip(true).width(Length::Fill);
         let amount = container(text(mb(bytes)).size(13).color(theme::TAB_TEXT)).width(62).align_x(Alignment::End);
-        let act = container(act.unwrap_or_else(|| Space::new().into())).width(64).align_x(Alignment::End);
+        let act = container(act.unwrap_or_else(|| Space::new().into())).width(sleep_w).align_x(Alignment::End);
         row![].push(lead).push(name).push(amount).push(act).spacing(10).align_y(Alignment::Center).height(if about.is_some() { 46 } else { 38 }).padding(Padding { right: rest, ..Padding::ZERO }).into()
     };
-    let sleep = |id| -> El<'static> { action("Uyut", false, Message::SleepNow(id)) };
+    let sleep = |id| -> El<'static> { action(tr("Sleep"), false, Message::SleepNow(id)) };
     let rows: Vec<El<'_>> = tabs
         .into_iter()
         .map(|(t, bytes)| {
             let shown = s.tabs.is_shown(t.id);
             let why = s.stays_awake.get(&t.id).map(|why| match why {
-                Busy::Call => "Uyumadı: kamera ya da mikrofon açık",
-                Busy::Download => "Uyumadı: indirme sürüyor",
-                Busy::Text => "Uyumadı: yazdığın bir şey var",
-                Busy::Sound => "Uyumadı: ses çalıyor",
-                Busy::NoAnswer => "Uyumadı: sayfa yanıt vermiyor",
+                Busy::Call => tr("Awake: camera or microphone in use"),
+                Busy::Download => tr("Awake: a download is running"),
+                Busy::Text => tr("Awake: you have typed something"),
+                Busy::Sound => tr("Awake: playing sound"),
+                Busy::NoAnswer => tr("Awake: the page does not answer"),
             });
-            line(Some(tab_icon(s, t, theme::NAV_TEXT)), tab_title(t), why.or(shown.then_some("Ekranda")), bytes, (!shown).then(|| sleep(t.id)))
+            line(Some(tab_icon(s, t, theme::NAV_TEXT)), tab_title(t), why.or(shown.then_some(tr("On screen"))), bytes, (!shown).then(|| sleep(t.id)))
         })
         .collect();
     if !rows.is_empty() {
@@ -1050,18 +1064,18 @@ fn memory(s: &Aero) -> Vec<El<'_>> {
     }
     let elsewhere: u64 = all.tabs.iter().filter(|(id, _)| s.tabs.get(*id).is_none()).map(|(_, bytes)| bytes).sum();
     if s.several && elsewhere > 0 {
-        items.push(line(None, "Öteki pencereler".into(), None, elsewhere, None));
+        items.push(line(None, tr("Other windows").into(), None, elsewhere, None));
     }
     if all.extensions > 0 {
-        items.push(line(None, "Eklentiler".into(), None, all.extensions, None));
+        items.push(line(None, tr("Extensions").into(), None, all.extensions, None));
     }
-    items.push(line(None, "Aero'nun kendisi".into(), None, all.own, None));
+    items.push(line(None, tr("Aero itself").into(), None, all.own, None));
     items.push(Space::new().height(8).into());
     if !s.can_sleep().is_empty() {
-        items.push(row![action("Arkadaki sekmeleri uyut", true, Message::SleepOthers)].into());
+        items.push(row![action(tr("Put background tabs to sleep"), true, Message::SleepOthers)].into());
         items.push(Space::new().height(8).into());
     }
-    items.push(note("Uyuyan sekme bellek harcamaz, tıklayınca yeniden yüklenir."));
+    items.push(note(tr("A sleeping tab uses no memory and loads again when you click it.")));
     items
 }
 
@@ -1073,8 +1087,8 @@ fn page_list<'a>(s: &Aero, rows: impl IntoIterator<Item = El<'a>>) -> El<'a> {
 fn download_row(d: &Download) -> El<'_> {
     let running = d.state == DownloadState::Running;
     let act = match d.state {
-        DownloadState::Running => Some(action("İptal", false, Message::CancelDownload(d.id))),
-        DownloadState::Done => Some(action("Klasörde göster", false, Message::ShowDownload(d.path.clone()))),
+        DownloadState::Running => Some(action(tr("Stop"), false, Message::CancelDownload(d.id))),
+        DownloadState::Done => Some(action(tr("Show in folder"), false, Message::ShowDownload(d.path.clone()))),
         _ => None,
     };
     let bar = d.total.filter(|_| running).map(|total| {
@@ -1096,38 +1110,38 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
     let title = match p {
         Panel::Menu => {
             if let Some(v) = s.update.new_version() {
-                items.push(option(format!("Aero {v} hazır: kur ve yeniden başlat"), Message::InstallUpdate));
+                items.push(option(tr_with("Aero {0} is ready: install and restart", &[&v]), Message::InstallUpdate));
             }
-            items.push(option("Yeni sekme   (Ctrl+T)".into(), Message::NewTab));
-            items.push(option("Yeni pencere   (Ctrl+N)".into(), Message::NewWindow));
+            items.push(option(with_keys(tr("New tab"), "Ctrl+T"), Message::NewTab));
+            items.push(option(with_keys(tr("New window"), "Ctrl+N"), Message::NewWindow));
             if !s.private {
-                items.push(option("Gizli pencere   (Ctrl+Shift+N)".into(), Message::Shortcut(Shortcut::NewPrivate)));
+                items.push(option(with_keys(tr("Private window"), "Ctrl+Shift+N"), Message::Shortcut(Shortcut::NewPrivate)));
             }
-            items.push(option("Kapatılan sekmeyi aç   (Ctrl+Shift+T)".into(), Message::ReopenTab));
-            items.push(option("Sayfada bul   (Ctrl+F)".into(), Message::Shortcut(Shortcut::Find)));
+            items.push(option(with_keys(tr("Reopen a closed tab"), "Ctrl+Shift+T"), Message::ReopenTab));
+            items.push(option(with_keys(tr("Find in page"), "Ctrl+F"), Message::Shortcut(Shortcut::Find)));
             if s.tabs.active().is_some_and(|t| t.state.is_web()) {
-                let label = if s.is_translated() { "Çeviriyi geri al" } else { "Sayfayı çevir" };
+                let label = if s.is_translated() { tr("Undo the translation") } else { tr("Translate the page") };
                 items.push(option(label.into(), Message::Translate));
-                let label = if s.reading() == Some(true) { "Okuma modunu kapat   (F9)" } else { "Okuma modu   (F9)" };
-                items.push(option(label.into(), Message::Shortcut(Shortcut::Reader)));
+                let label = if s.reading() == Some(true) { tr("Leave the reading view") } else { tr("Reading view") };
+                items.push(option(with_keys(label, "F9"), Message::Shortcut(Shortcut::Reader)));
             }
-            items.push(option("Yer imleri".into(), Message::TogglePanel(Panel::Bookmarks)));
-            items.push(option("Geçmiş   (Ctrl+H)".into(), Message::TogglePanel(Panel::History)));
-            items.push(option("İndirilenler   (Ctrl+J)".into(), Message::TogglePanel(Panel::Downloads)));
+            items.push(option(tr("Bookmarks").into(), Message::TogglePanel(Panel::Bookmarks)));
+            items.push(option(with_keys(tr("History"), "Ctrl+H"), Message::TogglePanel(Panel::History)));
+            items.push(option(with_keys(tr("Downloads"), "Ctrl+J"), Message::TogglePanel(Panel::Downloads)));
             if let Some(t) = s.tabs.active() {
                 if s.tabs.partner(t.id).is_some() {
-                    items.push(option("Yan yana görünümü bitir".into(), Message::EndSplit(t.id)));
+                    items.push(option(tr("End the split view").into(), Message::EndSplit(t.id)));
                 } else if t.state != TabState::NewTab {
-                    items.push(option("Ekranı ikiye böl".into(), Message::ShowBeside(t.id)));
+                    items.push(option(tr("Split the screen").into(), Message::ShowBeside(t.id)));
                 }
             }
-            items.push(option("Tam ekran   (F11)".into(), Message::Shortcut(Shortcut::FullScreen)));
-            items.push(option("Yazdır   (Ctrl+P)".into(), Message::Shortcut(Shortcut::Print)));
-            items.push(option("Ayarlar".into(), Message::OpenSettings));
+            items.push(option(with_keys(tr("Full screen"), "F11"), Message::Shortcut(Shortcut::FullScreen)));
+            items.push(option(with_keys(tr("Print"), "Ctrl+P"), Message::Shortcut(Shortcut::Print)));
+            items.push(option(tr("Settings").into(), Message::OpenSettings));
             let asleep = s.tabs.iter().filter(|t| t.state == TabState::Sleeping).count();
             let memory = if s.memory > 0 { mb(s.memory) } else { "...".into() };
-            items.push(option(format!("Bellek: {memory}, uyuyan sekme: {asleep}"), Message::TogglePanel(Panel::Memory)));
-            "Menü"
+            items.push(option(tr_with("Memory: {0}, sleeping tabs: {1}", &[&memory, &asleep]), Message::TogglePanel(Panel::Memory)));
+            tr("Menu")
         }
         Panel::Profile => {
             let who: El = if s.private {
@@ -1141,46 +1155,46 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                 ..Default::default()
             });
             let (name, about) = match s.private {
-                true => ("Gizli pencere", "Kapanınca geçmiş ve çerezler silinir."),
-                false => (s.user.as_str(), "Kayıtların yalnızca bu bilgisayarda."),
+                true => (tr("Private window"), tr("History and cookies are deleted when it closes.")),
+                false => (s.user.as_str(), tr("Your data stays on this computer.")),
             };
             let name = column![text(name).size(15).font(SEMIBOLD), note(about)].spacing(3);
             items.push(row![face, name].spacing(12).align_y(Alignment::Center).into());
             items.push(Space::new().height(10).into());
             if !s.private {
-                items.push(option("Parolalar".into(), Message::OpenOwn(settings_page::PASSWORDS_URL.into())));
+                items.push(option(tr("Passwords").into(), Message::OpenOwn(settings_page::PASSWORDS_URL.into())));
             }
-            items.push(option("Yer imleri".into(), Message::TogglePanel(Panel::Bookmarks)));
-            items.push(option("Geçmiş   (Ctrl+H)".into(), Message::TogglePanel(Panel::History)));
-            items.push(option("Tarama verilerini temizle".into(), Message::OpenOwn(settings_page::CLEAR_URL.into())));
+            items.push(option(tr("Bookmarks").into(), Message::TogglePanel(Panel::Bookmarks)));
+            items.push(option(with_keys(tr("History"), "Ctrl+H"), Message::TogglePanel(Panel::History)));
+            items.push(option(tr("Clear browsing data").into(), Message::OpenOwn(settings_page::CLEAR_URL.into())));
             if !s.private {
-                items.push(option("Gizli pencere   (Ctrl+Shift+N)".into(), Message::Shortcut(Shortcut::NewPrivate)));
+                items.push(option(with_keys(tr("Private window"), "Ctrl+Shift+N"), Message::Shortcut(Shortcut::NewPrivate)));
             }
-            items.push(option("Renk ve duvar kâğıdı".into(), Message::TogglePanel(Panel::Personalize)));
-            items.push(option("Ayarlar".into(), Message::OpenSettings));
-            "Profil"
+            items.push(option(tr("Colour and wallpaper").into(), Message::TogglePanel(Panel::Personalize)));
+            items.push(option(tr("Settings").into(), Message::OpenSettings));
+            tr("Profile")
         }
         Panel::Downloads => {
             if s.downloads.list.is_empty() {
-                items.push(note("Bu oturumda indirme yok."));
+                items.push(note(tr("No downloads in this session.")));
             }
             let rows = column(s.downloads.list.iter().map(download_row)).width(Length::Fill);
             items.push(container(smooth(scrollable(rows).spacing(8))).max_height(340).into());
             if s.downloads.list.len() > s.downloads.running() {
-                items.push(option("Bitenleri listeden kaldır".into(), Message::ClearDownloads));
+                items.push(option(tr("Clear finished downloads").into(), Message::ClearDownloads));
             }
-            "İndirilenler"
+            tr("Downloads")
         }
         Panel::Bookmarks => {
             if s.bookmarks.is_empty() {
-                items.push(note("Henüz kayıt yok. Adres çubuğundaki yıldız ya da Ctrl+D ekler."));
+                items.push(note(tr("Nothing here yet. The star in the address bar or Ctrl+D adds a page.")));
             }
             let rows = s.bookmarks.iter().rev();
             items.push(page_list(s, rows.map(|b| page_row(&b.title, &b.url, Message::DropBookmark(b.id)))));
-            "Yer imleri"
+            tr("Bookmarks")
         }
         Panel::History => {
-            let input = text_input("Geçmişte ara", &s.history_query)
+            let input = text_input(tr("Search the history"), &s.history_query)
                 .id(s.field(HISTORY_ID))
                 .on_input(Message::HistoryInput)
                 .size(13)
@@ -1188,28 +1202,28 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(small_field(s, input));
             items.push(Space::new().height(6).into());
             if s.history.is_empty() {
-                items.push(note(if s.history_query.is_empty() { "Henüz kayıt yok." } else { "Bulunamadı." }));
+                items.push(note(if s.history_query.is_empty() { tr("Nothing here yet.") } else { tr("Nothing found.") }));
             }
             let rows = s.history.iter();
             items.push(page_list(s, rows.map(|h| page_row(&h.title, &h.url, Message::ForgetVisit(h.url.clone())))));
-            "Geçmiş"
+            tr("History")
         }
         Panel::HomeSite(url) => {
             if let Some(site) = s.home.sites.iter().find(|x| x.url == url) {
                 items.push(note(site.url.as_str()));
-                items.push(option("Yeni sekmede aç".into(), Message::OpenInTab(url.clone())));
+                items.push(option(tr("Open in a new tab").into(), Message::OpenInTab(url.clone())));
                 if !site.pinned {
-                    items.push(option("Ana sayfada hep göster".into(), Message::PinSite(url.clone(), site.name.clone())));
+                    items.push(option(tr("Always show on the home page").into(), Message::PinSite(url.clone(), site.name.clone())));
                 }
-                items.push(option("Ana sayfadan kaldır".into(), Message::HideSite(url)));
+                items.push(option(tr("Remove from the home page").into(), Message::HideSite(url)));
             }
-            "Site"
+            tr("Site")
         }
         Panel::AddSite => {
             items.push(home::site_field(s));
             items.push(Space::new().height(6).into());
-            items.push(note("Örnek: eksisozluk.com. Enter’a basınca çubuğa eklenir."));
-            "Site ekle"
+            items.push(note(tr("For example: wikipedia.org. Press Enter to add it to the bar.")));
+            tr("Add a site")
         }
         Panel::Extensions => {
             for e in &s.extensions.list {
@@ -1217,94 +1231,94 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             }
             if s.extensions.restart_due() {
                 items.push(Space::new().height(6).into());
-                items.push(note("Değişiklikler Aero yeniden başlayınca geçerli olur. Sekmelerin geri açılır."));
-                items.push(option("Aero'yu yeniden başlat".into(), Message::Restart));
+                items.push(note(tr("The changes take effect when Aero restarts. Your tabs open again.")));
+                items.push(option(tr("Restart Aero").into(), Message::Restart));
             }
-            items.push(option("Eklentileri yönet".into(), Message::OpenSettings));
-            "Eklentiler"
+            items.push(option(tr("Manage extensions").into(), Message::OpenSettings));
+            tr("Extensions")
         }
         Panel::Memory => {
             items = memory(s);
-            "Bellek"
+            tr("Memory")
         }
         Panel::AddExtension => {
             items = s.offered.as_ref().map(offer).unwrap_or_default();
-            "Eklenti eklensin mi?"
+            tr("Add this extension?")
         }
         Panel::Update => {
             let v = s.update.new_version().unwrap_or_default();
             items.push(text(format!("Aero {v}")).size(15).font(SEMIBOLD).into());
             items.push(Space::new().height(6).into());
             items.push(note(match s.update {
-                UpdateState::Ready(..) => "İndirildi ve denetlendi. Kurmak için Aero kapanır, yarım dakika kadar sonra sekmelerinle yeniden açılır.",
-                _ => "Önce indirilir (150 MB kadar), sonra Aero kapanıp sekmelerinle yeniden açılır.",
+                UpdateState::Ready(..) => tr("Downloaded and checked. To install it, Aero closes and opens again with your tabs after about half a minute."),
+                _ => tr("It is downloaded first (about 150 MB). Then Aero closes and opens again with your tabs."),
             }));
             items.push(Space::new().height(12).into());
             let buttons = row![
-                action("Kur ve yeniden başlat", true, Message::InstallUpdate),
-                action("Yenilikler", false, Message::OpenOwn(update::notes(v))),
-                action("Sonra", false, Message::ClosePanel),
+                action(tr("Install and restart"), true, Message::InstallUpdate),
+                action(tr("What’s new"), false, Message::OpenOwn(update::notes(v))),
+                action(tr("Later"), false, Message::ClosePanel),
             ];
             items.push(buttons.spacing(8).into());
-            "Güncelleme"
+            tr("Updates")
         }
         Panel::Quit => {
-            items.push(note(format!("{} indirme sürüyor. Aero kapanırsa yarım kalır.", s.downloads.running())));
-            items.push(option("Yine de kapat".into(), Message::QuitAnyway));
-            items.push(option("Vazgeç".into(), Message::ClosePanel));
-            "İndirme bitmedi"
+            items.push(note(tr_with("Downloads still running: {0}. They stop if Aero closes.", &[&s.downloads.running()])));
+            items.push(option(tr("Close anyway").into(), Message::QuitAnyway));
+            items.push(option(tr("Cancel").into(), Message::ClosePanel));
+            tr("A download is not finished")
         }
         Panel::Personalize => {
             items = home::personalize(s);
-            "Kişiselleştir"
+            tr("Customise")
         }
         Panel::Tab(id) => {
             let tab = s.tabs.get(id);
             let pinned = tab.is_some_and(|t| t.pinned);
             items.push(note(tab.map(tab_title).unwrap_or_default()));
-            let pin = if pinned { "Sabitlemeyi kaldır" } else { "Sekmeyi sabitle" };
+            let pin = if pinned { tr("Unpin the tab") } else { tr("Pin the tab") };
             items.push(option(pin.into(), Message::Pin(id, !pinned)));
             if tab.is_some_and(|t| t.state == TabState::Live) {
                 let muted = s.views.get(&id).is_some_and(|v| v.muted);
-                items.push(option(if muted { "Sekmenin sesini aç" } else { "Sekmeyi sustur" }.into(), Message::Mute(id, !muted)));
+                items.push(option(if muted { tr("Unmute the tab") } else { tr("Mute the tab") }.into(), Message::Mute(id, !muted)));
                 if !s.tabs.is_shown(id) {
-                    items.push(option("Sekmeyi uyut".into(), Message::SleepNow(id)));
+                    items.push(option(tr("Put the tab to sleep").into(), Message::SleepNow(id)));
                 }
             }
             if s.tabs.partner(id).is_some() {
-                items.push(option("Yan yana görünümü bitir".into(), Message::EndSplit(id)));
-                items.push(option("Yerlerini değiştir".into(), Message::SwapSides(id)));
+                items.push(option(tr("End the split view").into(), Message::EndSplit(id)));
+                items.push(option(tr("Swap the sides").into(), Message::SwapSides(id)));
             } else if let Some(front) = s.tabs.active() {
                 let new = |t: &Tab| t.state == TabState::NewTab;
                 if front.id == id && !new(front) {
-                    items.push(option("Yanına yeni sekme aç".into(), Message::ShowBeside(id)));
+                    items.push(option(tr("Open a new tab beside it").into(), Message::ShowBeside(id)));
                 } else if front.id != id && !(new(front) && tab.is_some_and(new)) {
-                    items.push(option("Öndeki sayfayla yan yana aç".into(), Message::ShowBeside(id)));
+                    items.push(option(tr("Open beside the page in front").into(), Message::ShowBeside(id)));
                 }
             }
             if s.tabs.len() > s.tabs.together(id).len() {
-                items.push(option("Yeni pencereye taşı".into(), Message::ToNewWindow(id)));
+                items.push(option(tr("Move to a new window").into(), Message::ToNewWindow(id)));
             }
             if s.several {
-                items.push(option("Öteki pencereye taşı".into(), Message::ToOtherWindow(id)));
+                items.push(option(tr("Move to the other window").into(), Message::ToOtherWindow(id)));
             }
             let own = tab.and_then(|t| t.group);
             match own {
-                Some(_) => items.push(option("Gruptan çıkar".into(), Message::LeaveGroup(id))),
-                None => items.push(option("Yeni grup yap".into(), Message::NewGroup(id))),
+                Some(_) => items.push(option(tr("Remove from the group").into(), Message::LeaveGroup(id))),
+                None => items.push(option(tr("New group").into(), Message::NewGroup(id))),
             }
             for g in s.tabs.groups().iter().filter(|g| Some(g.id) != own).take(6) {
-                let name = if g.name.trim().is_empty() { "Adsız grup" } else { g.name.trim() };
+                let name = if g.name.trim().is_empty() { tr("Unnamed group") } else { g.name.trim() };
                 let dot = container(fill(10.0, 10.0, group_color(g))).padding(Padding { right: 2.0, ..Padding::ZERO });
-                let label = row![dot, text(format!("{name} grubuna ekle")).size(14).color(Color::WHITE)].spacing(10).align_y(Alignment::Center);
+                let label = row![dot, text(tr_with("Add to group: {0}", &[&name])).size(14).color(Color::WHITE)].spacing(10).align_y(Alignment::Center);
                 items.push(button(label).width(Length::Fill).padding(12).on_press(Message::JoinGroup(id, g.id)).style(btn_style(None)).into());
             }
-            items.push(option("Sekmeyi kapat   (Ctrl+W)".into(), Message::CloseTab(id)));
-            "Sekme"
+            items.push(option(with_keys(tr("Close the tab"), "Ctrl+W"), Message::CloseTab(id)));
+            tr("Tab")
         }
         Panel::Group(id) => {
             let Some(g) = s.tabs.group(id) else { return Space::new().into() };
-            let name = text_input("Grubun adı", &g.name)
+            let name = text_input(tr("Name of the group"), &g.name)
                 .id(s.field(GROUP_NAME_ID))
                 .on_input(move |t| Message::GroupName(id, t))
                 .on_submit(Message::ClosePanel)
@@ -1321,34 +1335,34 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                 button(dot).padding(5).on_press(Message::GroupColor(id, i as u8)).style(btn_style(None)).into()
             });
             items.push(container(row(colors).spacing(4)).padding([8, 0]).into());
-            items.push(option("Grupta yeni sekme".into(), Message::NewTabInGroup(id)));
-            let fold = if g.collapsed { "Sekmelerini göster" } else { "Sekmelerini gizle" };
+            items.push(option(tr("New tab in the group").into(), Message::NewTabInGroup(id)));
+            let fold = if g.collapsed { tr("Show its tabs") } else { tr("Hide its tabs") };
             items.push(option(fold.into(), Message::CollapseGroup(id, !g.collapsed)));
-            items.push(option("Grubu dağıt, sekmeler kalsın".into(), Message::DissolveGroup(id)));
+            items.push(option(tr("Ungroup, keep the tabs").into(), Message::DissolveGroup(id)));
             let count = s.tabs.in_group(id).count();
-            items.push(option(format!("Gruptaki {count} sekmeyi kapat"), Message::CloseGroup(id)));
-            "Sekme grubu"
+            items.push(option(tr_with("Close the tabs of the group ({0})", &[&count]), Message::CloseGroup(id)));
+            tr("Tab group")
         }
         Panel::Site => {
             let site = s.active_site().unwrap_or_default();
             let on = s.filter.is_on(&site);
             items.push(note(if !s.settings.adblock {
-                "Engelleme ayarlardan kapatılmış.".to_string()
+                tr("Blocking is turned off in the settings.").to_string()
             } else if on {
-                format!("{site}: bu sayfada {} istek engellendi.", s.active_view().blocked)
+                tr_with("{0}: requests blocked on this page: {1}.", &[&site, &s.active_view().blocked])
             } else {
-                format!("{site}: engelleme bu sitede kapalı.")
+                tr_with("{0}: blocking is off for this site.", &[&site])
             }));
             if s.settings.adblock {
-                let label = if on { "Bu sitede kapat" } else { "Bu sitede aç" };
+                let label = if on { tr("Turn off for this site") } else { tr("Turn on for this site") };
                 items.push(option(label.into(), Message::SetBlocking(site.clone(), !on)));
             } else {
-                items.push(option("Ayarları aç".into(), Message::OpenSettings));
+                items.push(option(tr("Open the settings").into(), Message::OpenSettings));
             }
             items.push(Space::new().height(10).into());
-            items.push(note("Çerezler ve bu sayfanın sakladıkları silinir, sitedeki oturumun kapanır."));
-            items.push(option("Bu sitenin verilerini sil".into(), Message::ClearSite(site)));
-            "Bu site"
+            items.push(note(tr("Deletes cookies and what this page has stored. You are signed out of the site.")));
+            items.push(option(tr("Delete the data of this site").into(), Message::ClearSite(site)));
+            tr("This site")
         }
     };
 

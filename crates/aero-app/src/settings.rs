@@ -1,7 +1,8 @@
 //! UI settings, kept in the profile database.
 
 use crate::theme;
-use crate::translate::{Service, TARGETS};
+use crate::translate::Service;
+use aero_core::lang::{self, Language, tr};
 use aero_core::sleep::SleepPolicy;
 use aero_store::Store;
 use std::path::Path;
@@ -44,7 +45,11 @@ impl SearchEngine {
             SearchEngine::Google => "https://www.google.com/search?q={q}",
             SearchEngine::DuckDuckGo => "https://duckduckgo.com/?q={q}",
             SearchEngine::Bing => "https://www.bing.com/search?q={q}",
-            SearchEngine::Yandex => "https://yandex.com.tr/search/?text={q}",
+            SearchEngine::Yandex => match lang::current().code {
+                "tr" => "https://yandex.com.tr/search/?text={q}",
+                "ru" => "https://yandex.ru/search/?text={q}",
+                _ => "https://yandex.com/search/?text={q}",
+            },
         }
     }
 }
@@ -68,6 +73,16 @@ impl ClockFont {
             ClockFont::Heavy => "Kalın",
             ClockFont::Narrow => "Dar",
             ClockFont::Classic => "Klasik",
+        }
+    }
+
+    /// The name in the language of the interface; `name` is what is stored.
+    pub fn label(self) -> &'static str {
+        match self {
+            ClockFont::Modern => tr("Modern"),
+            ClockFont::Heavy => tr("Bold"),
+            ClockFont::Narrow => tr("Narrow"),
+            ClockFont::Classic => tr("Classic"),
         }
     }
 
@@ -174,6 +189,29 @@ impl Backdrop {
         }
     }
 
+    /// The name in the language of the interface; `name` is what is stored.
+    pub fn label(self) -> &'static str {
+        match self {
+            Backdrop::Orbit => tr("Orbit"),
+            Backdrop::Glacier => tr("Glacier"),
+            Backdrop::Lake => tr("Pier"),
+            Backdrop::Valley => tr("Valley"),
+            Backdrop::Tree => tr("Lone tree"),
+            Backdrop::Forest => tr("Misty forest"),
+            Backdrop::Bamboo => tr("Bamboo"),
+            Backdrop::Waterfall => tr("Waterfall"),
+            Backdrop::Bay => tr("Cove"),
+            Backdrop::Desert => tr("Desert night"),
+            Backdrop::Sunset => tr("Sunset"),
+            Backdrop::Bridge => tr("Bridge"),
+            Backdrop::Village => tr("Seaside town"),
+            Backdrop::Nebula => tr("Nebula"),
+            Backdrop::Earth => tr("Earth at night"),
+            Backdrop::Plain => tr("Plain colour"),
+            Backdrop::Own => tr("Your picture"),
+        }
+    }
+
     /// Who took the photo.
     pub fn credit(self) -> Option<&'static str> {
         Some(match self {
@@ -190,7 +228,7 @@ impl Backdrop {
             Backdrop::Bridge => "Anders Jildén / Unsplash",
             Backdrop::Village => "Jonas Lavoie-Levesque / Unsplash",
             Backdrop::Nebula => "NASA, ESA, CSA, STScI (James Webb)",
-            Backdrop::Earth => "NASA (Uluslararası Uzay İstasyonu)",
+            Backdrop::Earth => tr("NASA (International Space Station)"),
             Backdrop::Orbit | Backdrop::Plain | Backdrop::Own => return None,
         })
     }
@@ -213,6 +251,7 @@ const TAB_LAYOUT: &str = "tabs.layout";
 const SLEEP_MINUTES: &str = "sleep.minutes";
 const MEMORY_MB: &str = "sleep.memory_mb";
 const AUTO_UPDATE: &str = "update.auto";
+const LANGUAGE: &str = "app.language";
 
 /// What the settings page offers; 0 switches the limit off.
 pub const SLEEP_CHOICES: [u32; 4] = [5, 10, 30, 0];
@@ -220,6 +259,8 @@ pub const MEMORY_CHOICES: [u32; 4] = [300, 500, 1000, 0];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    /// Of the interface; also what sites are asked for.
+    pub language: &'static Language,
     pub tab_layout: TabLayout,
     /// Unused tabs sleep after this long.
     pub sleep_minutes: u32,
@@ -252,6 +293,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
+            language: lang::current(),
             tab_layout: TabLayout::default(),
             sleep_minutes: 10,
             memory_mb: 300,
@@ -264,7 +306,7 @@ impl Default for Settings {
             accent: None,
             clock: true,
             translator: Service::default(),
-            translate_to: "tr",
+            translate_to: lang::current().code,
             home_sites: true,
             home_clock: true,
             clock_font: ClockFont::default(),
@@ -287,6 +329,7 @@ impl Settings {
         let to = store.get_setting(TRANSLATE_TO).ok().flatten();
         let d = Settings::default();
         Settings {
+            language: saved_language(store).unwrap_or(d.language),
             tab_layout: if layout.as_deref() == Some("left") { TabLayout::Left } else { TabLayout::Top },
             sleep_minutes: number(SLEEP_MINUTES, d.sleep_minutes),
             memory_mb: number(MEMORY_MB, d.memory_mb),
@@ -303,7 +346,7 @@ impl Settings {
             clock: flag(CLOCK, d.clock),
             auto_update: flag(AUTO_UPDATE, d.auto_update),
             translator: Service::ALL.into_iter().find(|t| translator.as_deref() == Some(t.name())).unwrap_or(d.translator),
-            translate_to: TARGETS.iter().find(|t| to.as_deref() == Some(t.0)).map_or(d.translate_to, |t| t.0),
+            translate_to: to.and_then(|t| lang::find(&t)).map_or(d.translate_to, |l| l.code),
         }
     }
 
@@ -315,6 +358,7 @@ impl Settings {
         let (sleep, memory, dim) = (self.sleep_minutes.to_string(), self.memory_mb.to_string(), self.dim.to_string());
         let flag = |on| if on { "1" } else { "0" };
         let all = [
+            (LANGUAGE, self.language.code),
             (TAB_LAYOUT, layout),
             (SLEEP_MINUTES, &sleep),
             (MEMORY_MB, &memory),
@@ -354,6 +398,24 @@ impl Settings {
     }
 }
 
+fn saved_language(store: &Store) -> Option<&'static Language> {
+    lang::find(&store.get_setting(LANGUAGE).ok()??)
+}
+
+/// The one the user chose, or else that of Windows. Chromium wants to know it before
+/// anything else is loaded.
+pub fn language(profile: &Path) -> &'static Language {
+    use windows_sys::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
+    let db = profile.join("aero.db");
+    let saved = db.exists().then(|| Store::open(&db).ok()).flatten().and_then(|s| saved_language(&s));
+    saved.unwrap_or_else(|| {
+        let mut name = [0u16; 85];
+        // SAFETY: Windows is told how much fits into `name`.
+        let n = unsafe { LCIDToLocaleName(GetUserDefaultUILanguage().into(), name.as_mut_ptr(), name.len() as i32, 0) };
+        lang::closest(&String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize]))
+    })
+}
+
 /// The first Aero builds kept this one setting in `settings.ini`.
 fn from_ini(profile: &Path) -> Option<String> {
     let text = std::fs::read_to_string(profile.join("settings.ini")).ok()?;
@@ -371,6 +433,7 @@ mod tests {
         let nowhere = Path::new("no-such-profile");
         assert_eq!(Settings::load(&store, nowhere), Settings::default());
         let s = Settings {
+            language: lang::find("ru").unwrap(),
             tab_layout: TabLayout::Left,
             sleep_minutes: 0,
             memory_mb: 500,
@@ -383,7 +446,7 @@ mod tests {
             accent: Some("Nane".into()),
             clock: false,
             translator: Service::DeepL,
-            translate_to: "en",
+            translate_to: "de",
             home_sites: false,
             home_clock: false,
             clock_font: ClockFont::Classic,

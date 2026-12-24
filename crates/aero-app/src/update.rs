@@ -6,6 +6,7 @@
 //! find damage. The file is signed with a key that is not kept there, see
 //! `scripts/update-key.ps1`; without its signature nothing is downloaded.
 
+use aero_core::lang::{tr, tr_with};
 use crate::translate::agent;
 use serde_json::Value;
 use std::fs::File;
@@ -80,21 +81,24 @@ pub fn possible() -> bool {
 
 /// The version that is newer than this one, if there is one.
 pub fn look() -> Result<Option<Update>, String> {
-    let failed = |e: &dyn std::fmt::Display| format!("Güncelleme sorulamadı: {e}");
+    let failed = |e: &dyn std::fmt::Display| tr_with("Could not ask for an update: {0}", &[&e]);
     let mut answer = agent().get(releases() + "latest.json").call().map_err(|e| failed(&e))?;
     match answer.status().as_u16() {
         200 => {}
         // Nothing has been published yet.
         404 => return Ok(None),
-        code => return Err(failed(&format!("sunucu {code} dedi"))),
+        code => return Err(failed(&tr_with("the server said {0}", &[&code]))),
     }
     let text = answer.body_mut().read_to_string().map_err(|e| failed(&e))?;
-    let (found, signature) = parse(&text).ok_or_else(|| failed(&"yanıt anlaşılamadı"))?;
+    let (found, signature) = parse(&text).ok_or_else(|| failed(&tr("the answer was not understood")))?;
     if !newer(&found.version, env!("CARGO_PKG_VERSION")) {
         return Ok(None);
     }
     if !signed(&found, &signature, &keys()) {
-        return Err(format!("Aero {} bulundu ama imzası Aero’nun değil. Güvenlik için indirilmedi.", found.version));
+        return Err(tr_with(
+            "Aero {0} was found, but its signature is not Aero’s. It was not downloaded, for your safety.",
+            &[&found.version],
+        ));
     }
     Ok(Some(found))
 }
@@ -159,7 +163,7 @@ fn newer(found: &str, own: &str) -> bool {
 
 /// Downloads the installer and checks that it is the one that was announced.
 pub fn download(update: &Update, profile: &Path) -> Result<PathBuf, String> {
-    let failed = |e: &dyn std::fmt::Display| format!("Güncelleme indirilemedi: {e}");
+    let failed = |e: &dyn std::fmt::Display| tr_with("The update could not be downloaded: {0}", &[&e]);
     let file = folder(profile).join(&update.file);
     // From an earlier run that ended before it was installed.
     if hash_of(&file).is_ok_and(|h| h == update.sha256) {
@@ -169,7 +173,7 @@ pub fn download(update: &Update, profile: &Path) -> Result<PathBuf, String> {
     let request = agent().get(releases() + &update.file).config().timeout_global(Some(SLOWEST)).build();
     let mut answer = request.call().map_err(|e| failed(&e))?;
     if answer.status() != 200 {
-        return Err(failed(&format!("sunucu {} dedi", answer.status().as_u16())));
+        return Err(failed(&tr_with("the server said {0}", &[&answer.status().as_u16()])));
     }
     // Straight to the disk: it is larger than all of Aero in memory.
     let part = file.with_extension("part");
@@ -181,7 +185,7 @@ pub fn download(update: &Update, profile: &Path) -> Result<PathBuf, String> {
     let hash = { save }().and_then(|_| hash_of(&part)).map_err(|e| failed(&e))?;
     if hash != update.sha256 {
         tidy(profile);
-        return Err(failed(&"dosya bozuk ya da değiştirilmiş"));
+        return Err(failed(&tr("the file is broken or was changed")));
     }
     std::fs::rename(&part, &file).map_err(|e| failed(&e))?;
     Ok(file)

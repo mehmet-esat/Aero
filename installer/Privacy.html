@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Aero: Privacy</title>
+<style>
+  :root { color-scheme: light dark }
+  body { font: 16px/1.65 "Segoe UI", sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem }
+  h2 { margin-top: 2.2rem }
+  table { border-collapse: collapse; width: 100% } td, th { text-align: left; vertical-align: top; padding: .55rem 1.2rem .55rem 0; border-bottom: 1px solid #8884 }
+  li { margin: .35rem 0 }
+</style>
+<h1>Privacy</h1>
+<p>Aero has no account, no server of its own, no advertising and no usage statistics. Nothing is sent to the people who make it. This page tells what stays on your computer, and which addresses Aero connects to and why.</p>
+
+<h2>What stays on your computer</h2>
+<p>Everything is in <code>%LOCALAPPDATA%\Aero\Profile</code>:</p>
+<ul>
+  <li>History, bookmarks, open tabs, settings and site permissions.</li>
+  <li>Cookies, data stored by sites, and the cache.</li>
+  <li>Saved passwords and translation keys, encrypted for your Windows account.</li>
+  <li>If Aero ends with an error of its own, a record of that error (<code>crash.txt</code>). It is not sent by itself.</li>
+</ul>
+<p>History and cookies can be deleted in the settings. The uninstaller asks whether this folder should be deleted too. The history and cookies of a private window are deleted when it closes; downloads and bookmarks stay.</p>
+
+<h2>Where Aero connects to</h2>
+<p>Whoever is at the other end sees your IP address, as with any program.</p>
+<table>
+  <tr><th>Where</th><th>When</th><th>What is sent</th></tr>
+  <tr><td>The sites you open</td><td>When you open them</td><td>As in any browser. Addresses of advertisements and trackers are blocked</td></tr>
+  <tr><td>The search engine you chose</td><td>When you press Enter in the address field or on the home page</td><td>The words you search for. Nothing is sent while you type; suggestions come from your own history</td></tr>
+  <tr><td>GitHub</td><td>Half a minute after the start and every three hours</td><td>A look for a new version, nothing about you</td></tr>
+  <tr><td>easylist.to, gitlab.io, GitHub</td><td>Once a week; once or twice a day for the lists of fake sites</td><td>Filter lists are downloaded. They are searched on your computer, the addresses you visit are not sent</td></tr>
+  <tr><td>Google (Chromium components)</td><td>Now and then while Aero is open</td><td>Chromium renews its own security data. The versions of Chromium and Windows are sent</td></tr>
+  <tr><td>Google (Chrome Web Store)</td><td>When you install an extension, and once a day</td><td>The identifiers and versions of your extensions</td></tr>
+  <tr><td>Google or DeepL (translation)</td><td>Only when you ask for a page to be translated</td><td>The text of the page. The settings say which service gets it</td></tr>
+  <tr><td>Sites on the home page</td><td>If their icon is not known yet</td><td>A request for the icon</td></tr>
+</table>
+
+<h2>Sync</h2>
+<p>Off by default. If you turn it on, bookmarks and settings are encrypted with your password and written to a folder you choose. The program that carries the folder over, such as OneDrive, sees the files and cannot open them. History and passwords are not synced.</p>
+
+<h2>Extensions and problem reports</h2>
+<p>Extensions you install may collect data under their own rules. The permissions they ask for are shown before they are installed.</p>
+<p>The button for reporting a problem opens a public form on GitHub. It comes with the versions of Aero, Chromium and Windows and, after an error, the place in the code. Nothing is sent until you send it.</p>
+</html>

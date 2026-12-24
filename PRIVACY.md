@@ -1,6 +1,6 @@
 # Privacy
 
-Aero has no account, no server of its own, no advertising and no usage statistics. Nothing is sent to the people who make it. This is the English version of the page that comes with the browser (`installer/Gizlilik.html`, opened from Ayarlar, Hakkında). How the list below was measured is in [docs/notes/network.md](docs/notes/network.md).
+Aero has no account, no server of its own, no advertising and no usage statistics. Nothing is sent to the people who make it. The same page comes with the browser (`installer/Privacy.html`, and `installer/Gizlilik.html` in Turkish) and opens from Settings, About. How the list below was measured is in [docs/notes/network.md](docs/notes/network.md).
 
 ## What stays on your computer
 

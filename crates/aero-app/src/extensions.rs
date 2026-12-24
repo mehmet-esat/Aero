@@ -7,6 +7,7 @@
 
 use crate::translate::agent;
 use aero_core::engine::WantedExtension;
+use aero_core::lang::{self, tr, tr_with};
 use iced::widget::image::Handle;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -138,7 +139,7 @@ fn fix_addresses(manifest: &mut Value) -> bool {
 }
 
 fn write_manifest(folder: &Path, manifest: &Value) -> Result<(), String> {
-    std::fs::write(folder.join("manifest.json"), manifest.to_string()).map_err(|e| format!("manifest.json yazılamadı: {e}"))
+    std::fs::write(folder.join("manifest.json"), manifest.to_string()).map_err(|e| tr_with("manifest.json could not be written: {0}", &[&e]))
 }
 
 /// Deletes what removed extensions and old versions left behind. Only once
@@ -212,7 +213,7 @@ impl Extensions {
         std::fs::create_dir_all(&self.dir)
             .and_then(|()| std::fs::write(&new, text))
             .and_then(|()| std::fs::rename(&new, &file))
-            .map_err(|e| format!("Eklenti listesi yazılamadı: {e}"))
+            .map_err(|e| tr_with("The list of extensions could not be written: {0}", &[&e]))
     }
 
     pub fn get(&self, id: &str) -> Option<&Extension> {
@@ -276,7 +277,7 @@ impl Extensions {
             std::fs::create_dir_all(self.dir.join(&new.id))?;
             std::fs::rename(&new.folder, &folder)
         })();
-        moved.map_err(|e| format!("Eklenti yerine konamadı: {e}"))?;
+        moved.map_err(|e| tr_with("The extension could not be put in place: {0}", &[&e]))?;
         let on = self.get(&new.id).map_or(new.on, |old| old.on);
         if self.running.contains(&(new.id.clone(), new.version.clone())) {
             self.fresh.insert(new.id.clone());
@@ -327,12 +328,12 @@ fn service(kind: &str, id: &str, version: &str) -> String {
 
 /// Downloads an extension from the store and unpacks it, not yet added.
 pub fn fetch(id: &str, profile: &Path) -> Result<Extension, String> {
-    let failed = |e: &dyn std::fmt::Display| format!("Eklenti indirilemedi: {e}");
+    let failed = |e: &dyn std::fmt::Display| tr_with("The extension could not be downloaded: {0}", &[&e]);
     let mut answer = agent().get(service("redirect", id, "")).call().map_err(|e| failed(&e))?;
     match answer.status().as_u16() {
         200 => {}
-        204 => return Err("Mağaza bu eklentiyi bu Chromium sürümüne vermiyor.".into()),
-        code => return Err(failed(&format!("mağaza {code} dedi"))),
+        204 => return Err(tr("The store does not give this extension to this version of Chromium.").into()),
+        code => return Err(failed(&tr_with("the store said {0}", &[&code]))),
     }
     let crx = answer.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| failed(&e))?;
     unpack(&crx, id, &staging(profile, id)?)
@@ -355,7 +356,7 @@ pub fn update(old: &Extension, profile: &Path) -> Option<Extension> {
 fn staging(profile: &Path, name: &str) -> Result<PathBuf, String> {
     let to = dir(profile).join(format!("new-{name}"));
     let _ = std::fs::remove_dir_all(&to);
-    std::fs::create_dir_all(&to).map_err(|e| format!("Klasör açılamadı: {e}"))?;
+    std::fs::create_dir_all(&to).map_err(|e| tr_with("The folder could not be opened: {0}", &[&e]))?;
     Ok(to)
 }
 
@@ -368,17 +369,17 @@ pub fn from_folder(manifest: &Path, profile: &Path) -> Result<Extension, String>
             if kind.is_dir() {
                 copy(&entry.path(), &to, left)?;
             } else if kind.is_file() {
-                *left = left.checked_sub(entry.metadata()?.len()).ok_or_else(|| std::io::Error::other("klasör çok büyük"))?;
+                *left = left.checked_sub(entry.metadata()?.len()).ok_or_else(|| std::io::Error::other(tr("the folder is too big")))?;
                 std::fs::copy(entry.path(), to)?;
             }
         }
         Ok(())
     }
-    let from = manifest.parent().ok_or("Klasör bulunamadı.")?;
+    let from = manifest.parent().ok_or(tr("The folder was not found."))?;
     // More than one can be on its way.
     let name = from.to_string_lossy().bytes().fold(0u32, |n, b| n.wrapping_mul(31).wrapping_add(u32::from(b)));
     let to = staging(profile, &format!("folder-{name}"))?;
-    copy(from, &to, &mut MAX_BYTES.clone()).map_err(|e| format!("Klasör kopyalanamadı: {e}"))?;
+    copy(from, &to, &mut MAX_BYTES.clone()).map_err(|e| tr_with("The folder could not be copied: {0}", &[&e]))?;
     // Without a key Chromium would make the id from the path. This one stays the
     // same for the same folder, so choosing it again replaces the extension.
     let key = read_manifest(&to)?["key"].as_str().and_then(from_base64);
@@ -445,8 +446,8 @@ pub fn from_browser(other: &Path, profile: &Path) -> (Vec<Extension>, Vec<String
 
 /// Checks a package of the store and unpacks it.
 fn unpack(crx: &[u8], id: &str, to: &Path) -> Result<Extension, String> {
-    let (key, zip) = check_crx(crx, id).ok_or("Paketin imzası doğrulanamadı, eklenti kurulmadı.")?;
-    let broken = |e: &dyn std::fmt::Display| format!("Paket açılamadı: {e}");
+    let (key, zip) = check_crx(crx, id).ok_or(tr("The signature of the package could not be verified, so the extension was not installed."))?;
+    let broken = |e: &dyn std::fmt::Display| tr_with("The package could not be opened: {0}", &[&e]);
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| broken(&e))?;
     let mut left = MAX_BYTES;
     for i in 0..zip.len() {
@@ -463,7 +464,7 @@ fn unpack(crx: &[u8], id: &str, to: &Path) -> Result<Extension, String> {
         }
         let mut out = std::fs::File::create(&path).map_err(|e| broken(&e))?;
         let n = std::io::copy(&mut file.by_ref().take(left + 1), &mut out).map_err(|e| broken(&e))?;
-        left = left.checked_sub(n).ok_or_else(|| broken(&"çok büyük"))?;
+        left = left.checked_sub(n).ok_or_else(|| broken(&tr("too big")))?;
     }
     // With the store's own key it keeps the id it has in Chrome.
     set_key(to, key)?;
@@ -473,13 +474,13 @@ fn unpack(crx: &[u8], id: &str, to: &Path) -> Result<Extension, String> {
 }
 
 fn read_manifest(folder: &Path) -> Result<Value, String> {
-    let text = std::fs::read_to_string(folder.join("manifest.json")).map_err(|e| format!("manifest.json okunamadı: {e}"))?;
-    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("manifest.json bozuk: {e}"))
+    let text = std::fs::read_to_string(folder.join("manifest.json")).map_err(|e| tr_with("manifest.json could not be read: {0}", &[&e]))?;
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| tr_with("manifest.json is broken: {0}", &[&e]))
 }
 
 fn set_key(folder: &Path, key: &[u8]) -> Result<(), String> {
     let mut manifest = read_manifest(folder)?;
-    let all = manifest.as_object_mut().ok_or("manifest.json bozuk.")?;
+    let all = manifest.as_object_mut().ok_or(tr("manifest.json is broken."))?;
     all.insert("key".into(), to_base64(key).into());
     // Chromium refuses a folder with these; they are the store's.
     all.remove("update_url");
@@ -492,12 +493,12 @@ fn set_key(folder: &Path, key: &[u8]) -> Result<(), String> {
 fn describe(folder: &Path, id: &str) -> Result<Extension, String> {
     let m = read_manifest(folder)?;
     if m.get("theme").is_some() || m.get("app").is_some() {
-        return Err("Bu bir tema ya da uygulama; Aero yalnızca eklenti kurar.".into());
+        return Err(tr("This is a theme or an app; Aero installs only extensions.").into());
     }
     if m["manifest_version"].as_u64() != Some(3) {
-        return Err("Bu eklenti eski türde (Manifest V2). Chromium artık bunları çalıştırmıyor.".into());
+        return Err(tr("This extension is of the old kind (Manifest V2). Chromium no longer runs these.").into());
     }
-    let version = m["version"].as_str().filter(|v| is_version(v)).ok_or("Eklentinin sürümü okunamadı.")?;
+    let version = m["version"].as_str().filter(|v| is_version(v)).ok_or(tr("The version of the extension could not be read."))?;
     let words = words(folder, m["default_locale"].as_str());
     let text = |v: &Value| localize(v.as_str().unwrap_or_default(), &words);
     let page = |v: &Value| v.as_str().filter(|p| !p.is_empty()).map(str::to_string);
@@ -532,7 +533,7 @@ fn read_icon(folder: &Path, path: &str) -> Option<Handle> {
     Some(Handle::from_rgba(img.width(), img.height(), img.into_raw()))
 }
 
-/// The extension's own texts, Turkish where it has them.
+/// The extension's own texts, in the language of the interface where it has them.
 fn words(folder: &Path, default: Option<&str>) -> Value {
     let read = |lang: &str| {
         let text = std::fs::read_to_string(folder.join("_locales").join(lang).join("messages.json")).ok()?;
@@ -540,7 +541,9 @@ fn words(folder: &Path, default: Option<&str>) -> Value {
     };
     let default = default.filter(|d| d.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
     let mut all = serde_json::Map::new();
-    for found in [default.and_then(read), read("tr")].into_iter().flatten() {
+    let own = lang::current().code;
+    let own = read(own).or_else(|| read(lang::current().chromium.replace('-', "_").as_str()));
+    for found in [default.and_then(read), own].into_iter().flatten() {
         for (name, v) in found.as_object().into_iter().flatten() {
             all.insert(name.to_lowercase(), v["message"].clone());
         }
@@ -570,32 +573,33 @@ fn powers(m: &Value) -> Vec<String> {
 
     let mut all = Vec::new();
     if sites.iter().any(|s| s == "*" || s == "<all_urls>") {
-        all.push("Bütün sitelerdeki bilgilerini okuyabilir ve değiştirebilir".to_string());
+        all.push(tr("Read and change your data on all sites").to_string());
     } else if !sites.is_empty() {
         let first: Vec<&str> = sites.iter().take(4).map(String::as_str).collect();
         let more = sites.len().saturating_sub(4);
-        let more = if more > 0 { format!(" ve {more} site daha") } else { String::new() };
-        all.push(format!("Şu sitelerdeki bilgilerini okuyabilir ve değiştirebilir: {}{more}", first.join(", ")));
+        let first = first.join(", ");
+        let first = if more > 0 { tr_with("{0} and more: {1}", &[&first, &more]) } else { first };
+        all.push(tr_with("Read and change your data on these sites: {0}", &[&first]));
     }
     for (name, words) in [
-        ("history", "Gezinme geçmişini okuyabilir ve değiştirebilir"),
-        ("tabs", "Açık sekmelerinin adreslerini görebilir"),
-        ("webNavigation", "Hangi sayfalara gittiğini görebilir"),
-        ("topSites", "En çok gittiğin siteleri görebilir"),
-        ("bookmarks", "Chromium'un yer imlerini okuyabilir ve değiştirebilir"),
-        ("downloads", "İndirmelerini yönetebilir"),
-        ("clipboardRead", "Kopyaladıklarını okuyabilir"),
-        ("geolocation", "Konumunu görebilir"),
-        ("nativeMessaging", "Bilgisayarındaki başka programlarla konuşabilir"),
-        ("proxy", "İnternet bağlantını başka bir sunucudan geçirebilir"),
-        ("privacy", "Gizlilik ayarlarını değiştirebilir"),
-        ("contentSettings", "Sitelerin izinlerini değiştirebilir"),
-        ("management", "Diğer eklentileri yönetebilir"),
-        ("desktopCapture", "Ekranını yakalayabilir"),
-        ("tabCapture", "Sekmelerinin görüntüsünü yakalayabilir"),
-        ("debugger", "Sayfaların her şeyine erişebilir (hata ayıklayıcı)"),
-        ("declarativeNetRequest", "Sayfalardaki istekleri engelleyebilir"),
-        ("notifications", "Bildirim gösterebilir"),
+        ("history", tr("Read and change your browsing history")),
+        ("tabs", tr("See the addresses of your open tabs")),
+        ("webNavigation", tr("See which pages you visit")),
+        ("topSites", tr("See the sites you visit most")),
+        ("bookmarks", tr("Read and change Chromium’s bookmarks")),
+        ("downloads", tr("Manage your downloads")),
+        ("clipboardRead", tr("Read what you copy")),
+        ("geolocation", tr("See your location")),
+        ("nativeMessaging", tr("Talk to other programs on your computer")),
+        ("proxy", tr("Send your internet connection through another server")),
+        ("privacy", tr("Change your privacy settings")),
+        ("contentSettings", tr("Change the permissions of sites")),
+        ("management", tr("Manage other extensions")),
+        ("desktopCapture", tr("Capture your screen")),
+        ("tabCapture", tr("Capture the picture of your tabs")),
+        ("debugger", tr("Reach everything in your pages (debugger)")),
+        ("declarativeNetRequest", tr("Block requests of pages")),
+        ("notifications", tr("Show notifications")),
     ] {
         if asked.iter().any(|a| a == name) {
             all.push(words.to_string());
@@ -660,7 +664,7 @@ fn protobuf(mut m: &[u8]) -> Option<Vec<(u64, &[u8])>> {
 
 /// An extension's id: the start of its key's hash, written with a to p.
 fn id_of(key: &[u8]) -> Result<String, String> {
-    let hash = sha256(key).ok_or("Eklentinin kimliği hesaplanamadı.")?;
+    let hash = sha256(key).ok_or(tr("The identity of the extension could not be worked out."))?;
     Ok(hash[..16].iter().flat_map(|b| [b >> 4, b & 15]).map(|n| (b'a' + n) as char).collect())
 }
 
@@ -796,7 +800,7 @@ mod tests {
     fn a_package_is_checked_unpacked_and_kept() {
         let p = profile("store");
         let new = unpack(CRX, ID, &staging(&p, ID).unwrap()).unwrap();
-        assert_eq!((new.name.as_str(), new.version.as_str()), ("Örnek eklenti", "1.2.0"));
+        assert_eq!((new.name.as_str(), new.version.as_str()), ("Sample extension", "1.2.0"));
         assert_eq!(new.popup.as_deref(), Some("popup.html"));
         assert!(new.icon.is_some());
         // Chromium gets the same id from the key we put in.
@@ -913,9 +917,9 @@ mod tests {
     fn permissions_are_told_in_words() {
         let all = powers(&json!({ "permissions": ["tabs", "storage"], "host_permissions": ["*://*/*"] }));
         assert_eq!(all.len(), 2);
-        assert!(all[0].starts_with("Bütün siteler"));
+        assert!(all[0].starts_with("Read and change your data on all sites"));
         let some = powers(&json!({ "content_scripts": [{ "matches": ["https://*.youtube.com/*", "https://youtube.com/a"] }] }));
-        assert_eq!(some, ["Şu sitelerdeki bilgilerini okuyabilir ve değiştirebilir: youtube.com"]);
+        assert_eq!(some, ["Read and change your data on these sites: youtube.com"]);
         assert!(powers(&json!({ "permissions": ["storage", "activeTab"] })).is_empty());
     }
 

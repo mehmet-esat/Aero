@@ -2,6 +2,7 @@
 //! profile; nothing is ever sent. The user can open a form on GitHub, which comes with
 //! the versions and the place in the code, and with nothing about the pages.
 
+use aero_core::lang::{tr, tr_with};
 use std::panic::PanicHookInfo;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -58,9 +59,10 @@ pub fn form() -> String {
 }
 
 fn form_with(versions: &str, last: Option<&str>) -> String {
-    let mut body = format!("**Ne oldu?**\n\n\n**Ne yaparken oldu?**\n\n\n---\n{versions}\n");
+    let (what, how) = (tr("What happened?"), tr("What were you doing?"));
+    let mut body = format!("**{what}**\n\n\n**{how}**\n\n\n---\n{versions}\n");
     if let Some(at) = last.filter(|at| !at.is_empty()) {
-        body += &format!("Hatanın yeri: `{at}`\n");
+        body = body + &tr_with("Place of the error: `{0}`", &[&at]) + "\n";
     }
     Url::parse_with_params(FORM, [("body", body)]).map_or(FORM.into(), String::from)
 }

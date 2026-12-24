@@ -1,6 +1,6 @@
 # What Aero connects to
 
-`installer/Gizlilik.html` and `PRIVACY.md` tell the user where Aero connects to. This is
+`installer/Privacy.html`, `installer/Gizlilik.html` and `PRIVACY.md` tell the user where Aero connects to. This is
 how that was found out, so that it can be checked again with a new CEF version.
 
 - **Our own requests** all go through `translate::agent` or `lists.rs`: search for

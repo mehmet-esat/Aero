@@ -18,6 +18,7 @@ use aero_core::engine::{Busy, Engine, EngineEvent, MemoryUse, PermissionAnswer, 
 use aero_core::filter::{Danger, site_of};
 use aero_core::geometry::{PhysRect, logical_to_physical};
 use aero_core::ids::{GroupId, TabId};
+use aero_core::lang::{self, Language, tr, tr_with};
 use aero_core::omnibox::{Resolved, resolve, search_url};
 use aero_core::permission::Permission;
 use aero_core::shortcuts::{Mods, Shortcut, shortcut, vk};
@@ -196,6 +197,8 @@ pub struct Common {
     pub news: Option<News>,
     /// How the last import went.
     pub imported: Option<Result<String, String>>,
+    /// Another browser is being read.
+    pub importing: bool,
     pub clock: String,
     pub date: String,
     /// Memory of all of Aero's processes, as of the last look.
@@ -452,6 +455,7 @@ pub enum Message {
     Translate,
     SetTranslator(Service),
     SetTranslateTo(&'static str),
+    SetLanguage(&'static Language),
     KeyInput(String),
     KeySave,
     KeyForget,
@@ -621,6 +625,7 @@ impl Aero {
                 _ => updated.then_some(News::Updated),
             },
             imported: None,
+            importing: false,
             clock: clock_text(),
             date: date_text(),
             memory: 0,
@@ -943,7 +948,7 @@ impl Aero {
         let profile = self.profile.clone();
         self.update = UpdateState::Loading(u.clone());
         in_background(move || update::download(&u, &profile))
-            .map(|r| Message::UpdateLoaded(r.unwrap_or_else(|| Err("Güncelleme indirilemedi.".into()))))
+            .map(|r| Message::UpdateLoaded(r.unwrap_or_else(|| Err(tr("The update could not be downloaded.").into()))))
     }
 
     /// Shows the bar about Aero itself.
@@ -1307,7 +1312,7 @@ impl Aero {
             aero.spawn()
         };
         if let Err(e) = start() {
-            self.notice = Some(format!("Gizli pencere açılamadı: {e}"));
+            self.notice = Some(tr_with("The private window could not be opened: {0}", &[&e]));
         }
     }
 
@@ -1568,7 +1573,7 @@ impl Aero {
         if sync.busy {
             return Task::none();
         } else if typed.chars().count() < sync::SHORTEST {
-            sync.error = Some(format!("Parola en az {} harf olmalı.", sync::SHORTEST));
+            sync.error = Some(tr_with("The password needs at least {0} characters.", &[&sync::SHORTEST]));
             return Task::none();
         } else if !chosen.joins {
             match chosen.first.take() {
@@ -1577,7 +1582,7 @@ impl Aero {
                     return Task::none();
                 }
                 Some(first) if first != typed => {
-                    sync.error = Some("İki parola aynı değil. Baştan yaz.".into());
+                    sync.error = Some(tr("The two passwords are not the same. Start again.").into());
                     return Task::none();
                 }
                 Some(_) => {}
@@ -1616,7 +1621,7 @@ impl Aero {
                 Ok(true) => self.changed_elsewhere(),
                 Ok(false) => {}
                 Err(e) => {
-                    self.sync.fail(format!("Gelenler kaydedilemedi: {e}"));
+                    self.sync.fail(tr_with("What came in could not be saved: {0}", &[&e]));
                     return Task::none();
                 }
             }
@@ -2201,7 +2206,7 @@ impl Aero {
             Message::SetupDone => {
                 self.end_setup();
                 self.load_home();
-                if self.extensions.restart_due() {
+                if self.extensions.restart_due() || lang::restart_due() {
                     return self.handle(Message::Restart);
                 }
                 return self.show_active();
@@ -2294,7 +2299,7 @@ impl Aero {
                 let profile = self.profile.clone();
                 let kinds = "Resimler\0*.jpg;*.jpeg;*.png;*.webp;*.bmp\0";
                 return in_background(move || {
-                    wallpaper::choose("Duvar kâğıdı seç", kinds).map(|f| wallpaper::import(&f, &profile))
+                    wallpaper::choose(tr("Choose a wallpaper"), kinds).map(|f| wallpaper::import(&f, &profile))
                 })
                 .map(|r| Message::PicturePicked(r.flatten()));
             }
@@ -2427,6 +2432,18 @@ impl Aero {
                 self.key_input.clear();
                 self.has_key = self.translate_key().is_some();
             }
+            Message::SetLanguage(l) => {
+                let st = &mut self.settings;
+                // Unless the user has chosen another one for pages.
+                if st.translate_to == st.language.code {
+                    st.translate_to = l.code;
+                }
+                st.language = l;
+                lang::set(l);
+                self.settings.save(&self.store);
+                self.date = date_text();
+                self.load_home();
+            }
             Message::SetTranslateTo(code) => {
                 self.settings.translate_to = code;
                 self.settings.save(&self.store);
@@ -2464,7 +2481,7 @@ impl Aero {
             Message::PickExtension => {
                 let profile = self.profile.clone();
                 return in_background(move || {
-                    let file = wallpaper::choose("Eklentinin klasöründeki manifest.json dosyasını seç", "manifest.json\0manifest.json\0")?;
+                    let file = wallpaper::choose(tr("Choose the manifest.json file in the folder of the extension"), "manifest.json\0manifest.json\0")?;
                     Some(extensions::from_folder(&file, &profile))
                 })
                 .map(|r| Message::ExtensionReady(r.flatten()));
@@ -2529,26 +2546,32 @@ impl Aero {
             }
             Message::Import(from) => {
                 let (profile, name) = (self.profile.clone(), from.name.clone());
-                self.imported = Some(Ok(format!("{name} okunuyor...")));
+                self.imported = Some(Ok(tr_with("Reading {0}...", &[&name])));
+                self.importing = true;
                 return in_background(move || import::read(&from, &profile).map(Arc::new))
                     .map(move |found| Message::Imported(name.clone(), found));
             }
             Message::Imported(name, found) => {
-                let found = found.unwrap_or_else(|| Err(format!("{name} okunamadı.")));
+                self.importing = false;
+                let found = found.unwrap_or_else(|| Err(tr_with("{0} could not be read.", &[&name])));
                 self.imported = Some(found.and_then(|f| {
-                    let (marks, pages) =
-                        self.store.import(&f.bookmarks, &f.history).map_err(|e| format!("{name} aktarılamadı: {e}"))?;
+                    let done = self.store.import(&f.bookmarks, &f.history);
+                    let (marks, pages) = done.map_err(|e| tr_with("{0} could not be imported: {1}", &[&name, &e]))?;
                     let mut new = 0;
                     for e in &f.extensions {
                         self.extensions.add(e.clone())?;
                         new += 1;
                     }
-                    let mut said = format!("{name}: {marks} yeni yer imi, {pages} yeni sayfa ve {new} yeni eklenti aktarıldı.");
+                    let mut said = tr_with(
+                        "Imported from {0}: new bookmarks {1}, new pages {2}, new extensions {3}.",
+                        &[&name, &marks, &pages, &new],
+                    );
                     if new > 0 {
-                        said += " Eklentilerin içindeki ayarlar aktarılmaz.";
+                        said = said + " " + tr("The settings inside the extensions are not imported.");
                     }
                     if !f.left_out.is_empty() {
-                        said += &format!(" Chromium’un artık çalıştırmadığı eski eklentiler atlandı: {}.", f.left_out.join(", "));
+                        let old = tr_with("Old extensions that Chromium no longer runs were left out: {0}.", &[&f.left_out.join(", ")]);
+                        said = said + " " + &old;
                     }
                     Ok(said)
                 }));
@@ -2576,21 +2599,21 @@ impl Aero {
             Message::Measured(bytes) => self.memory = bytes,
             Message::MeasureTabs => self.engine.measure_tabs(),
             Message::SyncPick => {
-                return in_background(|| sync::pick_folder("Eşitleme dosyalarının duracağı klasör")).map(|f| Message::SyncFolder(f.flatten()));
+                return in_background(|| sync::pick_folder(tr("The folder for the sync files"))).map(|f| Message::SyncFolder(f.flatten()));
             }
             Message::SyncFolder(None) => {}
             Message::SyncFolder(Some(folder)) => {
                 self.sync.input.clear();
                 match sync::choose(&folder) {
                     Ok(chosen) => (self.sync.chosen, self.sync.error) = (Some(chosen), None),
-                    Err(e) => self.sync.error = Some(format!("Bu klasör kullanılamıyor: {e}")),
+                    Err(e) => self.sync.error = Some(tr_with("This folder cannot be used: {0}", &[&e])),
                 }
             }
             Message::SyncInput(t) => self.sync.input = t,
             Message::SyncPassword => return self.sync_password(),
             Message::SyncNow => return self.sync_now(),
             Message::SyncRead(found) => {
-                return match found.unwrap_or_else(|| Err("Eşitleme yarıda kaldı.".into())) {
+                return match found.unwrap_or_else(|| Err(tr("The sync was interrupted.").into())) {
                     Ok(found) => self.sync_merge(found),
                     Err(why) => {
                         self.sync.fail(why);
@@ -2602,7 +2625,7 @@ impl Aero {
                     }
                 };
             }
-            Message::SyncWritten(done) => match done.unwrap_or_else(|| Err("Eşitleme yarıda kaldı.".into())) {
+            Message::SyncWritten(done) => match done.unwrap_or_else(|| Err(tr("The sync was interrupted.").into())) {
                 Ok(()) => self.sync_done(),
                 Err(why) => self.sync.fail(why),
             },
@@ -2894,12 +2917,12 @@ impl Aero {
             }
             EngineEvent::DownloadRefused { url, .. } => {
                 let site = site_of(&url).unwrap_or(url);
-                self.notice = Some(format!("Dosya indirilmedi: {site}, zararlı dosya yayan siteler listesinde."));
+                self.notice = Some(tr_with("The file was not downloaded: {0} is on a list of sites that spread harmful files.", &[&site]));
                 self.sync_views();
             }
             EngineEvent::Crashed { tab } => {
                 let url = self.tabs.get(tab).map(|t| t.url.clone()).unwrap_or_default();
-                self.views.entry(tab).or_default().error = Some((url, Trouble::Failed("Sayfa beklenmedik şekilde kapandı.".into())));
+                self.views.entry(tab).or_default().error = Some((url, Trouble::Failed(tr("The page closed unexpectedly.").into())));
                 self.sync_views();
                 if self.fullscreen == Some(tab) {
                     return self.leave_fullscreen();
@@ -2963,7 +2986,7 @@ impl Aero {
             EngineEvent::ExtensionTab { url } => return self.open_tab(Some(url), true),
             EngineEvent::ExtensionsSet { working, error } => {
                 if let Some(e) = error {
-                    self.notice = Some(format!("Eklentilerde bir sorun çıktı: {e}"));
+                    self.notice = Some(tr_with("There was a problem with the extensions: {0}", &[&e]));
                 }
                 if let Some(want) = self.extensions.set(working) {
                     self.engine.set_extensions(want);
@@ -3038,7 +3061,7 @@ impl Aero {
                     match state {
                         Reading::Open => self.focus_page(),
                         Reading::Nothing => {
-                            self.notice = Some("Bu sayfada okunacak bir yazı bulunamadı.".into());
+                            self.notice = Some(tr("No text to read was found on this page.").into());
                             self.sync_views();
                         }
                         _ => {}
@@ -3243,14 +3266,17 @@ fn hwnd_of(w: &dyn window::Window) -> isize {
     }
 }
 
+/// Today as people write it in the language of the interface. Windows knows the names.
 fn date_text() -> String {
-    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-    const DAYS: [&str; 7] = ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"];
-    const MONTHS: [&str; 12] =
-        ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
-    let mut t = unsafe { std::mem::zeroed() };
-    unsafe { GetLocalTime(&mut t) };
-    format!("{} {} {}", t.wDay, MONTHS[(t.wMonth as usize + 11) % 12], DAYS[t.wDayOfWeek as usize % 7])
+    use windows_sys::Win32::Globalization::GetDateFormatEx;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (locale, date) = (wide(lang::current().locale), wide(lang::current().date));
+    let mut out = [0u16; 80];
+    // SAFETY: both texts end with a zero, and Windows is told how much fits into `out`.
+    let n = unsafe {
+        GetDateFormatEx(locale.as_ptr(), 0, std::ptr::null(), date.as_ptr(), out.as_mut_ptr(), out.len() as i32, std::ptr::null())
+    };
+    String::from_utf16_lossy(&out[..(n.max(1) - 1) as usize])
 }
 
 fn clock_text() -> String {

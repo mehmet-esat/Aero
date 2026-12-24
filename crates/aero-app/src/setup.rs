@@ -7,9 +7,10 @@ use crate::anim::{Steps, appear, button, part, smooth};
 use crate::app::{Aero, Message};
 use crate::frame::Part;
 use crate::settings::{SearchEngine, TabLayout};
-use crate::settings_page::{chips, item};
+use crate::settings_page::{chips, item, languages};
 use crate::view::{El, SEMIBOLD, action, btn_style, icon, note, window_buttons};
 use crate::{home, icons, theme};
+use aero_core::lang::{self, tr};
 use iced::widget::{Space, column, container, row, scrollable, space, stack, svg, text};
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
@@ -60,7 +61,7 @@ pub fn view(s: &Aero, at: usize) -> El<'_> {
 
 fn card(s: &Aero, step: Step, at: usize, count: usize) -> El<'_> {
     let content = match step {
-        Step::Welcome => return welcome(at, count),
+        Step::Welcome => return welcome(s, at, count),
         Step::Import => import(s),
         Step::Look => look(s),
         Step::Tabs => tabs(s),
@@ -68,11 +69,11 @@ fn card(s: &Aero, step: Step, at: usize, count: usize) -> El<'_> {
         Step::Ready => ready(s),
     };
     let (title, about) = match step {
-        Step::Import => ("Kaldığın yerden devam et", "Yer imlerin, geçmişin ve eklentilerin öteki tarayıcından kopyalanır. Orada hiçbir şey değişmez."),
-        Step::Look => ("Görünüm", "Yeni sekmenin duvar kâğıdını ve Aero'nun rengini seç."),
-        Step::Tabs => ("Sekmeler nerede dursun?", "Çok sekme açıyorsan soldaki sütun daha rahat."),
-        Step::Search => ("Arama ve gizlilik", "Adres çubuğuna yazdıkların seçtiğin arama motoruna gider."),
-        _ => ("Hazırsın", "Seçtiklerin kaydedildi. Hepsini sonradan Ayarlar'dan değiştirebilirsin."),
+        Step::Import => (tr("Carry on where you left off"), tr("Your bookmarks, history and extensions are copied from your other browser. Nothing changes there.")),
+        Step::Look => (tr("Look"), tr("Choose the wallpaper of new tabs and the colour of Aero.")),
+        Step::Tabs => (tr("Where should the tabs be?"), tr("If you open many tabs, the column on the left is more comfortable.")),
+        Step::Search => (tr("Search and privacy"), tr("What you type in the address bar goes to the search engine you choose.")),
+        _ => (tr("You are ready"), tr("Your choices are saved. You can change all of them later in the settings.")),
     };
     let head = column![text(title).size(27).font(SEMIBOLD), text(about).size(14).color(theme::MUTED_TEXT)].spacing(8);
     let content = column![head, content].spacing(24).width(Length::Fill);
@@ -80,11 +81,11 @@ fn card(s: &Aero, step: Step, at: usize, count: usize) -> El<'_> {
     // What comes next is on the right.
     let content = appear(("step", at), (44.0, 0.0), 620, content);
     let last = at + 1 == count;
-    let restart = last && s.extensions.restart_due();
+    let restart = last && (s.extensions.restart_due() || lang::restart_due());
     let next = match () {
-        _ if restart => "Bitir ve yeniden başlat",
-        _ if last => "Taramaya başla",
-        _ => "Devam",
+        _ if restart => tr("Finish and restart"),
+        _ if last => tr("Start browsing"),
+        _ => tr("Continue"),
     };
     column![container(content).height(Length::Fill), foot(at, count, next)].spacing(20).padding(PAD).into()
 }
@@ -92,7 +93,7 @@ fn card(s: &Aero, step: Step, at: usize, count: usize) -> El<'_> {
 /// Back, how far one is, and on.
 fn foot<'a>(at: usize, count: usize, next: &'a str) -> El<'a> {
     let side = |e, x| container(e).width(Length::Fill).align_x(x);
-    let back = button(text("Geri").size(14).color(theme::TAB_TEXT)).padding([10, 16]).on_press(Message::SetupStep(at.max(1) - 1)).style(btn_style(None));
+    let back = button(text(tr("Back")).size(14).color(theme::TAB_TEXT)).padding([10, 16]).on_press(Message::SetupStep(at.max(1) - 1)).style(btn_style(None));
     let dots = Steps { count, at, color: theme::accent() };
     row![side(El::from(back), Alignment::Start), El::from(dots), side(main_button(next, Message::SetupNext), Alignment::End)]
         .align_y(Alignment::Center)
@@ -110,24 +111,25 @@ fn main_button<'a>(label: &'a str, on: Message) -> El<'a> {
         .into()
 }
 
-fn welcome<'a>(at: usize, count: usize) -> El<'a> {
+fn welcome<'a>(s: &'a Aero, at: usize, count: usize) -> El<'a> {
     let come = |n: u64, e: El<'a>| appear(("welcome", n), (0.0, 22.0), 900, e).after(120 + n * 90);
-    let skip = button(text("Kurulumu atla").size(13).color(theme::TAB_TEXT)).padding([9, 14]).on_press(Message::SetupDone).style(btn_style(None));
+    let skip = button(text(tr("Skip the setup")).size(13).color(theme::TAB_TEXT)).padding([9, 14]).on_press(Message::SetupDone).style(btn_style(None));
     let words = column![
-        text("Aero'ya hoş geldin").size(38).font(SEMIBOLD),
-        text("Birkaç seçimle sana göre kuralım. Bir dakika sürer, istediğin adımı geçebilirsin.").size(15).color(theme::MUTED_TEXT),
+        text(tr("Welcome to Aero")).size(38).font(SEMIBOLD),
+        text(tr("Let’s set it up for you with a few choices. It takes a minute, and you can skip any step.")).size(15).color(theme::MUTED_TEXT),
     ]
     .spacing(14)
     .align_x(Alignment::Center);
     let middle = column![
         come(0, svg(icons::logo()).width(92).height(92).into()),
         come(1, words.into()),
-        come(2, column![main_button("Başlayalım", Message::SetupNext), skip].spacing(10).align_x(Alignment::Center).into()),
+        come(2, column![main_button(tr("Let’s start"), Message::SetupNext), skip].spacing(10).align_x(Alignment::Center).into()),
     ]
     .spacing(34)
     .align_x(Alignment::Center);
-    let promise = note("Hesap açman gerekmez. Geçmişin, yer imlerin ve parolaların yalnızca bu bilgisayarda durur.");
+    let promise = note(tr("You need no account. Your history, bookmarks and passwords stay on this computer only."));
     column![
+        languages(s),
         container(middle).center(Length::Fill),
         promise,
         Space::new().height(16),
@@ -152,20 +154,19 @@ fn boxed<'a>(content: impl Into<El<'a>>) -> El<'a> {
 }
 
 fn import(s: &Aero) -> El<'_> {
-    let reading = matches!(&s.imported, Some(Ok(how)) if how.ends_with("okunuyor..."));
     let rows = s.others.iter().map(|o| {
-        let take = (!reading).then(|| action("Aktar", true, Message::Import(o.clone())));
+        let take = (!s.importing).then(|| action(tr("Import"), true, Message::Import(o.clone())));
         let line = row![
             icon(icons::globe(), 20.0, theme::accent()),
             container(text(&o.name).size(15)).width(Length::Fill),
-            take.unwrap_or_else(|| container(note("Bekle...")).padding([7, 12]).into()),
+            take.unwrap_or_else(|| container(note(tr("Wait..."))).padding([7, 12]).into()),
         ];
         boxed(line.spacing(14).align_y(Alignment::Center))
     });
     let said = match &s.imported {
         Some(Ok(how)) => text(how).size(13).color(theme::accent()),
         Some(Err(why)) => text(why).size(13).color(theme::DENIED_TEXT),
-        None => text("Parolalar aktarılmaz; Ayarlar'daki parola sayfası onları dosyadan alabilir.").size(12).color(theme::PLACEHOLDER),
+        None => text(tr("Passwords are not imported; the password page in the settings can read them from a file.")).size(12).color(theme::PLACEHOLDER),
     };
     column(rows).spacing(10).push(Space::new().height(4)).push(said).into()
 }
@@ -195,8 +196,8 @@ fn tabs(s: &Aero) -> El<'_> {
             })
     };
     row![
-        one(TabLayout::Top, "Üstte", "Alışılmış yer. Sekme adları görünür."),
-        one(TabLayout::Left, "Solda", "Yalnızca simgeler. Sayfaya daha çok yer kalır."),
+        one(TabLayout::Top, tr("Top"), tr("The usual place. The names of the tabs are visible.")),
+        one(TabLayout::Left, tr("Left"), tr("Icons only. More room is left for the page.")),
     ]
     .spacing(16)
     .into()
@@ -259,43 +260,44 @@ fn sketch<'a>(layout: TabLayout) -> El<'a> {
 
 fn search(s: &Aero) -> El<'_> {
     let st = &s.settings;
-    let on_off = |on: bool, msg: fn(bool) -> Message| chips([("Açık", on, msg(true)), ("Kapalı", !on, msg(false))]);
+    let on_off = |on: bool, msg: fn(bool) -> Message| chips([(tr("On"), on, msg(true)), (tr("Off"), !on, msg(false))]);
     let engines = SearchEngine::ALL.map(|e| (e.name(), st.search == e, Message::SetSearch(e)));
     column![
-        boxed(item("Arama motoru", "", chips(engines))),
-        boxed(item("Reklam ve izleyicileri engelle", "Sayfalar daha hızlı açılır, daha az bellek harcar.", on_off(st.adblock, Message::SetAdblock))),
-        boxed(item("Açılışta son sekmeleri aç", "Kapalıyken Aero yeni sekmeyle başlar.", on_off(st.restore_session, Message::SetRestore))),
+        boxed(item(tr("Search engine"), "", chips(engines))),
+        boxed(item(tr("Block ads and trackers"), tr("Pages open faster and use less memory."), on_off(st.adblock, Message::SetAdblock))),
+        boxed(item(tr("Reopen the last tabs at the start"), tr("When this is off, Aero starts with a new tab."), on_off(st.restore_session, Message::SetRestore))),
     ]
     .spacing(10)
     .into()
 }
 
 fn ready(s: &Aero) -> El<'_> {
-    let key = |name: &'static str| {
+    let key = |name: String| {
         container(text(name).size(12).font(SEMIBOLD)).padding([4, 9]).style(|_| container::Style {
             background: Some(Background::Color(Color { a: 0.1, ..Color::WHITE })),
             border: Border { radius: 7.0.into(), ..Border::default() },
             ..Default::default()
         })
     };
-    let line = |keys: &'static str, what: &'static str| {
-        row![container(key(keys)).width(130), text(what).size(14).color(theme::MUTED_TEXT)].align_y(Alignment::Center)
+    let line = |keys: &str, what: &'static str| {
+        row![container(key(lang::keys(keys).replace('+', " + "))).width(170), text(what).size(14).color(theme::MUTED_TEXT)].align_y(Alignment::Center)
     };
     let keys = column![
-        line("Ctrl + T", "Yeni sekme"),
-        line("Ctrl + Shift + T", "Kapattığın sekmeyi geri aç"),
-        line("Ctrl + L", "Adres çubuğuna git"),
-        line("Ctrl + Shift + N", "Gizli pencere"),
+        line("Ctrl+T", tr("New tab")),
+        line("Ctrl+Shift+T", tr("Reopen a closed tab")),
+        line("Ctrl+L", tr("Go to the address bar")),
+        line("Ctrl+Shift+N", tr("Private window")),
     ]
     .spacing(10);
     column![
         boxed(item(
-            "Varsayılan tarayıcı",
-            "Öteki programlardaki bağlantılar Aero'da açılsın. Açılan Windows sayfasında Aero'yu seç.",
-            chips([("Varsayılan yap", false, Message::ChooseDefaultBrowser)]),
+            tr("Default browser"),
+            tr("Links in other programs open in Aero. Choose Aero on the Windows page that opens."),
+            chips([(tr("Make default"), false, Message::ChooseDefaultBrowser)]),
         )),
-        s.extensions.restart_due().then(|| note("Aktarılan eklentilerin çalışması için Aero bir kez yeniden başlayacak.")),
-        text("İşine yarayacak kısayollar").size(15).font(SEMIBOLD),
+        lang::restart_due().then(|| note(tr("Aero changes at once. Chromium’s own dialogs and the language sites are asked for change after a restart."))),
+        s.extensions.restart_due().then(|| note(tr("Aero restarts once so that the imported extensions work."))),
+        text(tr("Useful shortcuts")).size(15).font(SEMIBOLD),
         keys,
     ]
     .spacing(18)

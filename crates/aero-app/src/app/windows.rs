@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::view::{self, El};
+use aero_core::lang::tr;
 use aero_core::tabs::Moving;
 use iced::futures::SinkExt;
 use iced::{Element, Subscription, event, mouse};
@@ -95,7 +96,7 @@ pub fn run(
         (Windows { all: vec![first], used: vec![0], count: 1, ending: false }, Task::batch([open, task.map(|m| Sent::To(0, m))]))
     };
     iced::daemon(boot, Windows::update, Windows::view)
-        .title(|w: &Windows, _| if w.all[0].private { "Aero (gizli pencere)" } else { "Aero" }.to_string())
+        .title(|w: &Windows, _| if w.all[0].private { tr("Aero (private window)") } else { "Aero" }.to_string())
         .subscription(Windows::subscription)
         .theme(|_: &Windows, _| iced::Theme::Dark)
         .style(|_, _| iced::theme::Style { background_color: theme::window_bg(), text_color: iced::Color::WHITE })

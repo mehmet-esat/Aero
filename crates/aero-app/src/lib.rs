@@ -56,6 +56,7 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     let cli = Cli::from_env();
     let profile = cli.profile.clone().unwrap_or_else(cli::default_profile);
 
+    aero_core::lang::set(settings::language(&profile));
     if let Some(url) = &cli.smoke {
         return smoke::run(&profile, url, &sandbox);
     }
@@ -80,7 +81,7 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
         // The running Aero opens what we were given.
         Err(aero_engine::InitError::AlreadyRunning) => return 0,
         Err(aero_engine::InitError::Failed(e)) => {
-            eprintln!("Aero başlatılamadı: {e}");
+            eprintln!("Aero could not start: {e}");
             return 2;
         }
     };
@@ -101,11 +102,11 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
         }
     } else {
         // CEF's shutdown would wait forever for a page that did not close.
-        eprintln!("Aero: bir sayfa kapanmadı, süreç sonlandırılıyor");
+        eprintln!("Aero: a page did not close, ending the process");
         std::process::exit(0);
     }
     if let Err(e) = result {
-        eprintln!("Aero penceresi hata verdi: {e}");
+        eprintln!("Aero window: {e}");
         return 1;
     }
     0
@@ -140,7 +141,7 @@ fn start_again(profile: Option<std::path::PathBuf>, test_window: Option<(i32, i3
         next.arg("--test-window").arg(format!("{x},{y}"));
     }
     if let Err(e) = next.spawn() {
-        eprintln!("Aero yeniden başlatılamadı: {e}");
+        eprintln!("Aero could not start again: {e}");
     }
 }
 

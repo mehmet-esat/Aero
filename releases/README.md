@@ -1,6 +1,6 @@
 # Aero releases
 
-Installers for Aero, a web browser for Windows 11 built on Chromium. The interface is in Turkish.
+Installers for Aero, a web browser for Windows 11 built on Chromium. Up to version 0.3.0 the interface is in Turkish; later versions speak English, Turkish, German, French, Spanish and Russian, and start in the language of Windows.
 
 ## Install
 

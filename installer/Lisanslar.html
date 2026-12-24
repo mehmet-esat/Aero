@@ -1,27 +1,33 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <meta charset="utf-8">
-<title>Aero: Lisanslar</title>
+<title>Aero: Licences</title>
 <style>
   :root { color-scheme: light dark }
   body { font: 15px/1.6 "Segoe UI", sans-serif; max-width: 60rem; margin: 3rem auto; padding: 0 1.5rem }
   pre { white-space: pre-wrap; font: 12px/1.5 Consolas, monospace; padding: 1rem; border: 1px solid #8885; border-radius: 8px }
   table { border-collapse: collapse } td, th { text-align: left; padding: .2rem 1.5rem .2rem 0 }
   summary { cursor: pointer; padding: .3rem 0 }
+  :root:lang(tr) .en, :root:not(:lang(tr)) .tr { display: none }
 </style>
-<h1>Lisanslar</h1>
-<p>Aero açık kaynaktır (MIT). İçinde başkalarının yazdığı açık kaynak yazılımlar var; onların lisansları aşağıda, özgün dilinde. Chromium ve CEF'in lisansları ayrı dosyadadır: <a href="Chromium-CREDITS.html">Chromium-CREDITS.html</a>.</p>
-<p>Her paketin kaynak kodu adındaki bağlantıdadır. MPL-2.0 lisanslı paketler değiştirilmeden kullanılır.</p>
+<script>if (/^tr/i.test(navigator.language)) { document.documentElement.lang = 'tr'; document.title = 'Aero: Lisanslar' }</script>
+<h1><span class="en">Licences</span><span class="tr">Lisanslar</span></h1>
+<p class="en">Aero is open source (MIT). It contains open source software written by others; their licences are below. The licences of Chromium and CEF are in a file of their own: <a href="Chromium-CREDITS.html">Chromium-CREDITS.html</a>.</p>
+<p class="en">The source code of each package is behind the link on its name. Packages under MPL-2.0 are used unchanged.</p>
+<p class="tr">Aero açık kaynaktır (MIT). İçinde başkalarının yazdığı açık kaynak yazılımlar var; onların lisansları aşağıda, özgün dilinde. Chromium ve CEF'in lisansları ayrı dosyadadır: <a href="Chromium-CREDITS.html">Chromium-CREDITS.html</a>.</p>
+<p class="tr">Her paketin kaynak kodu adındaki bağlantıdadır. MPL-2.0 lisanslı paketler değiştirilmeden kullanılır.</p>
 <h2>Aero</h2>
 <pre>{{AERO}}</pre>
-<h2>Ana sayfadaki fotoğraflar</h2>
-<p>Unsplash fotoğrafları <a href="https://unsplash.com/license">Unsplash lisansıyla</a>, NASA görüntüleri <a href="https://www.nasa.gov/nasa-brand-center/images-and-media/">NASA'nın kullanım kurallarıyla</a> kullanılır; hepsi 2560x1440'a kırpıldı.</p>
+<h2><span class="en">Photos on the home page</span><span class="tr">Ana sayfadaki fotoğraflar</span></h2>
+<p class="en">The Unsplash photos are used under the <a href="https://unsplash.com/license">Unsplash licence</a>, the NASA pictures under <a href="https://www.nasa.gov/nasa-brand-center/images-and-media/">NASA's guidelines</a>; all were cropped to 2560x1440.</p>
+<p class="tr">Unsplash fotoğrafları <a href="https://unsplash.com/license">Unsplash lisansıyla</a>, NASA görüntüleri <a href="https://www.nasa.gov/nasa-brand-center/images-and-media/">NASA'nın kullanım kurallarıyla</a> kullanılır; hepsi 2560x1440'a kırpıldı.</p>
 <table>
-<tr><th>Çeken</th><th>Kaynak</th></tr>
+<tr><th><span class="en">By</span><span class="tr">Çeken</span></th><th><span class="en">Source</span><span class="tr">Kaynak</span></th></tr>
 {{PHOTOS}}
 </table>
-<h2>Süzgeç listeleri</h2>
-<p>Aero ile gelmez, ilk açılışta kaynağından iner: <a href="https://easylist.to">EasyList ve EasyPrivacy</a>, <a href="https://gitlab.com/malware-filter">malware-filter</a> (sahte siteler listesi CC BY-SA 4.0), <a href="https://github.com/Phishing-Database/Phishing.Database">Phishing.Database</a> (MIT).</p>
-<h2>Rust paketleri</h2>
+<h2><span class="en">Filter lists</span><span class="tr">Süzgeç listeleri</span></h2>
+<p class="en">They do not come with Aero but are downloaded from their source at the first start: <a href="https://easylist.to">EasyList and EasyPrivacy</a>, <a href="https://gitlab.com/malware-filter">malware-filter</a> (its list of fake sites is CC BY-SA 4.0), <a href="https://github.com/Phishing-Database/Phishing.Database">Phishing.Database</a> (MIT).</p>
+<p class="tr">Aero ile gelmez, ilk açılışta kaynağından iner: <a href="https://easylist.to">EasyList ve EasyPrivacy</a>, <a href="https://gitlab.com/malware-filter">malware-filter</a> (sahte siteler listesi CC BY-SA 4.0), <a href="https://github.com/Phishing-Database/Phishing.Database">Phishing.Database</a> (MIT).</p>
+<h2><span class="en">Rust packages</span><span class="tr">Rust paketleri</span></h2>
 {{PACKAGES}}
 </html>

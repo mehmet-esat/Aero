@@ -1,8 +1,8 @@
 # Aero
 
-A web browser for Windows 11 that aims to use little memory. The engine is Chromium, through CEF. The interface is written in Rust with iced and drawn without a web page of its own. The interface is in Turkish.
+A web browser for Windows 11 that aims to use little memory. The engine is Chromium, through CEF. The interface is written in Rust with iced and drawn without a web page of its own. It speaks English, Turkish, German, French, Spanish and Russian.
 
-**Status:** version 0.3.0.
+**Status:** version 0.3.0. The languages other than Turkish are in the source and come with the next version.
 
 ![The home page of Aero: a large clock, a search field and a bar of sites over a photo of a glacier, with two tab groups in the title bar](docs/images/home.webp)
 
@@ -13,12 +13,13 @@ A web browser for Windows 11 that aims to use little memory. The engine is Chrom
 | ![An article in the dark reading view, with the tabs on the left](docs/images/reading-view.webp) | ![The customisation panel with the wallpapers, beside a home page with a photo of the Carina Nebula](docs/images/customise.webp) |
 | **Reading view.** The text without what is around it. The tabs are on the left here | **Look.** Fifteen wallpapers with a matching colour each, or a picture of your own |
 
-The pictures were taken shortly after version 0.3.0, with an empty profile. The articles in them are from the Turkish Wikipedia (CC BY-SA 4.0); who took the wallpapers is written in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md).
+The pictures were taken shortly after version 0.3.0, with an empty profile. The interface in them is set to Turkish, and the articles are from the Turkish Wikipedia (CC BY-SA 4.0); who took the wallpapers is written in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md).
 
 ## Features
 
 | Area | What is included |
 | --- | --- |
+| Languages | English, Turkish, German, French, Spanish and Russian. Aero starts in the language of Windows; the setup page and the settings change it at once, Chromium's own dialogs follow after a restart. Another language is one file, see [docs/notes/languages.md](docs/notes/languages.md) |
 | First start | A setup page in six short steps: import from another browser, wallpaper and colour, place of the tabs, search and blocking, default browser. Every step can be skipped, no account is needed, and the settings open it again |
 | Memory | Tabs that are not used go to sleep, with a time limit and a memory budget you can set. Every few seconds, processes that hold memory they no longer touch hand it back to Windows. A panel in the menu shows what each tab uses and puts one or all of the others to sleep with a click; a tab with a call, a download, sound or unsaved text stays awake and says why |
 | Blocking | Advertisements and trackers, including those on YouTube. Can be turned off per site |
@@ -28,9 +29,9 @@ The pictures were taken shortly after version 0.3.0, with an empty profile. The 
 | Split view | Two tabs side by side with a bar between them that can be moved. From the menu, from the menu of a tab, or by opening a link beside its page |
 | Several windows | Pull a tab out of the strip and it becomes a window of its own; let that go over the tabs of another window and it joins them. The page goes on as it is, a video keeps playing. Also from the menu of a tab, or `Ctrl` + `N` for an empty window. Settings, bookmarks and downloads are the same in all of them |
 | Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves: from a visit, from the browser you imported from, or by asking a site on the bar for its icon. They are deleted with the history |
-| Translation | In place, with Google and no key, or with Gemini or DeepL and your own key. Google's address for this is not an official service and may stop working |
+| Translation | In place, with Google and no key, or with Gemini or DeepL and your own key, into any language of the interface. Google's address for this is not an official service and may stop working |
 | Passwords | Saving, filling in, and a page to view and delete saved ones, through Chromium's password manager |
-| Extensions | Chrome extensions from the Chrome Web Store or from a folder. The package signature is checked and the requested permissions are listed in Turkish before anything is installed. Installing, switching off and removing work without a restart |
+| Extensions | Chrome extensions from the Chrome Web Store or from a folder. The package signature is checked and the requested permissions are listed in plain words before anything is installed. Installing, switching off and removing work without a restart |
 | Private window | A second window whose cookies, cache and history stay in memory and disappear when it closes. Downloads and bookmarks are kept |
 | Import | Bookmarks, history and extensions from Chrome, Edge, Brave and Vivaldi. What an extension has stored is not carried over, and Manifest V2 extensions are left out |
 | Profile menu | Passwords, bookmarks, history, clearing data, private window, look and settings in one place. Everything stays on this computer; there is no account |
@@ -41,7 +42,7 @@ The pictures were taken shortly after version 0.3.0, with an empty profile. The 
 | Updates | Looks half a minute after the start and every three hours at [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases) for a new version, checks that it is signed with Aero's own key, downloads it, checks its SHA-256 and says so with a bar and a button beside the profile. It is installed when you click; Aero then opens again with your tabs. The download can be made to wait for your click, too |
 | Everyday tools | Bookmarks, history, downloads, find in page, zoom, printing, site permissions, full screen, developer tools |
 | Security | Pages run in Chromium's sandbox. Translation keys are encrypted for your Windows account |
-| Privacy | No account, no server, no usage statistics. [PRIVACY.md](PRIVACY.md) lists what is stored and every place Aero connects to; the same page in Turkish comes with the browser |
+| Privacy | No account, no server, no usage statistics. [PRIVACY.md](PRIVACY.md) lists what is stored and every place Aero connects to; the same page comes with the browser, in English and Turkish |
 | Problem reports | A button in the settings opens a form on GitHub with the versions filled in. If Aero ended with an error of its own, it says so at the next start and adds the place in the code. Nothing is sent by itself |
 
 ## Measurements
@@ -64,6 +65,7 @@ These are the values once pages have settled. While a page loads, and while you 
 - **Extensions are partly supported.** The `activeTab` permission does not work, and extensions are off in private windows.
 - **Sync covers bookmarks and settings only**, and relies on another program to carry the files between computers.
 - **Fixes of Chromium arrive late.** Aero waits for ready-made CEF builds, which come out later than Chrome's own updates.
+- **The translations are young.** German, French, Spanish and Russian have not been read by a native speaker yet.
 - **After a restart all tabs are in one window**, whichever window they were in before.
 - **The installer is not signed**, so Windows warns when it is downloaded. The packaging script can sign everything as soon as there is a certificate, see [docs/notes/signing.md](docs/notes/signing.md).
 
@@ -98,7 +100,7 @@ To try a build without touching your own profile, start it with `aero.exe --prof
 
 | Crate | Responsibility |
 | --- | --- |
-| `aero-core` | Logic without a user interface: tabs, sleep rules, shortcuts, translation rules |
+| `aero-core` | Logic without a user interface: tabs, sleep rules, shortcuts, translation rules, and the texts of all languages |
 | `aero-engine` | The only crate that uses CEF |
 | `aero-store` | Settings, history and session in SQLite |
 | `aero-adblock` | Filter lists, blocking, and the lists of dangerous sites |
@@ -131,7 +133,7 @@ Problem reports and changes are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
-The notes in `docs/` are partly in Turkish, partly in English: measurements, CEF findings, the renderer, network requests, release steps and the design checklist.
+The notes in `docs/` are partly in Turkish, partly in English: measurements, CEF findings, the renderer, network requests, languages, release steps and the design checklist.
 
 ## Licence
 

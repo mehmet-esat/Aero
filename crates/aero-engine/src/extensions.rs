@@ -8,6 +8,7 @@ use crate::client::{Shared, s};
 use crate::runtime::open_hidden;
 use crate::ui_task::{on_ui, post_ui, post_ui_after};
 use aero_core::engine::{EngineEvent, WantedExtension};
+use aero_core::lang::tr;
 use cef::*;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -107,7 +108,7 @@ wrap_life_span_handler! {
             }
             let (shared, round, id) = (self.shared.clone(), self.round.clone(), browser.identifier());
             post_ui_after(PATIENCE_MS, move || {
-                round.end(&shared, None, Some("Chromium yanıt vermedi".into()));
+                round.end(&shared, None, Some(tr("Chromium did not answer").into()));
                 close(&shared, id);
             });
         }

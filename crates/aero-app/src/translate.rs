@@ -2,6 +2,7 @@
 //! behind Google's translate button for websites, which has no promise to stay.
 //! Gemini and DeepL work with the user's key.
 
+use aero_core::lang::{self, tr, tr_with};
 use aero_core::translate::Translator;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -27,16 +28,12 @@ impl Service {
 
     pub fn about(self) -> &'static str {
         match self {
-            Service::Google => "Sayfayı yerinde çevirir, anahtar istemez. Sayfadaki yazılar Google’a gider. Google bu yol için söz vermiyor, bir gün kapanabilir.",
-            Service::Gemini => "Sayfayı yerinde çevirir. Anahtar: aistudio.google.com. Sayfadaki yazılar Google’a gider.",
-            Service::DeepL => "Sayfayı yerinde çevirir. Anahtar: deepl.com/pro-api. Sayfadaki yazılar DeepL’e gider.",
+            Service::Google => tr("Translates in place and needs no key. The texts of the page go to Google. Google makes no promise for this way, it may stop working one day."),
+            Service::Gemini => tr("Translates in place. Key: aistudio.google.com. The texts of the page go to Google."),
+            Service::DeepL => tr("Translates in place. Key: deepl.com/pro-api. The texts of the page go to DeepL."),
         }
     }
 }
-
-/// Languages to translate into: code, name, name for a language model.
-pub const TARGETS: [(&str, &str, &str); 3] =
-    [("tr", "Türkçe", "Turkish"), ("en", "İngilizce", "English"), ("de", "Almanca", "German")];
 
 const GOOGLE: &str = "https://translate.googleapis.com/translate_a/t?client=gtx&sl=auto&format=html";
 
@@ -60,7 +57,7 @@ impl Keyed {
                 body,
             );
         }
-        let language = TARGETS.iter().find(|(c, ..)| *c == self.target).map_or("Turkish", |t| t.2);
+        let language = lang::find(&self.target).map_or("English", |l| l.english);
         let rules = format!(
             "Translate each string of the JSON array into natural, idiomatic {language}, as a native writer would put it. \
              The strings are consecutive texts of one web page; use the others as context. Keep names, numbers, code and \
@@ -110,20 +107,20 @@ impl Translator for Keyed {
             }
             req.send(body.to_string())
         };
-        let mut res = res.map_err(|e| format!("{name} yanıt vermedi: {e}"))?;
+        let mut res = res.map_err(|e| tr_with("{0} did not answer: {1}", &[&name, &e]))?;
         match res.status().as_u16() {
             200..=299 => {}
             400..=499 if self.service == Service::Google => {
-                return Err("Google şu an çeviri vermiyor. Biraz sonra yeniden dene ya da Ayarlar’dan başka bir çeviren seç.".into());
+                return Err(tr("Google gives no translations right now. Try again a little later, or choose another translator in the settings.").into());
             }
-            400 | 401 | 403 => return Err(format!("{name} anahtarı kabul etmedi. Ayarlar’dan kontrol et.")),
-            429 | 456 => return Err(format!("{name} kotan doldu.")),
-            code => return Err(format!("{name} hata verdi ({code}).")),
+            400 | 401 | 403 => return Err(tr_with("{0} did not accept the key. Check it in the settings.", &[&name])),
+            429 | 456 => return Err(tr_with("Your {0} quota is used up.", &[&name])),
+            code => return Err(tr_with("{0} gave an error ({1}).", &[&name, &code])),
         }
         let answer = res.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| e.to_string())?;
         let answer: Value = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
         let done = texts_in(self.service, &answer).filter(|t| Some(t.len()) == texts.as_array().map(Vec::len));
-        let done = done.ok_or_else(|| format!("{name} beklenmedik bir yanıt verdi."))?;
+        let done = done.ok_or_else(|| tr_with("{0} gave an unexpected answer.", &[&name]))?;
         serde_json::to_string(&done).map_err(|e| e.to_string())
     }
 }

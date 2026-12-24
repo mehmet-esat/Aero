@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-Please do not describe a security problem in a public issue. Use "Report a vulnerability" in the Security tab of this repository, which only the maintainer can read. Say which version you use (Ayarlar, Hakkında) and what to do to see the problem.
+Please do not describe a security problem in a public issue. Use "Report a vulnerability" in the Security tab of this repository, which only the maintainer can read. Say which version you use (Settings, About) and what to do to see the problem.
 
 Only the latest version is supported. Problems in Chromium itself belong to the [Chromium project](https://www.chromium.org/Home/chromium-security/reporting-security-bugs/); Aero gets their fixes with a new CEF version.
 

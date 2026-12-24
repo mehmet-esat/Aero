@@ -7,6 +7,7 @@ use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, ViewShape, Wanted
 use aero_core::filter::RequestFilter;
 use aero_core::geometry::PhysRect;
 use aero_core::ids::TabId;
+use aero_core::lang;
 use aero_core::permission::Permission;
 use cef::*;
 use std::cell::{Cell, RefCell};
@@ -234,8 +235,8 @@ pub fn init(
         multi_threaded_message_loop: 1,
         persist_session_cookies: 1,
         // Chromium's own dialogs and menus, and the language sites are asked for.
-        locale: CefString::from("tr"),
-        accept_language_list: CefString::from("tr-TR,tr,en-US,en"),
+        locale: CefString::from(lang::current().chromium),
+        accept_language_list: CefString::from(lang::current().accept().as_str()),
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
         cache_path: CefString::from(root.join("Default").to_string_lossy().as_ref()),
         log_file: CefString::from(log.to_string_lossy().as_ref()),

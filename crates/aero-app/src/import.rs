@@ -4,6 +4,7 @@
 use crate::extensions::{self, Extension};
 use crate::site_icons;
 use aero_core::filter::site_of;
+use aero_core::lang::tr_with;
 use aero_store::Visit;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -74,7 +75,9 @@ pub fn read(from: &Source, own: &Path) -> Result<Found, String> {
         let read = std::fs::copy(&history, &copy).map_err(|e| e.to_string());
         let read = read.and_then(|_| aero_store::chromium_history(&copy).map_err(|e| e.to_string()));
         let _ = std::fs::remove_file(&copy);
-        visits = read.map_err(|e| format!("{} geçmişi okunamadı, tarayıcıyı kapatıp yeniden dene. ({e})", from.name))?;
+        visits = read.map_err(|e| {
+        tr_with("The history of {0} could not be read. Close that browser and try again. ({1})", &[&from.name, &e])
+    })?;
     }
     if let Err(e) = icons(from, own, &visits) {
         // The sites show their first letter then, until they are opened.

@@ -25,10 +25,12 @@ New-Item -ItemType Directory "$stage\locales", "$root\dist" -Force | Out-Null
 $files = 'aero.exe', 'aero.dll', 'libcef.dll', 'chrome_elf.dll', 'd3dcompiler_47.dll', 'dxcompiler.dll', 'vk_swiftshader.dll',
   'vk_swiftshader_icd.json', 'vulkan-1.dll', 'icudtl.dat', 'v8_context_snapshot.bin', 'resources.pak', 'chrome_100_percent.pak', 'chrome_200_percent.pak'
 foreach ($f in $files) { Copy-Item "$from\$f" $stage }
-Copy-Item "$from\locales\en-US*.pak", "$from\locales\tr*.pak" "$stage\locales"
+# Chromium's own dialogs, for the languages in crates\aero-core\src\lang.
+$languages = Get-ChildItem "$root\crates\aero-core\src\lang\*.rs" -Exclude mod.rs | ForEach-Object { [regex]::Match((Get-Content $_ -Raw), 'chromium: "([^"]+)"').Groups[1].Value }
+foreach ($l in $languages) { Copy-Item "$from\locales\$l.pak", "$from\locales\${l}_*.pak" "$stage\locales" }
 Copy-Item "$from\CREDITS.html" "$stage\Chromium-CREDITS.html"
 Copy-Item "$root\LICENSE" "$stage\LICENSE.txt"
-Copy-Item "$root\installer\Gizlilik.html" $stage
+Copy-Item "$root\installer\Gizlilik.html", "$root\installer\Privacy.html" $stage
 & "$PSScriptRoot\licenses.ps1" -Out "$stage\Lisanslar.html"
 
 # All that nobody has signed yet: Aero does not start if only some of its files are signed.

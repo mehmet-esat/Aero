@@ -1,6 +1,6 @@
 (add => {
   // The store marks its button only by this name; the words are for the day it changes.
-  const words = /^(add to chrome|chrome['’]a ekle|zu chrome hinzufügen|hinzufügen|remove from chrome|chrome['’]dan kaldır)$/i;
+  const words = /^(add to chrome|chrome['’]a ekle|zu chrome hinzufügen|hinzufügen|ajouter à chrome|(añadir|agregar) a chrome|добавить в chrome|установить|remove from chrome|chrome['’]dan kaldır)$/i;
   const ours = b => b && /\/detail\//.test(location.pathname) &&
     (b.getAttribute('jsname') === 'wQO0od' || words.test(b.innerText.trim()));
   // The store acts on the press already, so the press must not reach it either.

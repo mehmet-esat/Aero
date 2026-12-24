@@ -1,6 +1,7 @@
 //! The user's own new-tab picture: chosen in a dialog, kept as a copy in the
 //! profile no larger than a screen needs, and read for the theme's colour.
 
+use aero_core::lang::{tr, tr_with};
 use crate::theme;
 use iced::widget::image::Handle;
 use image::{DynamicImage, ImageDecoder, ImageReader, imageops::FilterType};
@@ -42,8 +43,8 @@ pub fn import(file: &Path, profile: &Path) -> Result<Picture, String> {
         }
         Ok(())
     };
-    read().map_err(|e| format!("Resim açılamadı: {e}"))?;
-    load(profile).ok_or_else(|| "Resim kaydedilemedi.".into())
+    read().map_err(|e| tr_with("The picture could not be opened: {0}", &[&e]))?;
+    load(profile).ok_or_else(|| tr("The picture could not be saved.").into())
 }
 
 /// The colour that takes up most of the picture, made light enough to read on dark.

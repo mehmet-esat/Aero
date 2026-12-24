@@ -1,6 +1,7 @@
 //! The list behind the downloads panel. Lives as long as Aero runs.
 
 use aero_core::engine::{Download, DownloadState};
+use aero_core::lang::{self, tr, tr_with};
 use aero_store::Store;
 use std::path::{Path, PathBuf};
 
@@ -46,24 +47,24 @@ pub fn status_text(d: &Download) -> String {
     match (d.state, d.total) {
         (DownloadState::Running, Some(t)) => format!("{} / {}", size_text(d.received), size_text(t)),
         (DownloadState::Running, None) => size_text(d.received),
-        (DownloadState::Done, _) => format!("Tamamlandı, {}", size_text(d.received)),
-        (DownloadState::Canceled, _) => "İptal edildi".into(),
-        (DownloadState::Failed, _) => "İndirilemedi".into(),
+        (DownloadState::Done, _) => tr_with("Finished, {0}", &[&size_text(d.received)]),
+        (DownloadState::Canceled, _) => tr("Cancelled").into(),
+        (DownloadState::Failed, _) => tr("Could not be downloaded").into(),
     }
 }
 
 fn size_text(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    let lang::Language { units, decimal, .. } = lang::current();
     if bytes < 1024 {
-        return format!("{bytes} bayt");
+        return tr_with("{0} bytes", &[&bytes]);
     }
     let mut v = bytes as f64 / 1024.0;
     let mut unit = 0;
-    while v >= 1023.95 && unit + 1 < UNITS.len() {
+    while v >= 1023.95 && unit + 1 < units.len() {
         v /= 1024.0;
         unit += 1;
     }
-    format!("{v:.1} {}", UNITS[unit]).replace('.', ",")
+    format!("{v:.1} {}", units[unit]).replacen('.', &decimal.to_string(), 1)
 }
 
 /// Opens the folder with the file selected.
@@ -121,8 +122,8 @@ mod tests {
     #[test]
     fn texts() {
         assert_eq!(file_name(&at(7, DownloadState::Done)), "7.zip");
-        assert_eq!(status_text(&at(1, DownloadState::Running)), "1,5 KB / 5,0 MB");
-        assert_eq!(size_text(12), "12 bayt");
-        assert_eq!(size_text((1 << 20) - 1), "1,0 MB");
+        assert_eq!(status_text(&at(1, DownloadState::Running)), "1.5 KB / 5.0 MB");
+        assert_eq!(size_text(12), "12 bytes");
+        assert_eq!(size_text((1 << 20) - 1), "1.0 MB");
     }
 }

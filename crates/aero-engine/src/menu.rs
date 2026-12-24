@@ -4,6 +4,7 @@ use crate::chrome::VIEW_SOURCE;
 use crate::client::{Shared, uf};
 use aero_core::engine::{EngineEvent, PopupKind};
 use aero_core::ids::TabId;
+use aero_core::lang::{tr, tr_with};
 use cef::*;
 use std::sync::Arc;
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
@@ -38,14 +39,14 @@ wrap_context_menu_handler! {
             crate::chrome::trim_menu(m);
             let mut ours: Vec<(i32, String)> = Vec::new();
             if !uf(&p.link_url()).is_empty() {
-                ours.push((OPEN_LINK, "Bağlantıyı yeni sekmede aç".into()));
-                ours.push((OPEN_BESIDE, "Bağlantıyı yan yana aç".into()));
-                ours.push((COPY_LINK, "Bağlantı adresini kopyala".into()));
+                ours.push((OPEN_LINK, tr("Open link in a new tab").into()));
+                ours.push((OPEN_BESIDE, tr("Open link side by side").into()));
+                ours.push((COPY_LINK, tr("Copy link address").into()));
             }
             if p.media_type() == ContextMenuMediaType::IMAGE && !uf(&p.source_url()).is_empty() {
-                ours.push((OPEN_IMAGE, "Resmi yeni sekmede aç".into()));
-                ours.push((SAVE_IMAGE, "Resmi indir".into()));
-                ours.push((COPY_IMAGE_URL, "Resim adresini kopyala".into()));
+                ours.push((OPEN_IMAGE, tr("Open image in a new tab").into()));
+                ours.push((SAVE_IMAGE, tr("Download image").into()));
+                ours.push((COPY_IMAGE_URL, tr("Copy image address").into()));
             }
             if p.is_editable() == 0
                 && let Some(text) = search_label(&uf(&p.selection_text()))
@@ -59,7 +60,7 @@ wrap_context_menu_handler! {
                 m.insert_item_at(i, *id, Some(&CefString::from(label.as_str())));
             }
             m.add_separator();
-            m.add_item(INSPECT, Some(&CefString::from("İncele")));
+            m.add_item(INSPECT, Some(&CefString::from(tr("Inspect"))));
         }
 
         fn on_context_menu_command(
@@ -108,7 +109,7 @@ fn search_label(selected: &str) -> Option<String> {
     }
     let short: String = text.chars().take(MAX).collect();
     let more = if text.chars().count() > MAX { "…" } else { "" };
-    Some(format!("“{}{more}” için ara", short.replace('&', "&&")))
+    Some(tr_with("Search for “{0}”", &[&(short.replace('&', "&&") + more)]))
 }
 
 pub fn view_source(shared: &Shared, tab: TabId, browser: &Browser) {
@@ -129,7 +130,7 @@ pub fn dev_tools(browser: &Browser, inspect: Option<Point>) {
     let info = WindowInfo {
         style: WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE,
         bounds: Rect { x: 120, y: 120, width: 1200, height: 800 },
-        window_name: CefString::from("Geliştirici araçları"),
+        window_name: CefString::from(tr("Developer tools")),
         ..Default::default()
     };
     // Without a client of its own, `stray` would take it for an extension's window.
@@ -165,7 +166,7 @@ mod tests {
     #[test]
     fn search_label_is_one_short_line() {
         assert_eq!(search_label(" \n "), None);
-        assert_eq!(search_label("R&D\n ekibi").as_deref(), Some("“R&&D ekibi” için ara"));
-        assert_eq!(search_label(&"ş".repeat(40)).unwrap(), format!("“{}…” için ara", "ş".repeat(30)));
+        assert_eq!(search_label("R&D\n ekibi").as_deref(), Some("Search for “R&&D ekibi”"));
+        assert_eq!(search_label(&"ş".repeat(40)).unwrap(), format!("Search for “{}…”", "ş".repeat(30)));
     }
 }

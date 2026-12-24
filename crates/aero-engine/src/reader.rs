@@ -4,6 +4,7 @@
 use crate::client::{Shared, uf};
 use aero_core::engine::{EngineEvent, Reading};
 use aero_core::ids::TabId;
+use aero_core::lang::{self, tr};
 use cef::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -42,8 +43,30 @@ pub fn ask(frame: &Frame) {
 /// `look` is what the page last said of how the text shall look; `None` closes.
 pub fn set(browser: &Browser, look: Option<&str>) {
     if let Some(f) = browser.main_frame() {
-        send(&f, ProcessId::RENDERER, if look.is_some() { OPEN } else { CLOSE }, look.unwrap_or(""));
+        match look {
+            Some(look) => send(&f, ProcessId::RENDERER, OPEN, &format!("{look}\n{}", words())),
+            None => send(&f, ProcessId::RENDERER, CLOSE, ""),
+        }
     }
+}
+
+/// For the view, a line each, in the order `reader.js` reads them. The page's process
+/// does not know the language.
+fn words() -> String {
+    [
+        lang::current().locale,
+        tr("{0} min read"),
+        tr("Open the YouTube video"),
+        tr("Smaller text"),
+        tr("Larger text"),
+        tr("Change the typeface"),
+        tr("Line width"),
+        tr("Dark"),
+        tr("Sepia"),
+        tr("Light"),
+        tr("Leave the reading view"),
+    ]
+    .join("\n")
 }
 
 pub fn on_message(shared: &Shared, tab: TabId, message: &mut ProcessMessage) -> bool {

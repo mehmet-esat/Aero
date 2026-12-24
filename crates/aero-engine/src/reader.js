@@ -203,7 +203,7 @@
         } else if (tag === 'IFRAME') {
           const id = /^https:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\/([\w-]{6,20})/.exec(n.src)?.[1];
           if (!id) continue;
-          const a = el('a', 'film', 'YouTube videosunu aç');
+          const a = el('a', 'film', say.video);
           a.href = `https://www.youtube.com/watch?v=${id}`;
           at.p = null; to.append(a);
         } else if (tag === 'PRE') { at.p = null; const c = start(n); c.textContent = n.innerText.replace(/\n+$/, ''); to.append(c); }
@@ -273,8 +273,8 @@
     const minutes = Math.max(1, Math.round(textOf(page).split(' ').length / 220));
     return [
       /^https?:|^$|\d\d/.test(by) || by.length > 80 ? '' : by,
-      day && !isNaN(day) ? day.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' }) : '',
-      `${minutes} dakikalık okuma`,
+      day && !isNaN(day) ? day.toLocaleDateString(say.locale, { day: 'numeric', month: 'long', year: 'numeric' }) : '',
+      say.minutes.replace('{0}', minutes),
     ].filter(Boolean).join('  ·  ');
   };
 
@@ -332,6 +332,8 @@
     if (/^(serif|sans)$/.test(from.font)) look.font = from.font;
   };
 
+  // The words of the view, see `words` in reader.rs.
+  const say = {};
   let host = null, scroll = null, dress = () => {};
   const close = () => {
     if (!host) return;
@@ -356,24 +358,26 @@
       return b;
     };
     const size = by => () => { look.size = Math.min(34, Math.max(13, look.size + by)); };
-    button('Yazıyı küçült', 'A−', size(-1));
-    button('Yazıyı büyüt', 'A+', size(1));
-    const face = button('Yazı tipini değiştir', 'Aa', () => { look.font = look.font === 'serif' ? 'sans' : 'serif'; });
+    button(say.smaller, 'A−', size(-1));
+    button(say.larger, 'A+', size(1));
+    const face = button(say.face, 'Aa', () => { look.font = look.font === 'serif' ? 'sans' : 'serif'; });
     face.style.fontFamily = 'Georgia, serif';
-    button('Satır genişliği', icon('M3 12H21M7 8L3 12L7 16M17 8L21 12L17 16'), () => { look.width = WIDTHS[(WIDTHS.indexOf(look.width) + 1) % WIDTHS.length]; });
+    button(say.width, icon('M3 12H21M7 8L3 12L7 16M17 8L21 12L17 16'), () => { look.width = WIDTHS[(WIDTHS.indexOf(look.width) + 1) % WIDTHS.length]; });
     bar.append(el('i', 'gap'));
     const dots = THEMES.map((t, i) => {
       const dot = el('span', 'dot');
       dot.style.background = GROUNDS[i];
-      button(['Koyu', 'Sepya', 'Açık'][i], dot, () => { look.theme = t; });
+      button([say.dark, say.sepia, say.light][i], dot, () => { look.theme = t; });
       return dot;
     });
     bar.append(el('i', 'gap'));
-    button('Okuma modunu kapat (Esc)', icon('M6 6L18 18M18 6L6 18'), () => {}).onclick = close;
+    button(`${say.leave} (Esc)`, icon('M6 6L18 18M18 6L6 18'), () => {}).onclick = close;
     return [bar, () => dots.forEach((d, i) => d.classList.toggle('on', THEMES[i] === look.theme))];
   };
   const open = text => {
-    learn(text);
+    let how;
+    [how, say.locale, say.minutes, say.video, say.smaller, say.larger, say.face, say.width, say.dark, say.sepia, say.light, say.leave] = text.split('\n');
+    learn(how);
     const roots = document.body && find();
     const title = heading();
     const made = roots && copy(roots, title);

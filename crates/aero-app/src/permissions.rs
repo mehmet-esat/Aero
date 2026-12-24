@@ -2,6 +2,7 @@
 
 use aero_core::engine::{Engine, PermissionAnswer};
 use aero_core::ids::TabId;
+use aero_core::lang::{tr, tr_with};
 use aero_core::permission::{Permission, is_own_request, origin_of, settled};
 use aero_store::Store;
 use std::time::{Duration, Instant};
@@ -174,33 +175,29 @@ impl Permissions {
 
 pub fn label(kind: Permission) -> &'static str {
     match kind {
-        Permission::Camera => "Kamera",
-        Permission::Microphone => "Mikrofon",
-        Permission::Location => "Konum",
-        Permission::Notifications => "Bildirim",
-        Permission::Downloads => "Art arda indirme",
+        Permission::Camera => tr("Camera"),
+        Permission::Microphone => tr("Microphone"),
+        Permission::Location => tr("Location"),
+        Permission::Notifications => tr("Notifications"),
+        Permission::Downloads => tr("Several downloads in a row"),
     }
 }
 
-/// "site.example kameranı ve mikrofonunu kullanmak istiyor"
+/// "site.example wants to use your camera and microphone"
 pub fn question(ask: &Ask) -> String {
-    let wants: Vec<&str> = ask
-        .kinds
-        .iter()
-        .map(|k| match k {
-            Permission::Camera => "kameranı kullanmak",
-            Permission::Microphone => "mikrofonunu kullanmak",
-            Permission::Location => "konumunu öğrenmek",
-            Permission::Notifications => "bildirim göndermek",
-            Permission::Downloads => "art arda dosya indirmek",
-        })
-        .collect();
-    let wants = match wants[..] {
-        ["kameranı kullanmak", "mikrofonunu kullanmak"] => "kameranı ve mikrofonunu kullanmak".to_string(),
-        _ => wants.join(" ve "),
-    };
-    let who = ask.origin.strip_prefix("https://").unwrap_or(&ask.origin);
-    format!("{who} {wants} istiyor")
+    let who = &ask.origin.strip_prefix("https://").unwrap_or(&ask.origin);
+    match ask.kinds[..] {
+        [Permission::Camera] => tr_with("{0} wants to use your camera", &[who]),
+        [Permission::Microphone] => tr_with("{0} wants to use your microphone", &[who]),
+        [Permission::Camera, Permission::Microphone] => tr_with("{0} wants to use your camera and microphone", &[who]),
+        [Permission::Location] => tr_with("{0} wants to know your location", &[who]),
+        [Permission::Notifications] => tr_with("{0} wants to send notifications", &[who]),
+        [Permission::Downloads] => tr_with("{0} wants to download several files in a row", &[who]),
+        _ => {
+            let all: Vec<&str> = ask.kinds.iter().map(|k| label(*k)).collect();
+            tr_with("{0} asks for permission: {1}", &[who, &all.join(", ")])
+        }
+    }
 }
 
 #[cfg(test)]
@@ -320,6 +317,6 @@ mod tests {
         p.asked(&e, 1, TabId(1), "https://a.test/", PAGE, vec![Permission::Camera, Permission::Microphone]);
         p.choose(&store, &e, 1, Choice::Always);
         assert!(e.take().is_empty() && p.saved.is_empty());
-        assert_eq!(question(&p.asks[0]), "a.test kameranı ve mikrofonunu kullanmak istiyor");
+        assert_eq!(question(&p.asks[0]), "a.test wants to use your camera and microphone");
     }
 }

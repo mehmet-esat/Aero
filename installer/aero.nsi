@@ -20,7 +20,7 @@ SetCompressor /SOLID lzma
 BrandingText "Aero ${VERSION}"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey ProductName "Aero"
-VIAddVersionKey FileDescription "Aero kurulumu"
+VIAddVersionKey FileDescription "Aero Setup"
 VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey ProductVersion "${VERSION}"
 VIAddVersionKey LegalCopyright "MIT"
@@ -28,13 +28,61 @@ VIAddVersionKey LegalCopyright "MIT"
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\aero.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Aero'yu aç"
+!define MUI_FINISHPAGE_RUN_TEXT "$(OPEN)"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+; The first one stands in for all others. NSIS takes the one Windows has, as Aero does.
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Turkish"
+!insertmacro MUI_LANGUAGE "German"
+!insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "Spanish"
+!insertmacro MUI_LANGUAGE "Russian"
+
+LangString OPEN ${LANG_ENGLISH} "Open Aero"
+LangString OPEN ${LANG_TURKISH} "Aero'yu aç"
+LangString OPEN ${LANG_GERMAN} "Aero öffnen"
+LangString OPEN ${LANG_FRENCH} "Ouvrir Aero"
+LangString OPEN ${LANG_SPANISH} "Abrir Aero"
+LangString OPEN ${LANG_RUSSIAN} "Открыть Aero"
+
+LangString IS_OPEN ${LANG_ENGLISH} "Aero is open. Close it and try again."
+LangString IS_OPEN ${LANG_TURKISH} "Aero açık. Aero'yu kapatıp yeniden dene."
+LangString IS_OPEN ${LANG_GERMAN} "Aero ist geöffnet. Schließe es und versuche es erneut."
+LangString IS_OPEN ${LANG_FRENCH} "Aero est ouvert. Fermez-le et réessayez."
+LangString IS_OPEN ${LANG_SPANISH} "Aero está abierto. Ciérralo e inténtalo de nuevo."
+LangString IS_OPEN ${LANG_RUSSIAN} "Aero открыт. Закройте его и попробуйте снова."
+
+LangString WHAT ${LANG_ENGLISH} "Web browser"
+LangString WHAT ${LANG_TURKISH} "Web tarayıcısı"
+LangString WHAT ${LANG_GERMAN} "Webbrowser"
+LangString WHAT ${LANG_FRENCH} "Navigateur web"
+LangString WHAT ${LANG_SPANISH} "Navegador web"
+LangString WHAT ${LANG_RUSSIAN} "Веб-браузер"
+
+LangString ABOUT ${LANG_ENGLISH} "A web browser that uses little memory"
+LangString ABOUT ${LANG_TURKISH} "Az bellek harcayan web tarayıcısı"
+LangString ABOUT ${LANG_GERMAN} "Ein Webbrowser, der wenig Speicher braucht"
+LangString ABOUT ${LANG_FRENCH} "Un navigateur web qui utilise peu de mémoire"
+LangString ABOUT ${LANG_SPANISH} "Un navegador web que usa poca memoria"
+LangString ABOUT ${LANG_RUSSIAN} "Веб-браузер, которому нужно мало памяти"
+
+LangString DOCUMENT ${LANG_ENGLISH} "Aero HTML Document"
+LangString DOCUMENT ${LANG_TURKISH} "Aero HTML Belgesi"
+LangString DOCUMENT ${LANG_GERMAN} "Aero-HTML-Dokument"
+LangString DOCUMENT ${LANG_FRENCH} "Document HTML Aero"
+LangString DOCUMENT ${LANG_SPANISH} "Documento HTML de Aero"
+LangString DOCUMENT ${LANG_RUSSIAN} "HTML-документ Aero"
+
+LangString FORGET ${LANG_ENGLISH} "Delete bookmarks, history, cookies and settings as well?$\r$\nThis cannot be undone."
+LangString FORGET ${LANG_TURKISH} "Yer imleri, geçmiş, çerezler ve ayarlar da silinsin mi?$\r$\nBu geri alınamaz."
+LangString FORGET ${LANG_GERMAN} "Auch Lesezeichen, Verlauf, Cookies und Einstellungen löschen?$\r$\nDas lässt sich nicht rückgängig machen."
+LangString FORGET ${LANG_FRENCH} "Supprimer aussi les favoris, l'historique, les cookies et les paramètres ?$\r$\nCette action est irréversible."
+LangString FORGET ${LANG_SPANISH} "¿Eliminar también los marcadores, el historial, las cookies y los ajustes?$\r$\nNo se puede deshacer."
+LangString FORGET ${LANG_RUSSIAN} "Удалить также закладки, историю, cookie и настройки?$\r$\nЭто нельзя отменить."
 
 ; Aero starts its own update with /S /UPDATE and then closes: wait for that, and
 ; open it again at the end.
@@ -78,7 +126,7 @@ FunctionEnd
   ClearErrors
   FileOpen $0 "$INSTDIR\aero.dll" a
   IfErrors 0 close
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Aero açık. Aero'yu kapatıp yeniden dene." /SD IDCANCEL IDRETRY retry
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(IS_OPEN)" /SD IDCANCEL IDRETRY retry
   SetErrorLevel 1
   Quit
   close:
@@ -96,13 +144,13 @@ Section
   File /r "${STAGE}\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   ; The Start menu entry is what Windows search finds.
-  CreateShortcut "$SMPROGRAMS\Aero.lnk" "$INSTDIR\aero.exe" "" "$INSTDIR\aero.exe" 0 SW_SHOWNORMAL "" "Web tarayıcısı"
+  CreateShortcut "$SMPROGRAMS\Aero.lnk" "$INSTDIR\aero.exe" "" "$INSTDIR\aero.exe" 0 SW_SHOWNORMAL "" "$(WHAT)"
   ; Not again on an update: the user may have removed it.
   StrCmp $Update 1 +2
   CreateShortcut "$DESKTOP\Aero.lnk" "$INSTDIR\aero.exe"
 
   ; What a page or a link opens with. See `Cli::from_env` for the switch.
-  WriteRegStr HKCU "Software\Classes\${PROGID}" "" "Aero HTML Belgesi"
+  WriteRegStr HKCU "Software\Classes\${PROGID}" "" "$(DOCUMENT)"
   WriteRegStr HKCU "Software\Classes\${PROGID}\DefaultIcon" "" "$INSTDIR\aero.exe,0"
   WriteRegStr HKCU "Software\Classes\${PROGID}\Application" "ApplicationName" "Aero"
   WriteRegStr HKCU "Software\Classes\${PROGID}\Application" "ApplicationIcon" "$INSTDIR\aero.exe,0"
@@ -110,12 +158,12 @@ Section
   WriteRegStr HKCU "Software\Classes\.html\OpenWithProgids" "${PROGID}" ""
   WriteRegStr HKCU "Software\Classes\.htm\OpenWithProgids" "${PROGID}" ""
 
-  ; Offers Aero under "Varsayılan uygulamalar"; the user chooses there.
+  ; Offers Aero under "Default apps"; the user chooses there.
   WriteRegStr HKCU "${CLIENT}" "" "Aero"
   WriteRegStr HKCU "${CLIENT}\DefaultIcon" "" "$INSTDIR\aero.exe,0"
   WriteRegStr HKCU "${CLIENT}\shell\open\command" "" '"$INSTDIR\aero.exe"'
   WriteRegStr HKCU "${CLIENT}\Capabilities" "ApplicationName" "Aero"
-  WriteRegStr HKCU "${CLIENT}\Capabilities" "ApplicationDescription" "Az bellek harcayan web tarayıcısı"
+  WriteRegStr HKCU "${CLIENT}\Capabilities" "ApplicationDescription" "$(ABOUT)"
   WriteRegStr HKCU "${CLIENT}\Capabilities" "ApplicationIcon" "$INSTDIR\aero.exe,0"
   WriteRegStr HKCU "${CLIENT}\Capabilities\StartMenu" "StartMenuInternet" "Aero"
   WriteRegStr HKCU "${CLIENT}\Capabilities\URLAssociations" "http" "${PROGID}"
@@ -156,7 +204,7 @@ Section Uninstall
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\aero.exe"
   DeleteRegKey HKCU "${UNINST}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
-  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Yer imleri, geçmiş, çerezler ve ayarlar da silinsin mi?$\r$\nBu geri alınamaz." /SD IDNO IDNO keep
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(FORGET)" /SD IDNO IDNO keep
   RMDir /r "$LOCALAPPDATA\Aero\Profile"
   RMDir "$LOCALAPPDATA\Aero"
   keep:

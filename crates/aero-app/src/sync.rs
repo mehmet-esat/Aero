@@ -2,6 +2,7 @@
 //! or a server: every computer writes one encrypted file of its own into a folder
 //! that something else carries over, OneDrive for example, and reads the others'.
 
+use aero_core::lang::{tr, tr_with};
 use aero_store::{Change, Kind, Store};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -97,21 +98,21 @@ impl Place {
         if let Some(key) = self.keys.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
             return Ok(*key);
         }
-        let key = crypto::derive(self.password.as_bytes(), salt, rounds).ok_or("Windows anahtar üretemedi.")?;
+        let key = crypto::derive(self.password.as_bytes(), salt, rounds).ok_or(tr("Windows could not make a key."))?;
         self.keys.lock().unwrap_or_else(|e| e.into_inner()).insert(id, key);
         Ok(key)
     }
 
     fn open(&self, file: &Path) -> Result<Vec<Change>, String> {
         let name = file.file_name().unwrap_or_default().to_string_lossy();
-        let all = std::fs::read(file).map_err(|e| format!("{name} okunamadı: {e}"))?;
-        let strange = || format!("{name} Aero'nun eşitleme dosyası değil ya da bozuk.");
+        let all = std::fs::read(file).map_err(|e| tr_with("{0} could not be read: {1}", &[&name, &e]))?;
+        let strange = || tr_with("{0} is not a sync file of Aero, or it is broken.", &[&name]);
         let (head, rest) = all.split_at_checked(HEAD).ok_or_else(strange)?;
         if head[..6] != MAGIC[..6] {
             return Err(strange());
         }
         if &head[..8] != MAGIC {
-            return Err("Öteki bilgisayarda Aero daha yeni. Burada da güncelle.".into());
+            return Err(tr("Aero is newer on the other computer. Update it here, too.").into());
         }
         let rounds = u32::from_le_bytes([head[8], head[9], head[10], head[11]]);
         // A made-up number could keep us busy for hours.
@@ -120,13 +121,13 @@ impl Place {
         }
         let key = self.key(&head[12..], rounds)?;
         let (nonce, sealed) = rest.split_at_checked(NONCE).ok_or_else(strange)?;
-        let text = crypto::open(&key, nonce, head, sealed).ok_or("Parola öteki bilgisayardakiyle aynı değil.")?;
+        let text = crypto::open(&key, nonce, head, sealed).ok_or(tr("The password is not the one of the other computer."))?;
         read_changes(&text).ok_or_else(strange)
     }
 
     /// What the other computers have, unless it is what was `seen` before.
     pub fn read(&self, seen: Option<Seen>) -> Result<Found, String> {
-        let mut now = files(&self.folder).map_err(|e| format!("Eşitleme klasörü açılamadı: {e}"))?;
+        let mut now = files(&self.folder).map_err(|e| tr_with("The sync folder could not be opened: {0}", &[&e]))?;
         now.retain(|(path, ..)| *path != self.own());
         if seen.as_ref() == Some(&now) {
             return Ok(None);
@@ -151,15 +152,15 @@ impl Place {
         head.extend(ROUNDS.to_le_bytes());
         match old {
             Some(old) => head.extend(&old[12..HEAD]),
-            None => head.extend(crypto::random::<SALT>().ok_or("Windows rastgele sayı üretemedi.")?),
+            None => head.extend(crypto::random::<SALT>().ok_or(tr("Windows could not make a random number."))?),
         }
         let key = self.key(&head[12..], ROUNDS)?;
-        let nonce = crypto::random::<NONCE>().ok_or("Windows rastgele sayı üretemedi.")?;
-        let sealed = crypto::seal(&key, &nonce, &head, write_changes(changes).as_bytes()).ok_or("Dosya şifrelenemedi.")?;
+        let nonce = crypto::random::<NONCE>().ok_or(tr("Windows could not make a random number."))?;
+        let sealed = crypto::seal(&key, &nonce, &head, write_changes(changes).as_bytes()).ok_or(tr("The file could not be encrypted."))?;
         head.extend(nonce);
         head.extend(sealed);
         let new = own.with_extension("new");
-        std::fs::write(&new, head).and_then(|()| std::fs::rename(&new, &own)).map_err(|e| format!("Eşitleme dosyası yazılamadı: {e}"))
+        std::fs::write(&new, head).and_then(|()| std::fs::rename(&new, &own)).map_err(|e| tr_with("The sync file could not be written: {0}", &[&e]))
     }
 }
 
@@ -423,7 +424,7 @@ mod tests {
         pa.write(&ours(&a)).unwrap();
         assert_eq!(std::fs::read(dir.join("a.aero")).unwrap(), file);
 
-        assert_eq!(at("b", "başka bir söz").read(None).unwrap_err(), "Parola öteki bilgisayardakiyle aynı değil.");
+        assert_eq!(at("b", "başka bir söz").read(None).unwrap_err(), "The password is not the one of the other computer.");
         let (theirs, seen) = pb.read(None).unwrap().unwrap();
         assert!(b.merge(&theirs).unwrap());
         assert_eq!(b.bookmarks().unwrap()[0].title, "Gizli başlık");
@@ -440,7 +441,7 @@ mod tests {
         std::fs::write(dir.join("b.aero"), &file[..file.len() - 1]).unwrap();
         assert!(pa.read(None).is_err());
         std::fs::write(dir.join("b.aero"), "hello").unwrap();
-        assert!(pa.read(None).unwrap_err().contains("bozuk"));
+        assert!(pa.read(None).unwrap_err().contains("broken"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

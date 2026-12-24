@@ -6,9 +6,10 @@ use crate::permissions;
 use crate::report;
 use crate::settings::{MEMORY_CHOICES, SLEEP_CHOICES, SearchEngine, TabLayout};
 use crate::theme;
-use crate::translate::{Service, TARGETS};
+use crate::translate::Service;
 use crate::update::{self, State as UpdateState};
 use crate::view::{El, SEMIBOLD, btn_style, extension_icon, note, small_field};
+use aero_core::lang::{self, tr, tr_with};
 use iced::widget::{column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
@@ -19,105 +20,106 @@ pub const CLEAR_URL: &str = "chrome://settings/clearBrowserData";
 
 pub fn view(s: &Aero) -> El<'_> {
     let st = &s.settings;
-    let on_off = |on: bool, msg: fn(bool) -> Message| chips([("Açık", on, msg(true)), ("Kapalı", !on, msg(false))]);
+    let on_off = |on: bool, msg: fn(bool) -> Message| chips([(tr("On"), on, msg(true)), (tr("Off"), !on, msg(false))]);
 
     let search = SearchEngine::ALL.map(|e| (e.name(), st.search == e, Message::SetSearch(e)));
     let sleep = SLEEP_CHOICES.map(|m| {
-        let label = if m == 0 { "Kapalı".to_string() } else { format!("{m} dk") };
+        let label = if m == 0 { tr("Off").to_string() } else { tr_with("{0} min", &[&m]) };
         (label, st.sleep_minutes == m, Message::SetSleepMinutes(m))
     });
     let memory = MEMORY_CHOICES.map(|mb| {
-        let label = if mb == 0 { "Sınırsız".to_string() } else { format!("{mb} MB") };
+        let label = if mb == 0 { tr("No limit").to_string() } else { format!("{mb} {}", lang::current().units[1]) };
         (label, st.memory_mb == mb, Message::SetMemoryLimit(mb))
     });
-    let layout = [("Üstte", TabLayout::Top), ("Solda", TabLayout::Left)]
+    let layout = [(tr("Top"), TabLayout::Top), (tr("Left"), TabLayout::Left)]
         .map(|(label, l)| (label, st.tab_layout == l, Message::SetLayout(l)));
 
     let off_sites = s.filter.off_sites();
     let mut blocking = column![item(
-        "Reklam ve izleyicileri engelle",
-        "Açık sayfalar yenilenince uygulanır.",
+        tr("Block ads and trackers"),
+        tr("Applies to open pages when they are reloaded."),
         on_off(st.adblock, Message::SetAdblock),
     )]
     .spacing(12);
     let guard = item(
-        "Sahte ve zararlı sitelerde uyar",
-        "Listeler günde iki kez yenilenir ve bu bilgisayarda aranır. Gezdiğin adresler hiçbir yere gönderilmez.",
+        tr("Warn of fake and harmful sites"),
+        tr("The lists are renewed twice a day and searched on this computer. The addresses you visit are not sent anywhere."),
         on_off(st.guard, Message::SetGuard),
     );
     if !off_sites.is_empty() {
-        blocking = blocking.push(note("Şu sitelerde engelleme kapalı:"));
+        blocking = blocking.push(note(tr("Blocking is off for these sites:")));
         for site in off_sites {
             let back = Message::SetBlocking(site.clone(), true);
-            blocking = blocking.push(entry(site, None, "Yeniden aç", back));
+            blocking = blocking.push(entry(site, None, tr("Turn on again"), back));
         }
     }
 
     let mut asked = column![].spacing(12);
     if s.permissions.saved.is_empty() {
-        asked = asked.push(note("Hiçbir site için kayıtlı karar yok. Siteler izin istediğinde sorulur."));
+        asked = asked.push(note(tr("No decisions are saved for any site. You are asked when a site wants a permission.")));
     }
     for (kind, origin, yes) in &s.permissions.saved {
-        let state = if *yes { ("İzin verildi", theme::accent()) } else { ("Engellendi", theme::DENIED_TEXT) };
+        let state = if *yes { (tr("Allowed"), theme::accent()) } else { (tr("Blocked"), theme::DENIED_TEXT) };
         let label = format!("{origin}  ·  {}", permissions::label(*kind));
-        asked = asked.push(entry(label, Some(state), "Sil", Message::ForgetPermission(*kind, origin.clone())));
+        asked = asked.push(entry(label, Some(state), tr("Delete"), Message::ForgetPermission(*kind, origin.clone())));
     }
 
-    let clear = if s.clear_asked { "Emin misin? Sil" } else { "Geçmişi temizle" };
+    let clear = if s.clear_asked { tr("Are you sure? Delete") } else { tr("Clear the history") };
     let page = column![
-        text("Ayarlar").size(28).font(SEMIBOLD),
-        s.private.then(|| note("Gizli pencerede yapılan değişiklikler pencere kapanınca unutulur.")),
-        section("Genel", column![
-            item("Arama motoru", "Adres çubuğuna yazılan aramalar buraya gider.", chips(search)),
-            item("Açılışta son sekmeleri aç", "Kapalıyken Aero yeni sekmeyle başlar.", on_off(st.restore_session, Message::SetRestore)),
+        text(tr("Settings")).size(28).font(SEMIBOLD),
+        s.private.then(|| note(tr("Changes made in a private window are forgotten when it closes."))),
+        section(tr("General"), column![
+            language(s),
+            item(tr("Search engine"), tr("Searches typed in the address bar go here."), chips(search)),
+            item(tr("Reopen the last tabs at the start"), tr("When this is off, Aero starts with a new tab."), on_off(st.restore_session, Message::SetRestore)),
             item(
-                "Varsayılan tarayıcı",
-                "Bağlantıların Aero'da açılması için Windows ayarlarında Aero'yu seç.",
-                chips([("Windows ayarlarını aç", false, Message::ChooseDefaultBrowser)]),
+                tr("Default browser"),
+                tr("Choose Aero in the Windows settings so that links open in it."),
+                chips([(tr("Open the Windows settings"), false, Message::ChooseDefaultBrowser)]),
             ),
         ].spacing(18).push(import(s)).push((!s.private).then(|| item(
-            "Kurulum sayfası",
-            "İlk açılıştaki adımlar: aktarma, görünüm, sekmeler, arama.",
-            chips([("Yeniden aç", false, Message::OpenSetup)]),
+            tr("Setup page"),
+            tr("The steps of the first start: import, look, tabs, search."),
+            chips([(tr("Open again"), false, Message::OpenSetup)]),
         )))),
-        section("Görünüm", column![
+        section(tr("Look"), column![
             item(
-                "Ana sayfa ve renkler",
-                "Duvar kâğıdı, renk teması ve ana sayfada görünenler.",
-                chips([("Kişiselleştir", false, Message::TogglePanel(Panel::Personalize))]),
+                tr("Home page and colours"),
+                tr("Wallpaper, colour theme and what the home page shows."),
+                chips([(tr("Customise"), false, Message::TogglePanel(Panel::Personalize))]),
             ),
-            item("Sekme çubuğu", "", chips(layout)),
-            item("Saat", "Sekmeler üstteyken sağ köşede durur.", on_off(st.clock, Message::SetClock)),
+            item(tr("Tab bar"), "", chips(layout)),
+            item(tr("Clock"), tr("In the right corner while the tabs are on top."), on_off(st.clock, Message::SetClock)),
         ].spacing(18)),
-        section("Çeviri", translation(s)),
-        section("Bellek", column![
-            item("Kullanılmayan sekmeyi uyut", "Uyuyan sekme bellek harcamaz, tıklayınca yeniden yüklenir.", chips(sleep)),
-            item("Bellek sınırı", "Aşılınca en uzun süredir bakılmayan sekme daha erken uyur.", chips(memory)),
+        section(tr("Translation"), translation(s)),
+        section(tr("Memory"), column![
+            item(tr("Put unused tabs to sleep"), tr("A sleeping tab uses no memory and loads again when you click it."), chips(sleep)),
+            item(tr("Memory limit"), tr("Above it, the tab you have not looked at for the longest time sleeps earlier."), chips(memory)),
         ].spacing(18)),
-        section("Engelleme", column![blocking, guard].spacing(12)),
+        section(tr("Blocking"), column![blocking, guard].spacing(12)),
         // A private window runs without them, and without the profile's passwords.
-        (!s.private).then(|| section("Eklentiler", extensions(s))),
-        section("Site izinleri", asked),
-        (!s.private).then(|| section("Eşitleme", syncing(s))),
-        (!s.private).then(|| section("Gizlilik", column![
+        (!s.private).then(|| section(tr("Extensions"), extensions(s))),
+        section(tr("Site permissions"), asked),
+        (!s.private).then(|| section(tr("Sync"), syncing(s))),
+        (!s.private).then(|| section(tr("Privacy"), column![
             item(
-                "Kayıtlı parolalar",
-                "Sitelerde kaydettiğin parolaları gör, değiştir ya da sil.",
-                chips([("Parolaları aç", false, Message::Open(PASSWORDS_URL.into()))]),
+                tr("Saved passwords"),
+                tr("See, change or delete the passwords you saved on sites."),
+                chips([(tr("Open the passwords"), false, Message::Open(PASSWORDS_URL.into()))]),
             ),
             item(
-                "Çerezler ve site verileri",
-                "Neyin, ne kadar geriye doğru silineceğini açılan sayfada seçersin. Çerezler silinince sitelerdeki oturumların kapanır.",
-                chips([("Silinecekleri seç", false, Message::Open(CLEAR_URL.into()))]),
+                tr("Cookies and site data"),
+                tr("On the page that opens you choose what is deleted and how far back. Without cookies you are signed out of sites."),
+                chips([(tr("Choose what to delete"), false, Message::Open(CLEAR_URL.into()))]),
             ),
             item(
-                "Ziyaret geçmişi",
-                "Adres önerileri de sıfırlanır. Çerezler ve yer imleri kalır.",
+                tr("Browsing history"),
+                tr("Address suggestions are reset as well. Cookies and bookmarks stay."),
                 chips([(clear, s.clear_asked, Message::ClearHistory)]),
             ),
         ].spacing(18))),
-        (!s.private && update::possible()).then(|| section("Güncelleme", updates(s))),
-        section("Hakkında", about()),
+        (!s.private && update::possible()).then(|| section(tr("Updates"), updates(s))),
+        section(tr("About"), about()),
     ]
     .spacing(18)
     .max_width(760);
@@ -129,9 +131,28 @@ pub fn view(s: &Aero) -> El<'_> {
     )
 }
 
+fn language(s: &Aero) -> El<'_> {
+    let restart = lang::restart_due().then(|| (tr("Restart"), true, Message::Restart));
+    column![
+        item(
+            tr("Language"),
+            tr("Aero changes at once. Chromium’s own dialogs and the language sites are asked for change after a restart."),
+            chips(restart),
+        ),
+        languages(s),
+    ]
+    .spacing(10)
+    .into()
+}
+
+pub fn languages(s: &Aero) -> El<'_> {
+    chip_lines(lang::ALL.map(|l| (l.name, s.settings.language == l, Message::SetLanguage(l))))
+}
+
 fn about<'a>() -> El<'a> {
+    let privacy = if lang::current().code == "tr" { "Gizlilik.html" } else { "Privacy.html" };
     let beside = |label, name| report::text_beside(name).map(|url| (label, false, Message::OpenOwn(url)));
-    let privacy: Vec<_> = beside("Metni aç", "Gizlilik.html").into_iter().collect();
+    let privacy: Vec<_> = beside(tr("Open the text"), privacy).into_iter().collect();
     let licenses: Vec<_> = [("Aero", "Lisanslar.html"), ("Chromium", "Chromium-CREDITS.html")]
         .into_iter()
         .filter_map(|(label, name)| beside(label, name))
@@ -139,12 +160,12 @@ fn about<'a>() -> El<'a> {
     column![
         text(format!("Aero {} · Chromium {}", env!("CARGO_PKG_VERSION"), aero_engine::CHROMIUM)).size(14),
         item(
-            "Sorun bildir",
-            "GitHub’da bir form açılır, orada hesap gerekir. Yalnızca Aero ve Windows sürümü yazılı gelir; yazdıklarını herkes görebilir.",
-            chips([("Formu aç", false, Message::OpenOwn(report::form()))]),
+            tr("Report a problem"),
+            tr("Opens a form on GitHub, where an account is needed. Only the versions of Aero and Windows are filled in; everyone can read what you write."),
+            chips([(tr("Open the form"), false, Message::OpenOwn(report::form()))]),
         ),
-        item("Gizlilik", "Aero’nun neyi sakladığı ve nereye bağlandığı.", chips(privacy)),
-        item("Lisanslar", "Aero’nun ve içindeki açık kaynak yazılımların lisansları.", chips(licenses)),
+        item(tr("Privacy"), tr("What Aero stores and where it connects to."), chips(privacy)),
+        item(tr("Licences"), tr("The licences of Aero and of the open source software in it."), chips(licenses)),
     ]
     .spacing(18)
     .into()
@@ -155,27 +176,30 @@ fn syncing(s: &Aero) -> El<'_> {
     let mut all = column![].spacing(14);
     if let (Some(place), None) = (&sync.place, &sync.chosen) {
         let when = match (&sync.last, sync.others()) {
-            (None, _) => "Bakılıyor...".to_string(),
-            (Some(at), 0) => format!("Son bakış {at}. Klasörde başka bilgisayar yok; ötekinde de aynı klasörü ve parolayı seç."),
-            (Some(at), n) => format!("Son bakış {at}. Bu bilgisayarla birlikte {} bilgisayar.", n + 1),
+            (None, _) => tr("Checking...").to_string(),
+            (Some(at), 0) => tr_with(
+                "Last checked {0}. No other computer in the folder yet; choose the same folder and password on the other one.",
+                &[at],
+            ),
+            (Some(at), n) => tr_with("Last checked {0}. Computers, with this one: {1}.", &[at, &(n + 1)]),
         };
-        let about = column![text("Yer imleri ve ayarlar eşitleniyor").size(14), note(place.folder.to_string_lossy().into_owned()), note(when)];
-        let does = chips([("Şimdi bak", false, Message::SyncNow), ("Kapat", false, Message::SyncOff)]);
+        let about = column![text(tr("Bookmarks and settings are synced")).size(14), note(place.folder.to_string_lossy().into_owned()), note(when)];
+        let does = chips([(tr("Check now"), false, Message::SyncNow), (tr("Turn off"), false, Message::SyncOff)]);
         all = all.push(row![container(about.spacing(3)).width(Length::Fill), does].spacing(16).align_y(Alignment::Center));
     } else {
         let folders = crate::sync::suggested().into_iter().map(|(name, dir)| (name, false, Message::SyncFolder(Some(dir))));
         all = all.push(item(
-            "Öteki bilgisayarınla eşitle",
-            "Yer imleri ve ayarlar seçtiğin klasöre şifreli yazılır, oradan alınır. Hesap ve sunucu yok; dosyaları OneDrive gibi bir program taşır.",
-            chips(folders.chain([("Klasör seç", false, Message::SyncPick)])),
+            tr("Sync with your other computer"),
+            tr("Bookmarks and settings are written encrypted into a folder you choose and read from there. No account, no server; a program like OneDrive carries the files."),
+            chips(folders.chain([(tr("Choose a folder"), false, Message::SyncPick)])),
         ));
     }
     if let Some(chosen) = &sync.chosen {
         let ask = match (&chosen.first, chosen.joins) {
-            _ if sync.busy => "Bekle...",
-            (_, true) => "Öteki bilgisayarda belirlediğin parola, sonra Enter",
-            (None, _) => "Bir parola belirle, sonra Enter",
-            (Some(_), _) => "Aynı parolayı bir daha yaz, sonra Enter",
+            _ if sync.busy => tr("Wait..."),
+            (_, true) => tr("The password you set on the other computer, then Enter"),
+            (None, _) => tr("Set a password, then Enter"),
+            (Some(_), _) => tr("Type the same password again, then Enter"),
         };
         all = all.push(note(chosen.folder.to_string_lossy().into_owned()));
         let input = text_input(ask, &sync.input)
@@ -185,7 +209,7 @@ fn syncing(s: &Aero) -> El<'_> {
             .size(13)
             .padding([8, 14]);
         all = all.push(small_field(s, input));
-        all = all.push(note("Dosyalar bu parola olmadan açılamaz. Unutursan geri getirilemez."));
+        all = all.push(note(tr("The files cannot be opened without this password. If you forget it, it cannot be recovered.")));
     }
     if let Some(why) = &sync.error {
         all = all.push(text(why).size(12).color(theme::DENIED_TEXT));
@@ -194,32 +218,32 @@ fn syncing(s: &Aero) -> El<'_> {
 }
 
 fn updates(s: &Aero) -> El<'_> {
-    let look = || chips([("Şimdi bak", false, Message::LookForUpdate)]);
+    let look = || chips([(tr("Check now"), false, Message::LookForUpdate)]);
     let (title, about, choices) = match &s.update {
-        UpdateState::Unknown => ("Yeni sürüm", "Aero açıkken birkaç saatte bir kendiliğinden bakılır.".to_string(), look()),
-        UpdateState::Looking => ("Yeni sürüm", "Bakılıyor...".into(), row![].into()),
-        UpdateState::Current => ("Yeni sürüm", "Daha yeni bir sürüm yok.".into(), look()),
+        UpdateState::Unknown => (tr("New version"), tr("Aero looks for one every few hours while it is open.").to_string(), look()),
+        UpdateState::Looking => (tr("New version"), tr("Checking...").into(), row![].into()),
+        UpdateState::Current => (tr("New version"), tr("There is no newer version.").into(), look()),
         UpdateState::Found(u) => (
-            "Yeni sürüm çıktı",
-            format!("Aero {}. Önce indirilir, sonra Aero yeniden açılır ve sekmelerin geri gelir.", u.version),
-            chips([("İndir ve kur", true, Message::InstallUpdate)]),
+            tr("A new version is out"),
+            tr_with("Aero {0}. It is downloaded first, then Aero opens again with your tabs.", &[&u.version]),
+            chips([(tr("Download and install"), true, Message::InstallUpdate)]),
         ),
         UpdateState::Ready(u, _) => (
-            "Yeni sürüm hazır",
-            format!("Aero {} indirildi. Kurulunca Aero yeniden açılır, sekmelerin geri gelir.", u.version),
-            chips([("Kur ve yeniden başlat", true, Message::InstallUpdate)]),
+            tr("A new version is ready"),
+            tr_with("Aero {0} is downloaded. After the installation Aero opens again with your tabs.", &[&u.version]),
+            chips([(tr("Install and restart"), true, Message::InstallUpdate)]),
         ),
-        UpdateState::Loading(u) => ("Yeni sürüm", format!("Aero {} indiriliyor...", u.version), row![].into()),
-        UpdateState::Failed(why) => ("Yeni sürüm", why.clone(), look()),
+        UpdateState::Loading(u) => (tr("New version"), tr_with("Downloading Aero {0}...", &[&u.version]), row![].into()),
+        UpdateState::Failed(why) => (tr("New version"), why.clone(), look()),
     };
     let state = row![container(column![text(title).size(14), note(about)].spacing(3)).width(Length::Fill), choices];
     let auto = s.settings.auto_update;
     column![
         state.spacing(16).align_y(Alignment::Center),
         item(
-            "Kendiliğinden indir",
-            "Yeni sürüm arkada iner, hazır olunca haber verilir. Kapalıyken yalnızca haber verilir.",
-            chips([("Açık", auto, Message::SetAutoUpdate(true)), ("Kapalı", !auto, Message::SetAutoUpdate(false))]),
+            tr("Download by itself"),
+            tr("A new version is downloaded in the background and you are told when it is ready. When this is off, you are only told."),
+            chips([(tr("On"), auto, Message::SetAutoUpdate(true)), (tr("Off"), !auto, Message::SetAutoUpdate(false))]),
         ),
     ]
     .spacing(18)
@@ -233,8 +257,8 @@ fn import(s: &Aero) -> Option<El<'_>> {
     }
     let from = s.others.iter().map(|o| (o.name.as_str(), false, Message::Import(o.clone())));
     let mut all = column![item(
-        "Başka tarayıcıdan aktar",
-        "Yer imleri, geçmiş ve eklentiler. Parolalar aktarılmaz, Gizlilik bölümündeki parola sayfası dosyadan alabilir.",
+        tr("Import from another browser"),
+        tr("Bookmarks, history and extensions. Passwords are not imported; the password page under Privacy can read them from a file."),
         row(from.map(|c| chips([c]))).spacing(6).wrap().into(),
     )]
     .spacing(8);
@@ -248,27 +272,28 @@ fn import(s: &Aero) -> Option<El<'_>> {
 
 fn extensions(s: &Aero) -> El<'_> {
     let mut all = column![item(
-        "Eklenti ekle",
-        "Mağazada bir eklentinin sayfasını açınca Aero ekleme düğmesini gösterir.",
+        tr("Add an extension"),
+        tr("When you open the page of an extension in the store, Aero shows a button that adds it."),
         chips([
-            ("Chrome Web Mağazası", false, Message::Open(crate::extensions::STORE.into())),
-            ("Klasörden", false, Message::PickExtension),
+            (tr("Chrome Web Store"), false, Message::Open(crate::extensions::STORE.into())),
+            (tr("From a folder"), false, Message::PickExtension),
         ]),
     )]
     .spacing(14);
     for e in &s.extensions.list {
+        let version = tr_with("Version {0}", &[&e.version]);
         let name = column![
             text(&e.name).size(14).wrapping(text::Wrapping::None),
-            note(format!("Sürüm {}{}", e.version, if e.from_store { "" } else { "  ·  klasörden" })),
+            note(if e.from_store { version } else { version + "  ·  " + tr("from a folder") }),
         ]
         .spacing(2);
         let mut does = Vec::new();
         if e.options.is_some() && s.extensions.working().any(|w| w.id == e.id) {
-            does.push(("Seçenekler", false, Message::ExtensionOptions(e.id.clone())));
+            does.push((tr("Options"), false, Message::ExtensionOptions(e.id.clone())));
         }
-        does.push(("Açık", e.on, Message::SwitchExtension(e.id.clone(), true)));
-        does.push(("Kapalı", !e.on, Message::SwitchExtension(e.id.clone(), false)));
-        does.push(("Kaldır", false, Message::RemoveExtension(e.id.clone())));
+        does.push((tr("On"), e.on, Message::SwitchExtension(e.id.clone(), true)));
+        does.push((tr("Off"), !e.on, Message::SwitchExtension(e.id.clone(), false)));
+        does.push((tr("Remove"), false, Message::RemoveExtension(e.id.clone())));
         all = all.push(
             row![extension_icon(e, 28.0), container(name).clip(true).width(Length::Fill), chips(does)]
                 .spacing(14)
@@ -277,9 +302,9 @@ fn extensions(s: &Aero) -> El<'_> {
     }
     if s.extensions.restart_due() {
         all = all.push(item(
-            "Yeniden başlatma gerekiyor",
-            "Değişiklikler Aero yeniden başlayınca geçerli olur. Sekmelerin geri açılır.",
-            chips([("Yeniden başlat", true, Message::Restart)]),
+            tr("A restart is needed"),
+            tr("The changes take effect when Aero restarts. Your tabs open again."),
+            chips([(tr("Restart"), true, Message::Restart)]),
         ));
     }
     all.into()
@@ -288,17 +313,21 @@ fn extensions(s: &Aero) -> El<'_> {
 fn translation(s: &Aero) -> El<'_> {
     let st = &s.settings;
     let services = Service::ALL.map(|t| (t.name(), st.translator == t, Message::SetTranslator(t)));
-    let targets = TARGETS.map(|(code, name, _)| (name, st.translate_to == code, Message::SetTranslateTo(code)));
+    let targets = lang::ALL.map(|l| (l.name, st.translate_to == l.code, Message::SetTranslateTo(l.code)));
     let mut all = column![
-        item("Çeviren", st.translator.about(), chips(services)),
-        item("Çevrilecek dil", "Başka dildeki sayfalarda adres çubuğunda çeviri düğmesi çıkar.", chips(targets)),
+        item(tr("Translator"), st.translator.about(), chips(services)),
+        column![
+            item(tr("Translate into"), tr("On pages in another language, a translate button appears in the address bar."), row![].into()),
+            chip_lines(targets),
+        ]
+        .spacing(10),
     ]
     .spacing(18);
     if st.translator != Service::Google {
         all = all.push(if s.has_key {
-            entry(format!("{} anahtarı kayıtlı", st.translator.name()), None, "Sil", Message::KeyForget)
+            entry(tr_with("The {0} key is saved", &[&st.translator.name()]), None, tr("Delete"), Message::KeyForget)
         } else {
-            let input = text_input("Anahtarı yapıştır, Enter’a bas", &s.key_input)
+            let input = text_input(tr("Paste the key, then press Enter"), &s.key_input)
                 .secure(true)
                 .on_input(Message::KeyInput)
                 .on_submit(Message::KeySave)
@@ -346,6 +375,11 @@ fn entry<'a>(label: String, state: Option<(&'a str, Color)>, action: &'a str, on
 
 pub fn chips<'a, T: text::IntoFragment<'a>>(all: impl IntoIterator<Item = (T, bool, Message)>) -> El<'a> {
     row(all.into_iter().map(|(label, on, msg)| chip(label, on, msg))).spacing(6).into()
+}
+
+/// For chips that have the width to themselves: what does not fit goes below.
+pub fn chip_lines<'a, T: text::IntoFragment<'a>>(all: impl IntoIterator<Item = (T, bool, Message)>) -> El<'a> {
+    row(all.into_iter().map(|(label, on, msg)| chip(label, on, msg))).spacing(6).wrap().into()
 }
 
 fn chip<'a>(label: impl text::IntoFragment<'a>, on: bool, msg: Message) -> El<'a> {
