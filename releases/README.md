@@ -1,6 +1,6 @@
 # Aero releases
 
-Installers for Aero, a web browser for Windows 11 built on Chromium. Up to version 0.3.0 the interface is in Turkish; later versions speak English, Turkish, German, French, Spanish and Russian, and start in the language of Windows.
+Installers for Aero, a web browser for Windows 11 built on Chromium. It speaks English, Turkish, German, French, Spanish and Russian and starts in the language of Windows; versions up to 0.3.0 are in Turkish only.
 
 ## Install
 
@@ -19,7 +19,7 @@ Get-FileHash .\Aero-Setup-<version>.exe
 
 ## Updates
 
-An installed Aero reads `latest.json` of the latest release. Since 0.2.3 it does so half a minute after the start and every three hours, downloads a newer version in the background, checks its SHA-256 and says that it is ready with a bar and a button. Nothing is installed until you click, and in the settings (Güncelleme) the download can be made to wait for your click, too. Versions 0.2.0 to 0.2.2 look once a day and download only after you agree.
+An installed Aero reads `latest.json` of the latest release. Since 0.2.3 it does so half a minute after the start and every three hours, downloads a newer version in the background, checks its SHA-256 and says that it is ready with a bar and a button. Nothing is installed until you click, and in the settings (Updates) the download can be made to wait for your click, too. Versions 0.2.0 to 0.2.2 look once a day and download only after you agree.
 
 ## Known limitations
 
