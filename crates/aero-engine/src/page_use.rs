@@ -58,6 +58,8 @@ pub struct PageUse {
     pub sleeping: bool,
     /// The user asked for that.
     told: bool,
+    /// Ctrl+wheel in the page.
+    pub wheel: aero_core::zoom::Wheel,
     /// The processes its frames run in, see `measure`.
     processes: HashSet<u32>,
     /// The user closed the tab and the page has not reacted yet.
@@ -275,6 +277,11 @@ wrap_render_process_handler! {
             context: Option<&mut V8Context>,
         ) {
             if let (Some(frame), Some(context)) = (frame, context) {
+                // Every extension with a script in the page gets a context of its own there.
+                // What follows belongs to the page: twice, the wheel would zoom twice.
+                if frame.v8_context().is_none_or(|mut own| context.is_same(Some(&mut own)) == 0) {
+                    return;
+                }
                 crate::rules::apply(context);
                 if frame.is_main() != 0 {
                     let code = CefString::from(include_str!("canvas.js"));

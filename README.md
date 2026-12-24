@@ -60,7 +60,7 @@ These are the values once pages have settled. While a page loads, and while you 
 
 ## Known limitations
 
-- **No H.264 or AAC.** The ready-made CEF build leaves out these licensed formats. YouTube works; sites that offer only H.264 do not play.
+- **No H.264 or AAC.** The ready-made CEF build leaves out these licensed formats. YouTube works. Sites that offer only H.264 do not play, and neither do those whose sound comes only as AAC, such as Instagram.
 - **No DRM.** Protected services such as Netflix and Spotify do not work.
 - **Extensions are partly supported.** The `activeTab` permission does not work, and extensions are off in private windows.
 - **Sync covers bookmarks and settings only**, and relies on another program to carry the files between computers.

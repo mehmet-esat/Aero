@@ -267,7 +267,7 @@ wrap_client! {
             let (Some(browser), Some(message)) = (browser.filter(|b| b.is_popup() == 0), message) else { return 0 };
             let (shared, tab) = (&self.shared, self.tab);
             let mut frame = frame;
-            (on_wheel(shared, tab, message)
+            (on_wheel(shared, tab, browser, message)
                 || on_sound(shared, tab, browser, message)
                 || crate::store::on_message(shared, tab, message)
                 || crate::reader::on_message(shared, tab, message)

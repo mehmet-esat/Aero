@@ -9,8 +9,9 @@ use cef::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
-use windows_sys::Win32::UI::WindowsAndMessaging::IsChild;
+use windows_sys::Win32::UI::WindowsAndMessaging::{IsChild, WHEEL_DELTA};
 
 // cef_event_flags_t
 const SHIFT_DOWN: u32 = 1 << 1;
@@ -103,19 +104,13 @@ wrap_focus_handler! {
     }
 }
 
+/// Name of the report from `wheel.js`.
 const WHEEL: &str = "aero.wheel";
-
-/// Reports Ctrl+wheel (and touchpad pinches, which look the same) that the page
-/// did not use itself: maps and drawing sites zoom their own content with it.
-/// The page's own listeners run after this one, hence the wait.
-const WATCH_WHEEL: &str = "(send=>{let d=0;const later=setTimeout;addEventListener('wheel',e=>{\
-if(!e.isTrusted||!e.ctrlKey)return;later(()=>{if(e.defaultPrevented)return;d+=e.deltaY;\
-if(Math.abs(d)>=50){send(d<0?1:-1);d=0}},0)},{passive:true,capture:true})})";
 
 /// Runs in the renderer for every new page and frame.
 pub fn watch_wheel(frame: &mut Frame, context: &mut V8Context) {
     let mut watch = None;
-    context.eval(Some(&CefString::from(WATCH_WHEEL)), None, 0, Some(&mut watch), Some(&mut None));
+    context.eval(Some(&CefString::from(include_str!("wheel.js"))), None, 0, Some(&mut watch), Some(&mut None));
     let mut handler = AeroWheel::new(frame.clone());
     let send = v8_value_create_function(Some(&CefString::from("send")), Some(&mut handler));
     if let Some(watch) = watch.filter(|w| w.is_function() != 0) {
@@ -137,10 +132,10 @@ wrap_v8_handler! {
             _retval: Option<&mut Option<V8Value>>,
             _exception: Option<&mut CefString>,
         ) -> i32 {
-            let step = arguments.and_then(|a| a.first()?.as_ref().map(|v| v.int_value())).unwrap_or(0);
+            let turned = arguments.and_then(|a| a.first()?.as_ref().map(|v| v.double_value())).unwrap_or(0.0);
             if let Some(mut m) = process_message_create(Some(&CefString::from(WHEEL))) {
                 if let Some(list) = m.argument_list() {
-                    list.set_int(0, step);
+                    list.set_double(0, turned);
                 }
                 self.frame.send_process_message(ProcessId::BROWSER, Some(&mut m));
             }
@@ -150,13 +145,26 @@ wrap_v8_handler! {
 }
 
 /// Takes the renderer's report in the browser process.
-pub fn on_wheel(shared: &Shared, tab: TabId, message: &mut ProcessMessage) -> bool {
+pub fn on_wheel(shared: &Shared, tab: TabId, browser: &Browser, message: &mut ProcessMessage) -> bool {
     if uf(&message.name()) != WHEEL {
         return false;
     }
-    let z = if message.argument_list().is_some_and(|l| l.int(0) > 0) { Zoom::In } else { Zoom::Out };
-    shared.send(EngineEvent::Shortcut { tab, key: Shortcut::Zoom(z) });
+    let turned = message.argument_list().map_or(0.0, |l| l.double(0));
+    let notches = turned / (WHEEL_DELTA as f64 * screen_scale(browser));
+    let steps = shared.page_use(tab, |u| u.wheel.turn(notches));
+    let z = if steps > 0 { Zoom::In } else { Zoom::Out };
+    for _ in 0..steps.abs() {
+        shared.send(EngineEvent::Shortcut { tab, key: Shortcut::Zoom(z) });
+    }
     true
+}
+
+/// 1.5 on a screen set to 150 %.
+fn screen_scale(browser: &Browser) -> f64 {
+    let hwnd = browser.host().map_or(std::ptr::null_mut(), |h| h.window_handle().0 as HWND);
+    // SAFETY: a stale or empty handle gives 0.
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 }
 }
 
 /// Whether Windows keyboard focus is in the browser's own window.

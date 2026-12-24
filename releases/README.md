@@ -23,7 +23,7 @@ An installed Aero reads `latest.json` of the latest release. Since 0.2.3 it does
 
 ## Known limitations
 
-- No H.264 or AAC: sites that offer video only in these formats do not play.
+- No H.264 or AAC: sites that offer video or its sound only in these formats, such as Instagram, do not play.
 - No DRM: services such as Netflix and Spotify do not work.
 
 ## Licences
