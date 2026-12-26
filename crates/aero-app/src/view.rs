@@ -569,7 +569,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
 /// Gives the site of a page to the other engine.
 fn engine_option<'a>(s: &Aero, id: TabId, url: &str) -> Option<El<'a>> {
     site_of(url).filter(|_| s.engine.has_second())?;
-    let on = s.settings.compat.has(url);
+    let on = s.settings.second_sites().has(url);
     let label = if on { tr("Open with Aero’s own engine") } else { tr("Open with the compatible engine") };
     Some(option(label.into(), Message::SetCompat(url.to_string(), !on, Some(id))))
 }
@@ -669,7 +669,7 @@ fn suggestions(s: &Aero) -> Option<El<'_>> {
 
 /// Each is `theme::BAR_H` high, see `Aero::page_rect`.
 fn bars(s: &Aero) -> El<'_> {
-    column![].push(news_bar(s)).push(notice_bar(s)).push(store_bar(s)).push(find_bar(s)).push(permission_bar(s)).into()
+    column![].push(news_bar(s)).push(notice_bar(s)).push(cannot_play_bar(s)).push(store_bar(s)).push(find_bar(s)).push(permission_bar(s)).into()
 }
 
 fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
@@ -713,6 +713,25 @@ fn news_bar(s: &Aero) -> Option<El<'_>> {
 fn notice_bar(s: &Aero) -> Option<El<'_>> {
     let what = text(s.notice.as_ref()?).size(13).color(theme::DENIED_TEXT).wrapping(text::Wrapping::None);
     let line = row![container(what).clip(true).width(Length::Fill), icon_btn(icons::x(), Some(Message::CloseNotice))];
+    Some(bar(line.spacing(8).align_y(Alignment::Center)))
+}
+
+/// The site has gone to the second engine by itself, or could.
+fn cannot_play_bar(s: &Aero) -> Option<El<'_>> {
+    let c = s.cannot_play_here()?;
+    let url = format!("https://{}/", c.site);
+    let url = s.tabs.get(c.tab).map_or(url, |t| t.url.clone());
+    let (what, label) = if c.moved {
+        (tr_with("{0} now opens with the compatible engine, because its video did not play. You may have to sign in again.", &[&c.site]), tr("Undo"))
+    } else {
+        (tr("Aero’s own engine cannot play a video on this page. You may have to sign in again.").into(), tr("Open with the compatible engine"))
+    };
+    let line = row![
+        icon(icons::compat(), theme::ICON, theme::accent()),
+        container(text(what).size(13).wrapping(text::Wrapping::None)).clip(true).width(Length::Fill),
+        action(label, !c.moved, Message::SetCompat(url, !c.moved, Some(c.tab))),
+        icon_btn(icons::x(), Some(Message::CannotPlayClose)),
+    ];
     Some(bar(line.spacing(8).align_y(Alignment::Center)))
 }
 

@@ -146,6 +146,32 @@ wrap_resource_request_handler! {
             }
             ReturnValue::CANCEL
         }
+
+        fn on_resource_response(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            response: Option<&mut Response>,
+        ) -> i32 {
+            if let (false, Some(request), Some(response)) = (is_popup(browser), request, response) {
+                crate::stuck::on_response(&self.shared, self.tab, request, response);
+            }
+            0
+        }
+
+        fn resource_response_filter(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            response: Option<&mut Response>,
+        ) -> Option<ResponseFilter> {
+            if is_popup(browser) {
+                return None;
+            }
+            crate::stuck::reader(&self.shared, self.tab, request?, response?)
+        }
     }
 }
 

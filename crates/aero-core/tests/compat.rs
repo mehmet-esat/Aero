@@ -60,3 +60,25 @@ fn signing_in_stays_where_it_began() {
     let there = "https://www.instagram.com/oauth/authorize?redirect_uri=https://shop.example/";
     assert!(!changes_engine(&l, false, "https://shop.example/", there, false));
 }
+
+#[test]
+fn known_sites_need_no_finding_and_can_be_taken_out() {
+    let all = CompatSites::default().with_known(&list("twitch.tv"));
+    assert!(all.has("https://kick.com/someone") && all.has("https://www.netflix.com/"));
+    assert!(!all.has("https://www.twitch.tv/someone"));
+    // Every one is a site as `add` understands it.
+    assert_eq!(list("").with_known(&list("")).to_text(), KNOWN.join(","));
+}
+
+#[test]
+fn a_stream_tells_its_formats() {
+    let hls = |c: &str| format!("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"{c}\",RESOLUTION=1x1\na.m3u8\n");
+    assert!(only_missing_formats(&hls("avc1.64002A,mp4a.40.2")));
+    assert!(!only_missing_formats(&(hls("avc1.64002A,mp4a.40.2") + &hls("vp09.00.10.08,opus"))));
+    // A picture without sound does not play, either.
+    assert!(only_missing_formats(&hls("av01.0.05M.08,mp4a.40.2")));
+    assert!(!only_missing_formats(&hls("av01.0.05M.08,mp4a.40.34")));
+    assert!(only_missing_formats(r#"<Representation codecs='avc1.4d401f'/>"#));
+    assert!(!only_missing_formats("#EXTM3U\n#EXTINF:2,\na.ts\n"));
+    assert!(!only_missing_formats("codecs="));
+}

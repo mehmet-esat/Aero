@@ -142,6 +142,9 @@ pub enum EngineEvent {
     /// A page is on its way to a site the other engine shows, and was held back. Only
     /// whoever holds both engines hears this.
     ChangesEngine { tab: TabId, url: String },
+    /// A video on the page stays empty because this engine lacks its format. `main`: it
+    /// is what the page is about.
+    CannotPlay { tab: TabId, main: bool },
     /// The user moved the keyboard focus into the page.
     PageFocused { tab: TabId },
     /// Requests the filter has blocked on the tab's current page so far.
@@ -205,6 +208,7 @@ impl EngineEvent {
             | DownloadRefused { tab, .. }
             | PageFocused { tab }
             | ChangesEngine { tab, .. }
+            | CannotPlay { tab, .. }
             | Shortcut { tab, .. }
             | Blocked { tab, .. }
             | Closed { tab }
@@ -250,6 +254,7 @@ impl EngineEvent {
             | DownloadRefused { tab, .. }
             | PageFocused { tab }
             | ChangesEngine { tab, .. }
+            | CannotPlay { tab, .. }
             | Shortcut { tab, .. }
             | Blocked { tab, .. }
             | Closed { tab }

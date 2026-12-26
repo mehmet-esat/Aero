@@ -70,6 +70,8 @@ pub struct PageUse {
     pub committed: bool,
     /// Gone for the user; the view only lives on for its downloads.
     pub retired: bool,
+    /// Whether its video plays.
+    pub look: crate::stuck::Look,
 }
 
 #[derive(Default)]
@@ -89,6 +91,7 @@ impl PageUse {
     /// Another page loads.
     pub fn new_page(&mut self) {
         self.sounds = false;
+        self.look.new_page();
     }
 
     fn still_sounds(&mut self) -> bool {
@@ -116,16 +119,24 @@ impl PageUse {
     }
 }
 
-fn ask(browser: &Browser) {
+pub fn ask(browser: &Browser, what: &str, value: i32) {
     let mut ids = CefStringList::new();
     browser.frame_identifiers(Some(&mut ids));
     for id in ids {
-        if let Some(frame) = browser.frame_by_identifier(Some(&CefString::from(id.as_str())))
-            && let Some(mut msg) = process_message_create(Some(&CefString::from(MESSAGE)))
-        {
-            frame.send_process_message(ProcessId::RENDERER, Some(&mut msg));
+        if let Some(frame) = browser.frame_by_identifier(Some(&CefString::from(id.as_str()))) {
+            post_to(&frame, ProcessId::RENDERER, what, &[value]);
         }
     }
+}
+
+pub fn post_to(frame: &Frame, process: ProcessId, what: &str, values: &[i32]) {
+    let Some(mut m) = process_message_create(Some(&CefString::from(what))) else { return };
+    if let Some(list) = m.argument_list() {
+        for (i, v) in values.iter().enumerate() {
+            list.set_int(i, *v);
+        }
+    }
+    frame.send_process_message(process, Some(&mut m));
 }
 
 /// `sound.js` says when a page starts to sound; from then on it is asked.
@@ -155,7 +166,7 @@ fn listen(shared: Arc<Shared>, tab: TabId, browser: Browser, run: u32) {
         if !current || browser.is_valid() == 0 {
             return;
         }
-        ask(&browser);
+        ask(&browser, MESSAGE, 0);
         post_ui_after(LISTEN_ANSWER_MS, move || {
             let on = shared.page_use(tab, |u| {
                 if !u.sounds || u.listener != run {
@@ -180,7 +191,7 @@ pub fn sleep_if_unused(shared: Arc<Shared>, tab: TabId, browser: Browser, told: 
         u.asked = Some(Answers::default());
         u.told = told;
     });
-    ask(&browser);
+    ask(&browser, MESSAGE, 0);
     post_ui_after(if told { TOLD_ANSWER_MS } else { ANSWER_MS }, move || {
         let busy = shared.page_use(tab, |u| {
             let busy = u.in_use();
@@ -203,7 +214,7 @@ pub fn measure(shared: Arc<Shared>) {
             shared.tabs.lock().map(|t| t.live.iter().map(|(id, b)| (*id, b.clone())).collect()).unwrap_or_default();
         for (tab, browser) in &all {
             shared.page_use(*tab, |u| u.processes.clear());
-            ask(browser);
+            ask(browser, MESSAGE, 0);
         }
         let tabs: Vec<TabId> = all.iter().map(|(tab, _)| *tab).collect();
         post_ui_after(TOLD_ANSWER_MS, move || {
@@ -237,16 +248,18 @@ fn watch_sound(frame: &mut Frame, context: &mut V8Context) {
     let mut watch = None;
     let code = CefString::from(include_str!("sound.js"));
     context.eval(Some(&code), None, 0, Some(&mut watch), Some(&mut None));
-    let send = v8_value_create_function(Some(&CefString::from("send")), Some(&mut SoundStarts::new(frame.clone())));
+    let send = v8_value_create_function(Some(&CefString::from("send")), Some(&mut Tell::new(frame.clone(), SOUND)));
     let ask = watch.filter(|w| w.is_function() != 0).and_then(|w| w.execute_function(None, Some(&[send])));
     if let Some(ask) = ask.filter(|a| a.is_function() != 0) {
         WATCHES.with_borrow_mut(|w| w.insert(uf(&frame.identifier()), (context.clone(), ask)));
     }
 }
 
+// A function for a script of ours: calling it sends `what` to the browser.
 wrap_v8_handler! {
-    struct SoundStarts {
+    pub struct Tell {
         frame: Frame,
+        what: &'static str,
     }
 
     impl V8Handler {
@@ -258,9 +271,7 @@ wrap_v8_handler! {
             _retval: Option<&mut Option<V8Value>>,
             _exception: Option<&mut CefString>,
         ) -> i32 {
-            if let Some(mut m) = process_message_create(Some(&CefString::from(SOUND))) {
-                self.frame.send_process_message(ProcessId::BROWSER, Some(&mut m));
-            }
+            post_to(&self.frame, ProcessId::BROWSER, self.what, &[]);
             1
         }
     }
@@ -289,6 +300,7 @@ wrap_render_process_handler! {
                 }
                 crate::input::watch_wheel(frame, context);
                 watch_sound(frame, context);
+                crate::stuck::watch(frame, context);
                 crate::store::take_over_button(frame, context);
             }
         }
@@ -320,7 +332,10 @@ wrap_render_process_handler! {
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
             let (Some(frame), Some(message)) = (frame, message) else { return 0 };
-            if crate::translate::on_renderer_message(frame, message) || crate::reader::on_renderer_message(frame, message) {
+            if crate::translate::on_renderer_message(frame, message)
+                || crate::reader::on_renderer_message(frame, message)
+                || crate::stuck::on_renderer_message(frame, message)
+            {
                 return 1;
             }
             if uf(&message.name()) != MESSAGE {
@@ -333,13 +348,7 @@ wrap_render_process_handler! {
             let watch = WATCHES.with_borrow(|w| w.get(&uf(&frame.identifier())).cloned());
             let heard = watch.and_then(|(mut c, f)| f.execute_function_with_context(Some(&mut c), None, Some(&[])));
             let bits = value.map_or(0, |v| v.int_value()) | heard.map_or(0, |v| v.int_value());
-            if let Some(mut reply) = process_message_create(Some(&CefString::from(MESSAGE))) {
-                if let Some(list) = reply.argument_list() {
-                    list.set_int(0, bits);
-                    list.set_int(1, std::process::id() as i32);
-                }
-                frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
-            }
+            post_to(frame, ProcessId::BROWSER, MESSAGE, &[bits, std::process::id() as i32]);
             1
         }
     }

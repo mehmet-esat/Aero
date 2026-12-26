@@ -83,6 +83,10 @@ impl State {
         self.owner.insert(view, tab);
         view
     }
+
+    fn behind(&mut self, tab: TabId, view: TabId) -> Option<&mut Behind> {
+        self.tabs.get_mut(&tab)?.behind.iter_mut().find(|b| b.view == Some(view))
+    }
 }
 
 impl Tab {
@@ -223,9 +227,16 @@ impl<C: Engine, W: Engine> Engines<C, W> {
         let view = state.new_view(tab);
         let Some(t) = state.tabs.get_mut(&tab) else { return };
         let (left, was_second) = (t.view, t.second);
+        // The same page in the other engine: back leads to the one before it.
+        let same = t.url == url;
+        let before = same && !was_second && std::mem::take(&mut t.can_back);
+        if before {
+            self.0.cef.go_back(left);
+        }
+        let keep = !was_second && !t.url.is_empty() && (!same || before);
         let old = Behind {
             second: was_second,
-            view: (!was_second && !t.url.is_empty()).then_some(left),
+            view: keep.then_some(left),
             url: std::mem::take(&mut t.url),
             title: std::mem::take(&mut t.title),
         };
@@ -241,7 +252,7 @@ impl<C: Engine, W: Engine> Engines<C, W> {
         } else {
             self.engine(was_second).close_tab(left);
         }
-        if !old.url.is_empty() {
+        if !old.url.is_empty() && (keep || was_second && !same) {
             t.behind.push(old);
             if t.behind.len() > MOST_BEHIND {
                 let b = t.behind.remove(0);
@@ -332,7 +343,21 @@ impl<C: Engine, W: Engine> Engines<C, W> {
                 self.engine(of_web).answer_permission(*id, PermissionAnswer::Dismiss);
                 return;
             }
+            // It may still be on its way to the page before.
+            AddressChanged { url, .. } if !shown => {
+                if let Some(b) = state.behind(tab, view) {
+                    b.url = std::mem::take(url);
+                }
+                return;
+            }
+            TitleChanged { title, .. } if !shown => {
+                if let Some(b) = state.behind(tab, view) {
+                    b.title = std::mem::take(title);
+                }
+                return;
+            }
             _ if !shown => return,
+            CannotPlay { .. } if !self.0.has_web => return,
             ChangesEngine { url, .. } => {
                 let url = std::mem::take(url);
                 if self.0.has_web {
@@ -734,6 +759,43 @@ mod tests {
         assert_eq!(t.cef.told(), ["close 1"]);
         t.shows(2, REEL);
         assert!(t.heard().contains(&EngineEvent::LoadingState { tab: T, loading: false, can_back: false, can_forward: false }));
+    }
+
+    #[test]
+    fn the_same_page_in_the_other_engine_is_not_gone_back_to() {
+        const LIVE: &str = "https://kick.com/someone";
+        let t = start(true, LIVE);
+        t.shows(1, LIVE);
+        t.both.set_compat(CompatSites::from_text("kick.com"));
+        t.quiet();
+        t.both.navigate(T, LIVE);
+        assert_eq!((t.cef.told(), t.web.told()), (vec!["close 1".to_string()], vec![format!("create 2 {LIVE}"), "visible 2 true".into()]));
+        t.shows(2, LIVE);
+        assert!(t.heard().contains(&EngineEvent::LoadingState { tab: T, loading: false, can_back: false, can_forward: false }));
+        // And the other way round.
+        t.both.set_compat(CompatSites::from_text(""));
+        t.both.navigate(T, LIVE);
+        t.shows(3, LIVE);
+        assert!(t.heard().contains(&EngineEvent::LoadingState { tab: T, loading: false, can_back: false, can_forward: false }));
+    }
+
+    #[test]
+    fn a_page_that_changes_its_engine_keeps_the_way_back() {
+        const LIST: &str = "https://kick.com/browse";
+        const LIVE: &str = "https://kick.com/someone";
+        let t = start(true, LIST);
+        t.shows(1, LIST);
+        t.says(EngineEvent::AddressChanged { tab: TabId(1), url: LIVE.into() });
+        t.says(EngineEvent::LoadingState { tab: TabId(1), loading: false, can_back: true, can_forward: false });
+        t.both.set_compat(CompatSites::from_text("kick.com"));
+        t.quiet();
+        t.both.navigate(T, LIVE);
+        assert_eq!(t.cef.told(), ["back 1", "visible 1 false", "muted 1 true"]);
+        t.says(EngineEvent::AddressChanged { tab: TabId(1), url: LIST.into() });
+        t.shows(2, LIVE);
+        t.quiet();
+        t.both.go_back(T);
+        assert!(t.heard().contains(&EngineEvent::AddressChanged { tab: T, url: LIST.into() }));
     }
 
     #[test]

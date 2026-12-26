@@ -320,6 +320,10 @@ pub struct Aero {
     pub key_input: String,
     /// A site typed into the settings, for the second engine.
     pub compat_input: String,
+    /// A page whose video Aero's own engine cannot play.
+    pub cannot_play: Option<CannotPlay>,
+    /// Sites it was said of and the user wants to hear no more, until Aero ends.
+    cannot_play_told: HashSet<String>,
     /// The page, not the shell, has the keyboard.
     pub page_focus: bool,
     /// `false` with `--open-urls`: such a run leaves the saved session alone.
@@ -327,6 +331,13 @@ pub struct Aero {
     profile: PathBuf,
     session_dirty: bool,
     session_save_pending: bool,
+}
+
+pub struct CannotPlay {
+    pub tab: TabId,
+    pub site: String,
+    /// The site is on the list of the second engine now; otherwise the user is asked.
+    pub moved: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -387,6 +398,8 @@ pub enum Message {
     SetCompat(String, bool, Option<TabId>),
     CompatInput(String),
     CompatAdd,
+    SetCompatAuto(bool),
+    CannotPlayClose,
     SaveSession,
     NewWindow,
     /// A tab was pulled out of its strip: where the mouse is, and how far that is from
@@ -585,7 +598,7 @@ impl Aero {
         filter.guard.keep_fresh();
         engine.set_filter(filter.clone());
         engine.set_download_dir(downloads::folder(&store));
-        engine.set_compat(settings.compat.clone());
+        engine.set_compat(settings.second_sites());
         let permissions = Permissions::load(&store, &engine);
         let bookmarks = shared.as_ref().unwrap_or(&store).bookmarks().unwrap_or_default();
         let zoom = store.settings_with_prefix(ZOOM).unwrap_or_default();
@@ -735,6 +748,8 @@ impl Aero {
             notice: None,
             key_input: String::new(),
             compat_input: String::new(),
+            cannot_play: None,
+            cannot_play_told: HashSet::new(),
             page_focus: false,
             keep_session: true,
             profile,
@@ -799,6 +814,7 @@ impl Aero {
         let (left, top) = self.page_origin();
         let bars = self.news.is_some() as u32
             + self.notice.is_some() as u32
+            + self.cannot_play_here().is_some() as u32
             + (self.store_offer().is_some() || self.shows_restart()) as u32
             + self.find.is_some() as u32
             + self.asked().is_some() as u32;
@@ -1340,6 +1356,13 @@ impl Aero {
     }
 
     /// The active tab, if its page is there and not an error page.
+    /// What to say about the video of the page shown.
+    pub fn cannot_play_here(&self) -> Option<&CannotPlay> {
+        let c = self.cannot_play.as_ref().filter(|c| self.active_id() == Some(c.tab))?;
+        let url = &self.tabs.get(c.tab)?.url;
+        (site_of(url).as_deref() == Some(&c.site)).then_some(c)
+    }
+
     fn active_page(&self) -> Option<TabId> {
         self.active_id().filter(|id| self.created.contains(id) && self.active_view().error.is_none())
     }
@@ -2153,11 +2176,14 @@ impl Aero {
             Message::SetCompat(url, on, tab) => {
                 if on {
                     self.settings.compat.add(&url);
+                    self.settings.compat_not.remove(&url);
                 } else {
                     self.settings.compat.remove(&url);
+                    self.settings.compat_not.add(&url);
                 }
+                self.cannot_play = None;
                 self.settings.save(&self.store);
-                self.engine.set_compat(self.settings.compat.clone());
+                self.engine.set_compat(self.settings.second_sites());
                 if let Some(id) = tab {
                     self.drop_panel();
                     if self.created.contains(&id) {
@@ -2170,6 +2196,16 @@ impl Aero {
             Message::CompatAdd => {
                 let typed = std::mem::take(&mut self.compat_input);
                 return self.handle(Message::SetCompat(typed, true, None));
+            }
+            Message::SetCompatAuto(on) => {
+                self.settings.compat_auto = on;
+                self.settings.save(&self.store);
+            }
+            Message::CannotPlayClose => {
+                if let Some(c) = self.cannot_play.take() {
+                    self.cannot_play_told.insert(c.site);
+                }
+                self.sync_views();
             }
             Message::CloseEmpty => return self.quit(),
             // `windows.rs` sees to these.
@@ -3070,6 +3106,17 @@ impl Aero {
             EngineEvent::Memory(all) => {
                 self.memory = all.total();
                 self.usage = Some(all);
+            }
+            EngineEvent::CannotPlay { tab, main } => {
+                let Some(url) = self.tabs.get(tab).map(|t| t.url.clone()) else { return Task::none() };
+                let Some(site) = site_of(&url).filter(|_| self.settings.finds(&url)) else { return Task::none() };
+                if self.cannot_play_told.contains(&site) {
+                    return Task::none();
+                }
+                let task = if main { self.handle(Message::SetCompat(url, true, Some(tab))) } else { Task::none() };
+                self.cannot_play = Some(CannotPlay { tab, site, moved: main });
+                self.sync_views();
+                return task;
             }
             EngineEvent::StaysAwake { tab, why } => {
                 self.stays_awake.insert(tab, why);

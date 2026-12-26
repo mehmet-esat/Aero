@@ -20,6 +20,7 @@ mod rules;
 mod runtime;
 mod store;
 mod stray;
+mod stuck;
 mod translate;
 mod ui_task;
 

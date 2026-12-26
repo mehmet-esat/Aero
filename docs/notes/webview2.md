@@ -11,6 +11,16 @@ Kod: `aero-webview` (motor), `aero-app/src/engines.rs` (hangi sekme hangi motord
 - Veriler `<profil>\webview` klasöründe. Chromium'un "Tarama verilerini temizle" sayfası oraya dokunmaz, bu yüzden ayarlarda ayrı düğme var.
 - SmartScreen açık bırakıldı: kapatmak bir korumayı kaldırmak olurdu.
 
+**Siteyi kendisi bulma** (0.4.0'dan sonra; `aero-engine/src/stuck.rs`, `stuck.js`, `refused.js`)
+
+- `KNOWN` listesindeki 20 site ilk ziyarette doğrudan WebView2'de açılır. Kullanıcının çıkardığı site `compat.not` ayarına yazılır; YouTube baştan orada, çünkü hemen her videoyu VP9 ya da AV1 ile verir.
+- Öteki sitelerde iz aranır: HLS/DASH listesi, `video/mp4` yanıtı ya da `addSourceBuffer` reddi. İz yoksa sayfaya hiç bakılmaz.
+- Liste inerken `CODECS` okunur. Yalnızca eksik biçimler varsa boş videoya ilk bakış yeter. Listede biçim yazmıyorsa video 10 bakış (yaklaşık 3,5 sn) boş kalmalı.
+- Video sayfanın ana işiyse (en az 640 px ve genişliğin %45'i) site geçer, değilse çubuk sorar. Neden: geçişte site yeni çerezlerle açılır, X akışındaki tek video yüzünden oturum kapanmış gibi görünmemeli. Çerçevedeki videoda kullanıcının oraya tıklamış olması gerekir, yoksa reklamlar tetikler.
+- `isTypeSupported` ve `canPlayType` cevapları iz sayılmaz: YouTube da H.264 sorup "yok" alır ve oynar.
+- Yakalanamayan tür: hiçbir şey indirmeden vazgeçen oynatıcı (Dailymotion böyle, bu yüzden listede).
+- Ölçüm (26 Aralık 2026, geliştirme derlemesi, sayfa açılışından geçişe): Kick 1,3-2,2 sn (listeden), hls.js örneği 2,9 sn, Habertürk canlı yayın 3,4 sn, NTV canlı yayın 7,9 sn. Bir bakış 2.500 öğeli sayfada 0,4 ms, 20.000 öğelide 6 ms.
+
 **Bellek** (özel çalışma kümesi, geliştirme derlemesi): Instagram videosu açıkken WebView2 248 MB, CEF ve kabuk 56 MB. Normal sayfaya dönünce WebView2 0 MB, toplam 67 MB. Yayın derlemesinde (0.4.0): 300 MB ve 85 MB, dönünce 0 MB, toplam 47 MB.
 
 **Deneme tuzakları**

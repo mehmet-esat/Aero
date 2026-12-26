@@ -8,6 +8,31 @@ use url::Url;
 /// What a new profile starts with.
 pub const DEFAULT: [&str; 3] = ["instagram.com", "netflix.com", "spotify.com"];
 
+/// Sites that live on video and offer it only in formats or with copy protection that
+/// Aero's own Chromium lacks. They open in the second engine from the first visit.
+pub const KNOWN: [&str; 20] = [
+    "crunchyroll.com",
+    "dailymotion.com",
+    "disneyplus.com",
+    "exxen.com",
+    "gain.tv",
+    "hbomax.com",
+    "hulu.com",
+    "kick.com",
+    "max.com",
+    "mubi.com",
+    "paramountplus.com",
+    "peacocktv.com",
+    "primevideo.com",
+    "puhutv.com",
+    "tabii.com",
+    "tidal.com",
+    "tiktok.com",
+    "todtv.com.tr",
+    "twitch.tv",
+    "vimeo.com",
+];
+
 /// The sites shown by the second engine, each with all below it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CompatSites(Vec<String>);
@@ -56,6 +81,17 @@ impl CompatSites {
         }
     }
 
+    /// Together with the known ones, but without those the user took out.
+    pub fn with_known(&self, without: &CompatSites) -> CompatSites {
+        let mut all = self.clone();
+        for site in KNOWN {
+            if !without.0.iter().any(|w| w == site) {
+                all.add(site);
+            }
+        }
+        all
+    }
+
     pub fn has(&self, url: &str) -> bool {
         web_host(url).is_some_and(|host| host_and_parents(&host).any(|h| self.0.iter().any(|s| s == h)))
     }
@@ -93,4 +129,29 @@ pub fn changes_engine(sites: &CompatSites, second: bool, from: &str, to: &str, s
     // what follows belongs to it.
     let settled = if second { sites.has(from) } else { true };
     settled && sites.has(to) != second
+}
+
+/// Whether a stream's list says that this engine cannot play it: it names its formats,
+/// and there is none for the picture, or none for the sound, that Aero's own Chromium
+/// has. A list without names says nothing.
+pub fn only_missing_formats(list: &str) -> bool {
+    let (mut picture, mut sound) = ((false, false), (false, false));
+    let lower = list.to_ascii_lowercase();
+    for part in lower.split("codecs=").skip(1) {
+        let Some(quote @ ('"' | '\'')) = part.chars().next() else { continue };
+        for codec in part[1..].split(quote).next().unwrap_or_default().split(',') {
+            let codec = codec.trim();
+            match codec.split('.').next().unwrap_or_default() {
+                "avc1" | "avc3" | "hvc1" | "hev1" | "dvh1" | "dvhe" => picture.0 = true,
+                "vp8" | "vp9" | "vp08" | "vp09" | "av01" => picture.1 = true,
+                // MP3 goes by the same name.
+                "mp4a" if !matches!(codec, "mp4a.69" | "mp4a.6b" | "mp4a.40.34") => sound.0 = true,
+                "ac-3" | "ec-3" | "ac-4" => sound.0 = true,
+                "opus" | "vorbis" | "flac" | "mp3" | "mp4a" => sound.1 = true,
+                _ => {}
+            }
+        }
+    }
+    let missing = |(lacks, has): (bool, bool)| lacks && !has;
+    missing(picture) || missing(sound)
 }

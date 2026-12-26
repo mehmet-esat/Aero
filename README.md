@@ -27,7 +27,7 @@ The pictures were taken shortly after version 0.3.0, with an empty profile. The 
 | Tabs | In place of the title bar or on the left, restored at the next start. A dragged tab stays under the mouse while the others make room, and pinned tabs keep to themselves. A sign shows which tab makes a sound, and a click on it mutes the tab |
 | Tab groups | Tabs under a sign with a name and one of eight colours. Drag tabs in and out, move the group by its sign, click the sign to hide its tabs. Groups are there again after a restart |
 | Split view | Two tabs side by side with a bar between them that can be moved. From the menu, from the menu of a tab, or by opening a link beside its page |
-| Compatible engine | Netflix, Instagram and Spotify open with the WebView2 that comes with Windows, because their videos and music need formats or copy protection that Aero's own engine lacks. The tab, the address bar and the back button stay the same; a sign in the address bar shows which engine is at work. Other sites are added from the menu of a tab or in the settings. It starts with the first such page and ends with the last |
+| Compatible engine | Netflix, Instagram, Spotify and 20 well-known video sites such as Kick, Twitch and TikTok open with the WebView2 that comes with Windows, because their videos and music need formats or copy protection that Aero's own engine lacks. The tab, the address bar and the back button stay the same; a sign in the address bar shows which engine is at work. Aero finds other sites itself: when the main video of a page has only formats that are missing, the site moves over and a bar offers to undo it. For smaller and embedded videos the bar asks first. Sites can also be added from the menu of a tab or in the settings. It starts with the first such page and ends with the last |
 | Several windows | Pull a tab out of the strip and it becomes a window of its own; let that go over the tabs of another window and it joins them. The page goes on as it is, a video keeps playing. Also from the menu of a tab, or `Ctrl` + `N` for an empty window. Settings, bookmarks and downloads are the same in all of them |
 | Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves: from a visit, from the browser you imported from, or by asking a site on the bar for its icon. They are deleted with the history |
 | Translation | In place, with Google and no key, or with Gemini or DeepL and your own key, into any language of the interface. Google's address for this is not an official service and may stop working |
@@ -61,7 +61,7 @@ These are the values once pages have settled. While a page loads, and while you 
 
 ## Known limitations
 
-- **No H.264, AAC or DRM in Aero's own engine.** The ready-made CEF build leaves them out. YouTube works. Sites that need them have to be on the list of the compatible engine; a video of theirs embedded in a page of another site does not play.
+- **No H.264, AAC or DRM in Aero's own engine.** The ready-made CEF build leaves them out. YouTube works. Sites that need them open in the compatible engine. Aero cannot find a site by itself if its player gives up before it loads anything; the menu of the tab moves such a site over.
 - **The compatible engine is plainer.** Extensions, translation and the reading view do not work there, it has its own cookies, so you sign in once more, and it takes more memory: 250 to 300 MB with an Instagram video open.
 - **Extensions are partly supported.** The `activeTab` permission does not work, and extensions are off in private windows.
 - **Sync covers bookmarks and settings only**, and relies on another program to carry the files between computers.
@@ -103,7 +103,7 @@ To try a build without touching your own profile, start it with `aero.exe --prof
 | --- | --- |
 | `aero-core` | Logic without a user interface: tabs, sleep rules, shortcuts, translation rules, and the texts of all languages |
 | `aero-engine` | The only crate that uses CEF |
-| `aero-webview` | The second engine, WebView2, for the few sites on its list |
+| `aero-webview` | The second engine, WebView2, for the sites that need it |
 | `aero-store` | Settings, history and session in SQLite |
 | `aero-adblock` | Filter lists, blocking, and the lists of dangerous sites |
 | `aero-app` | The window and everything drawn in it |

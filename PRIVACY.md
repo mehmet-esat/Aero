@@ -8,7 +8,7 @@ Everything is in `%LOCALAPPDATA%\Aero\Profile`:
 
 - History, bookmarks, open tabs, settings and site permissions.
 - Cookies, data stored by sites, and the cache.
-- The same, kept apart in the folder `webview`, for sites that open with the compatible engine (Netflix, Instagram, Spotify and those you add).
+- The same, kept apart in the folder `webview`, for sites that open with the compatible engine (Netflix, Instagram, Spotify, well-known video sites, those Aero finds because their video cannot play, and those you add). Finding them happens on this computer.
 - Saved passwords and translation keys, encrypted for your Windows account.
 - If Aero ends with an error of its own, a record of that error (`crash.txt`). It is not sent by itself.
 

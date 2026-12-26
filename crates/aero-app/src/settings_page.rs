@@ -346,6 +346,12 @@ fn compat(s: &Aero) -> El<'_> {
         "Some videos need formats or copy protection that Aero’s own engine lacks. These sites open with the WebView2 that comes with Windows. You sign in to them once more; extensions, translation and the reading view do not work there. Windows may check their addresses with Microsoft."
     ))]
     .spacing(12);
+    let auto = s.settings.compat_auto;
+    all = all.push(item(
+        tr("Find these sites by itself"),
+        tr("Well-known video sites such as Kick, Twitch and TikTok always open this way. If the main video of another page cannot play, its site joins this list. For smaller videos Aero asks."),
+        chips([(tr("On"), auto, Message::SetCompatAuto(true)), (tr("Off"), !auto, Message::SetCompatAuto(false))]),
+    ));
     for site in s.settings.compat.iter() {
         let off = Message::SetCompat(format!("https://{site}"), false, None);
         all = all.push(entry(site.to_string(), None, tr("Remove"), off));

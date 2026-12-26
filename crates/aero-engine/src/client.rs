@@ -273,6 +273,7 @@ wrap_client! {
             let mut frame = frame;
             (on_wheel(shared, tab, browser, message)
                 || on_sound(shared, tab, browser, message)
+                || crate::stuck::on_message(shared, tab, message)
                 || crate::store::on_message(shared, tab, message)
                 || crate::reader::on_message(shared, tab, message)
                 || crate::translate::on_message(shared, tab, frame.as_deref_mut(), message)
