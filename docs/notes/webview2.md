@@ -13,13 +13,15 @@ Kod: `aero-webview` (motor), `aero-app/src/engines.rs` (hangi sekme hangi motord
 
 **Siteyi kendisi bulma** (0.4.0'dan sonra; `aero-engine/src/stuck.rs`, `stuck.js`, `refused.js`)
 
-- `KNOWN` listesindeki 20 site ilk ziyarette doğrudan WebView2'de açılır. Kullanıcının çıkardığı site `compat.not` ayarına yazılır; YouTube baştan orada, çünkü hemen her videoyu VP9 ya da AV1 ile verir.
+- `KNOWN` listesindeki 28 site ilk ziyarette doğrudan WebView2'de açılır. Kullanıcının çıkardığı site `compat.not` ayarına yazılır; YouTube baştan orada, çünkü hemen her videoyu VP9 ya da AV1 ile verir.
 - Öteki sitelerde iz aranır: HLS/DASH listesi, `video/mp4` yanıtı ya da `addSourceBuffer` reddi. İz yoksa sayfaya hiç bakılmaz.
-- Liste inerken `CODECS` okunur. Yalnızca eksik biçimler varsa boş videoya ilk bakış yeter. Listede biçim yazmıyorsa video 10 bakış (yaklaşık 3,5 sn) boş kalmalı.
+- Liste inerken `CODECS` okunur. Yalnızca eksik biçimler varsa boş videoya ilk bakış yeter. Listede biçim yazmıyorsa video 22 bakış (yaklaşık 3,5 sn) boş kalmalı. Biçim yazmayan parça listesi `.ts` parçalardan oluşuyorsa beklenmez: MPEG-TS, CEF'in oynattığı biçimleri taşımaz. Türk kanallarının çoğu böyle.
 - Video sayfanın ana işiyse (en az 640 px ve genişliğin %45'i) site geçer, değilse çubuk sorar. Neden: geçişte site yeni çerezlerle açılır, X akışındaki tek video yüzünden oturum kapanmış gibi görünmemeli. Çerçevedeki videoda kullanıcının oraya tıklamış olması gerekir, yoksa reklamlar tetikler.
 - `isTypeSupported` ve `canPlayType` cevapları iz sayılmaz: YouTube da H.264 sorup "yok" alır ve oynar.
 - Yakalanamayan tür: hiçbir şey indirmeden vazgeçen oynatıcı (Dailymotion böyle, bu yüzden listede).
-- Ölçüm (26 Aralık 2026, geliştirme derlemesi, sayfa açılışından geçişe): Kick 1,3-2,2 sn (listeden), hls.js örneği 2,9 sn, Habertürk canlı yayın 3,4 sn, NTV canlı yayın 7,9 sn. Bir bakış 2.500 öğeli sayfada 0,4 ms, 20.000 öğelide 6 ms.
+- Listede olmayan sitede yeni sayfa ekranın 12.000 piksel yanında yüklenir, CEF'inki ekranda ve sessiz kalır (`Cover`, `engines.rs`). Belge hazır olduktan 0,7 sn sonra, en geç 5 sn'de yer değiştirirler. Gizlemek olmaz: gizli sayfa videosunu başlatmaz. Bu arada eski sayfada yapılan kaydırma ve yazı kaybolur.
+- Haber siteleri (NTV, Habertürk) bilerek listede değil: bütün haber sayfaları ikinci motorda açılır, bellek boşa giderdi.
+- Ölçüm (26 Aralık 2026, geliştirme derlemesi, adresten ilk görüntüye, birer ölçüm). İlk giriş, listede yok: hls.js örneği 3,7 sn, Habertürk 5,0-5,2, NTV 7,5. İkinci giriş: Habertürk 2,7, NTV 3,0. Listede: Star 4,5 (önce 9,1), TV8 4,8 (önce 7,9), Halk TV 5,0, Kick 6,2. Bir bakış 2.500 öğeli sayfada 0,4 ms, 20.000 öğelide 6 ms.
 
 **Bellek** (özel çalışma kümesi, geliştirme derlemesi): Instagram videosu açıkken WebView2 248 MB, CEF ve kabuk 56 MB. Normal sayfaya dönünce WebView2 0 MB, toplam 67 MB. Yayın derlemesinde (0.4.0): 300 MB ve 85 MB, dönünce 0 MB, toplam 47 MB.
 

@@ -14,11 +14,11 @@ use cef::*;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const LOOK_MS: i64 = 250;
-const ANSWER_MS: i64 = 100;
+const LOOK_MS: i64 = 100;
+const ANSWER_MS: i64 = 60;
 /// Looks after one hint, and how many in a row an empty video needs without certainty.
-const LOOKS: u32 = 16;
-const EMPTY_LOOKS: u32 = 10;
+const LOOKS: u32 = 36;
+const EMPTY_LOOKS: u32 = 22;
 /// More of a list is not read.
 const MOST_LIST: usize = 256 * 1024;
 /// Until the next hint counts. A stream gives one every few seconds.

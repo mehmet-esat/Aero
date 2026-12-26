@@ -10,25 +10,33 @@ pub const DEFAULT: [&str; 3] = ["instagram.com", "netflix.com", "spotify.com"];
 
 /// Sites that live on video and offer it only in formats or with copy protection that
 /// Aero's own Chromium lacks. They open in the second engine from the first visit.
-pub const KNOWN: [&str; 20] = [
+pub const KNOWN: [&str; 28] = [
+    "atv.com.tr",
+    "cnnturk.com",
     "crunchyroll.com",
     "dailymotion.com",
     "disneyplus.com",
     "exxen.com",
     "gain.tv",
+    "halktv.com.tr",
     "hbomax.com",
     "hulu.com",
+    "kanald.com.tr",
     "kick.com",
     "max.com",
     "mubi.com",
+    "nowtv.com.tr",
     "paramountplus.com",
     "peacocktv.com",
     "primevideo.com",
     "puhutv.com",
+    "showtv.com.tr",
+    "startv.com.tr",
     "tabii.com",
     "tidal.com",
     "tiktok.com",
     "todtv.com.tr",
+    "tv8.com.tr",
     "twitch.tv",
     "vimeo.com",
 ];
@@ -133,7 +141,8 @@ pub fn changes_engine(sites: &CompatSites, second: bool, from: &str, to: &str, s
 
 /// Whether a stream's list says that this engine cannot play it: it names its formats,
 /// and there is none for the picture, or none for the sound, that Aero's own Chromium
-/// has. A list without names says nothing.
+/// has. Without names, the parts tell: MPEG-TS holds none of the formats it has, except
+/// MP3. Anything else says nothing.
 pub fn only_missing_formats(list: &str) -> bool {
     let (mut picture, mut sound) = ((false, false), (false, false));
     let lower = list.to_ascii_lowercase();
@@ -153,5 +162,14 @@ pub fn only_missing_formats(list: &str) -> bool {
         }
     }
     let missing = |(lacks, has): (bool, bool)| lacks && !has;
-    missing(picture) || missing(sound)
+    missing(picture) || missing(sound) || picture == (false, false) && sound == (false, false) && in_mpeg_ts(&lower)
+}
+
+/// For a list of parts, not one of lists.
+fn in_mpeg_ts(list: &str) -> bool {
+    if !list.starts_with("#extm3u") || !list.contains("#extinf") || list.contains("#ext-x-map") {
+        return false;
+    }
+    let mut parts = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).peekable();
+    parts.peek().is_some() && parts.all(|p| p.split(['?', '#']).next().is_some_and(|p| p.ends_with(".ts")))
 }

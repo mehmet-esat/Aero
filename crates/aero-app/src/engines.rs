@@ -20,6 +20,15 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+/// How far to the side a page loads until it takes the place of the one it follows. Out
+/// of sight, but not hidden: a hidden page does not start its video.
+const ASIDE: i32 = 12_000;
+/// From the new page's document being there to its first pictures.
+const SETTLE: Duration = Duration::from_millis(700);
+/// The old page goes at the latest after this.
+const MOST_COVERED: Duration = Duration::from_secs(5);
 
 /// Pages one can go back to in the other engine.
 const MOST_BEHIND: usize = 20;
@@ -33,6 +42,13 @@ struct Behind {
     title: String,
 }
 
+/// CEF's view of the same page, on the screen until the second engine's is ready.
+struct Cover {
+    view: TabId,
+    /// It can go back and stays behind; otherwise it closes.
+    goes_back: bool,
+}
+
 struct Tab {
     second: bool,
     view: TabId,
@@ -41,6 +57,7 @@ struct Tab {
     /// The view itself can go back.
     can_back: bool,
     behind: Vec<Behind>,
+    cover: Option<Cover>,
     parent: isize,
     rect: PhysRect,
     shape: Option<ViewShape>,
@@ -90,6 +107,12 @@ impl State {
 }
 
 impl Tab {
+    /// Where the view belongs now.
+    fn place(&self) -> PhysRect {
+        let aside = if self.cover.is_some() { ASIDE } else { 0 };
+        PhysRect { x: self.rect.x + aside, ..self.rect }
+    }
+
     fn enter(&mut self, view: TabId, second: bool, url: String) {
         self.view = view;
         self.second = second;
@@ -144,6 +167,7 @@ impl Engines {
             let state = self.state();
             for t in tabs.iter().filter_map(|t| state.tabs.get(t)) {
                 if t.second { web.push(t.view) } else { cef.push(t.view) }
+                cef.extend(t.cover.iter().filter(|c| !c.goes_back).map(|c| c.view));
                 cef.extend(t.behind.iter().filter_map(|b| b.view));
             }
         }
@@ -167,7 +191,7 @@ impl Engines {
     }
 }
 
-impl<C: Engine, W: Engine> Engines<C, W> {
+impl<C: Engine + 'static, W: Engine + 'static> Engines<C, W> {
     fn new(cef: C, web: W, has_web: bool, tx: Sender<EngineEvent>) -> Self {
         Self(Arc::new(Both { cef, web, has_web, state: Mutex::default(), tx: Mutex::new(tx) }))
     }
@@ -207,7 +231,7 @@ impl<C: Engine, W: Engine> Engines<C, W> {
     /// Makes the tab's view in the engine that is to show it.
     fn make_view(&self, tab: TabId, t: &Tab) {
         let e = self.engine(t.second);
-        e.create_tab(t.view, t.parent, t.rect, &t.url);
+        e.create_tab(t.view, t.parent, t.place(), &t.url);
         if let Some(s) = t.shape {
             e.set_shape(t.view, s);
         }
@@ -224,13 +248,15 @@ impl<C: Engine, W: Engine> Engines<C, W> {
 
     /// Goes to `url` in the other engine; the page shown now lies behind it.
     fn change(&self, state: &mut State, tab: TabId, url: &str) {
+        self.uncover(state, tab);
         let view = state.new_view(tab);
         let Some(t) = state.tabs.get_mut(&tab) else { return };
         let (left, was_second) = (t.view, t.second);
         // The same page in the other engine: back leads to the one before it.
         let same = t.url == url;
         let before = same && !was_second && std::mem::take(&mut t.can_back);
-        if before {
+        let cover = same && !was_second && t.visible;
+        if before && !cover {
             self.0.cef.go_back(left);
         }
         let keep = !was_second && !t.url.is_empty() && (!same || before);
@@ -247,7 +273,11 @@ impl<C: Engine, W: Engine> Engines<C, W> {
                     self.0.cef.close_tab(v);
                 }
             }
-            self.0.cef.set_visible(left, false);
+            if !cover {
+                self.0.cef.set_visible(left, false);
+            }
+            self.0.cef.set_muted(left, true);
+        } else if cover {
             self.0.cef.set_muted(left, true);
         } else {
             self.engine(was_second).close_tab(left);
@@ -260,11 +290,40 @@ impl<C: Engine, W: Engine> Engines<C, W> {
             }
         }
         t.enter(view, !was_second, url.to_string());
+        t.cover = cover.then_some(Cover { view: left, goes_back: before });
         self.make_view(tab, t);
+        if cover {
+            self.uncover_after(MOST_COVERED, tab, view);
+        }
+    }
+
+    /// Shows the tab's own view instead of the one that covers for it.
+    fn uncover(&self, state: &mut State, tab: TabId) {
+        let Some(t) = state.tabs.get_mut(&tab) else { return };
+        let Some(c) = t.cover.take() else { return };
+        self.engine(t.second).set_bounds(t.view, t.rect);
+        if c.goes_back {
+            self.0.cef.set_visible(c.view, false);
+            self.0.cef.go_back(c.view);
+        } else {
+            self.0.cef.close_tab(c.view);
+        }
+    }
+
+    fn uncover_after(&self, wait: Duration, tab: TabId, view: TabId) {
+        let both = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(wait);
+            let mut state = both.state();
+            if state.tabs.get(&tab).is_some_and(|t| t.view == view) {
+                both.uncover(&mut state, tab);
+            }
+        });
     }
 
     /// Back over the change of engine.
     fn change_back(&self, state: &mut State, tab: TabId) {
+        self.uncover(state, tab);
         let fresh = state.new_view(tab);
         let Some(t) = state.tabs.get_mut(&tab) else { return };
         let Some(b) = t.behind.pop() else { return };
@@ -335,6 +394,7 @@ impl<C: Engine, W: Engine> Engines<C, W> {
                     // Aero may be waiting for the last page to close.
                     return self.send(PopupClosed);
                 }
+                self.uncover(&mut state, tab);
                 if let Some(t) = state.tabs.remove(&tab) {
                     t.behind.iter().filter_map(|b| b.view).for_each(|v| self.0.cef.close_tab(v));
                 }
@@ -369,6 +429,10 @@ impl<C: Engine, W: Engine> Engines<C, W> {
                 }
                 return;
             }
+            Progress { done, .. } if *done >= 0.8 && state.tabs.get(&tab).is_some_and(|t| t.cover.is_some()) => {
+                self.uncover_after(SETTLE, tab, view);
+            }
+            LoadError { .. } | Crashed { .. } | Dangerous { .. } | PermissionAsked { .. } => self.uncover(&mut state, tab),
             AddressChanged { url, .. } => {
                 if let Some(t) = state.tabs.get_mut(&tab) {
                     t.url = url.clone();
@@ -392,7 +456,7 @@ impl<C: Engine, W: Engine> Engines<C, W> {
     }
 }
 
-impl<C: Engine, W: Engine> Engine for Engines<C, W> {
+impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
     fn create_tab(&self, tab: TabId, parent_hwnd: isize, rect: PhysRect, url: &str) {
         let mut state = self.state();
         let second = self.0.has_web && state.sites.has(url);
@@ -407,6 +471,7 @@ impl<C: Engine, W: Engine> Engine for Engines<C, W> {
             title: String::new(),
             can_back: false,
             behind: Vec::new(),
+            cover: None,
             parent: parent_hwnd,
             rect,
             shape: None,
@@ -424,6 +489,7 @@ impl<C: Engine, W: Engine> Engine for Engines<C, W> {
 
     fn move_tab(&self, tab: TabId, parent_hwnd: isize) {
         let mut state = self.state();
+        self.uncover(&mut state, tab);
         let Some(t) = state.tabs.get_mut(&tab) else { return self.0.cef.move_tab(tab, parent_hwnd) };
         t.parent = parent_hwnd;
         let (view, second) = (t.view, t.second);
@@ -437,6 +503,7 @@ impl<C: Engine, W: Engine> Engine for Engines<C, W> {
     fn navigate(&self, tab: TabId, url: &str) {
         let mut state = self.state();
         let wanted = self.0.has_web && state.sites.has(url);
+        self.uncover(&mut state, tab);
         match state.tabs.get(&tab) {
             None => self.0.cef.navigate(tab, url),
             // Aero's own and Chromium's pages, and scripts, are for the engine that is there.
@@ -447,6 +514,7 @@ impl<C: Engine, W: Engine> Engine for Engines<C, W> {
 
     fn go_back(&self, tab: TabId) {
         let mut state = self.state();
+        self.uncover(&mut state, tab);
         match state.tabs.get(&tab) {
             None => self.0.cef.go_back(tab),
             Some(t) if t.can_back || t.behind.is_empty() => self.engine(t.second).go_back(t.view),
@@ -467,25 +535,33 @@ impl<C: Engine, W: Engine> Engine for Engines<C, W> {
     }
 
     fn set_bounds(&self, tab: TabId, rect: PhysRect) {
-        if let Some(t) = self.state().tabs.get_mut(&tab) {
-            t.rect = rect;
+        let mut state = self.state();
+        let Some(t) = state.tabs.get_mut(&tab) else { return self.0.cef.set_bounds(tab, rect) };
+        t.rect = rect;
+        self.engine(t.second).set_bounds(t.view, t.place());
+        if let Some(c) = &t.cover {
+            self.0.cef.set_bounds(c.view, rect);
         }
-        self.on(tab, |e, v| e.set_bounds(v, rect));
     }
 
     fn set_visible(&self, tab: TabId, visible: bool) {
         if let Some(t) = self.state().tabs.get_mut(&tab) {
             t.visible = visible;
         }
+        if !visible {
+            self.uncover(&mut self.state(), tab);
+        }
         self.on(tab, |e, v| e.set_visible(v, visible));
     }
 
     /// The pages behind go once this one has: it may ask to stay.
     fn close_tab(&self, tab: TabId) {
+        self.uncover(&mut self.state(), tab);
         self.on(tab, |e, v| e.close_tab(v));
     }
 
     fn sleep_tab(&self, tab: TabId, asked: bool) {
+        self.uncover(&mut self.state(), tab);
         self.on(tab, |e, v| e.sleep_tab(v, asked));
     }
 
@@ -575,6 +651,9 @@ impl<C: Engine, W: Engine> Engine for Engines<C, W> {
     fn set_shape(&self, tab: TabId, shape: ViewShape) {
         if let Some(t) = self.state().tabs.get_mut(&tab) {
             t.shape = Some(shape);
+            if let Some(c) = &t.cover {
+                self.0.cef.set_shape(c.view, shape);
+            }
         }
         self.on(tab, |e, v| e.set_shape(v, shape));
     }
@@ -624,7 +703,7 @@ mod tests {
         fn go_forward(&self, _: TabId) {}
         fn reload(&self, _: TabId, _: bool) {}
         fn stop(&self, _: TabId) {}
-        fn set_bounds(&self, _: TabId, _: PhysRect) {}
+        fn set_bounds(&self, t: TabId, r: PhysRect) { self.note(format!("at {} {}", t.0, r.x)); }
         fn sleep_tab(&self, _: TabId, _: bool) {}
         fn measure_tabs(&self) {}
         fn find(&self, _: TabId, _: &str, _: bool, _: bool) {}
@@ -717,7 +796,7 @@ mod tests {
         assert!(!t.heard().iter().any(|e| matches!(e, EngineEvent::TitleChanged { .. })));
 
         t.both.go_back(T);
-        assert_eq!(t.cef.told(), ["visible 1 true", "muted 1 false"]);
+        assert_eq!(t.cef.told(), ["at 1 0", "visible 1 true", "muted 1 false"]);
         assert_eq!(t.web.told(), ["close 2"]);
         assert!(t.heard().contains(&EngineEvent::AddressChanged { tab: T, url: SEARCH.into() }));
         // The shell must not take the end of the view for the end of the tab.
@@ -769,7 +848,12 @@ mod tests {
         t.both.set_compat(CompatSites::from_text("kick.com"));
         t.quiet();
         t.both.navigate(T, LIVE);
-        assert_eq!((t.cef.told(), t.web.told()), (vec!["close 1".to_string()], vec![format!("create 2 {LIVE}"), "visible 2 true".into()]));
+        // It stays on the screen, silent, until the other one can take its place.
+        assert_eq!((t.cef.told(), t.web.told()), (vec!["muted 1 true".to_string()], vec![format!("create 2 {LIVE}"), "visible 2 true".into()]));
+        t.both.set_bounds(T, PhysRect { x: 5, ..PhysRect::default() });
+        assert_eq!((t.cef.told(), t.web.told()), (vec!["at 1 5".to_string()], vec![format!("at 2 {}", 5 + ASIDE)]));
+        t.both.uncover(&mut t.both.state(), T);
+        assert_eq!((t.cef.told(), t.web.told()), (vec!["close 1".to_string()], vec!["at 2 5".to_string()]));
         t.shows(2, LIVE);
         assert!(t.heard().contains(&EngineEvent::LoadingState { tab: T, loading: false, can_back: false, can_forward: false }));
         // And the other way round.
@@ -790,12 +874,29 @@ mod tests {
         t.both.set_compat(CompatSites::from_text("kick.com"));
         t.quiet();
         t.both.navigate(T, LIVE);
-        assert_eq!(t.cef.told(), ["back 1", "visible 1 false", "muted 1 true"]);
+        assert_eq!(t.cef.told(), ["muted 1 true"]);
+        // A page that cannot be shown must not be covered up.
+        t.says(EngineEvent::LoadError { tab: TabId(2), url: LIVE.into(), code: 1, text: String::new() });
+        assert_eq!(t.cef.told(), ["visible 1 false", "back 1"]);
         t.says(EngineEvent::AddressChanged { tab: TabId(1), url: LIST.into() });
         t.shows(2, LIVE);
         t.quiet();
         t.both.go_back(T);
         assert!(t.heard().contains(&EngineEvent::AddressChanged { tab: T, url: LIST.into() }));
+    }
+
+    #[test]
+    fn leaving_a_covered_tab_ends_the_cover() {
+        const LIVE: &str = "https://kick.com/someone";
+        for leave in [|b: &Engines<Fake, Fake>| b.set_visible(T, false), |b: &Engines<Fake, Fake>| b.close_tab(T)] {
+            let t = start(true, LIVE);
+            t.shows(1, LIVE);
+            t.both.set_compat(CompatSites::from_text("kick.com"));
+            t.both.navigate(T, LIVE);
+            t.quiet();
+            leave(&t.both);
+            assert_eq!(t.cef.told(), ["close 1"]);
+        }
     }
 
     #[test]

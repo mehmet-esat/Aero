@@ -79,6 +79,11 @@ fn a_stream_tells_its_formats() {
     assert!(only_missing_formats(&hls("av01.0.05M.08,mp4a.40.2")));
     assert!(!only_missing_formats(&hls("av01.0.05M.08,mp4a.40.34")));
     assert!(only_missing_formats(r#"<Representation codecs='avc1.4d401f'/>"#));
-    assert!(!only_missing_formats("#EXTM3U\n#EXTINF:2,\na.ts\n"));
+    // No names: the parts tell.
+    assert!(only_missing_formats("#EXTM3U\r\n#EXTINF:2,\r\nlive/a.ts?t=1\r\n#EXTINF:2,\r\nb.ts\r\n"));
+    assert!(!only_missing_formats("#EXTM3U\n#EXTINF:2,\na.mp3\n"));
+    assert!(!only_missing_formats("#EXTM3U\n#EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:2,\na.m4s\n"));
+    assert!(!only_missing_formats("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n720.m3u8\n"));
+    assert!(!only_missing_formats("#EXTM3U\n#EXTINF:2,\n"));
     assert!(!only_missing_formats("codecs="));
 }
