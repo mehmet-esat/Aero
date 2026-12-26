@@ -11,7 +11,7 @@ Kod: `aero-webview` (motor), `aero-app/src/engines.rs` (hangi sekme hangi motord
 - Veriler `<profil>\webview` klasöründe. Chromium'un "Tarama verilerini temizle" sayfası oraya dokunmaz, bu yüzden ayarlarda ayrı düğme var.
 - SmartScreen açık bırakıldı: kapatmak bir korumayı kaldırmak olurdu.
 
-**Bellek** (özel çalışma kümesi, geliştirme derlemesi): Instagram videosu açıkken WebView2 248 MB, CEF ve kabuk 56 MB. Normal sayfaya dönünce WebView2 0 MB, toplam 67 MB.
+**Bellek** (özel çalışma kümesi, geliştirme derlemesi): Instagram videosu açıkken WebView2 248 MB, CEF ve kabuk 56 MB. Normal sayfaya dönünce WebView2 0 MB, toplam 67 MB. Yayın derlemesinde (0.4.0): 300 MB ve 85 MB, dönünce 0 MB, toplam 47 MB.
 
 **Deneme tuzakları**
 

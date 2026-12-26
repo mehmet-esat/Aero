@@ -2,7 +2,7 @@
 
 A web browser for Windows 11 that aims to use little memory. The engine is Chromium, through CEF; a few sites use the WebView2 of Windows. The interface is written in Rust with iced and drawn without a web page of its own. It speaks English, Turkish, German, French, Spanish and Russian.
 
-**Status:** version 0.3.2.
+**Status:** version 0.4.0.
 
 ![The home page of Aero: a large clock, a search field and a bar of sites over a photo of a glacier, with two tab groups in the title bar](docs/images/home.webp)
 
@@ -62,7 +62,7 @@ These are the values once pages have settled. While a page loads, and while you 
 ## Known limitations
 
 - **No H.264, AAC or DRM in Aero's own engine.** The ready-made CEF build leaves them out. YouTube works. Sites that need them have to be on the list of the compatible engine; a video of theirs embedded in a page of another site does not play.
-- **The compatible engine is plainer.** Extensions, translation and the reading view do not work there, it has its own cookies, so you sign in once more, and it takes more memory: 248 MB with an Instagram video open.
+- **The compatible engine is plainer.** Extensions, translation and the reading view do not work there, it has its own cookies, so you sign in once more, and it takes more memory: 250 to 300 MB with an Instagram video open.
 - **Extensions are partly supported.** The `activeTab` permission does not work, and extensions are off in private windows.
 - **Sync covers bookmarks and settings only**, and relies on another program to carry the files between computers.
 - **Fixes of Chromium arrive late.** Aero waits for ready-made CEF builds, which come out later than Chrome's own updates.
