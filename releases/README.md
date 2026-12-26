@@ -23,7 +23,7 @@ An installed Aero reads `latest.json` of the latest release. Since 0.2.3 it does
 
 ## Known limitations
 
-- Aero's own engine has no H.264, AAC or DRM. Since 0.4.0, Netflix, Instagram, Spotify and the sites you add open with the WebView2 of Windows instead. Extensions, translation and the reading view do not work there, and a video of these sites embedded in a page of another site does not play.
+- Aero's own engine has no H.264, AAC or DRM. Netflix, Instagram, Spotify, 28 known video sites and those Aero finds or you add open with the WebView2 of Windows instead. Extensions, translation and the reading view do not work there.
 
 ## Licences
 
