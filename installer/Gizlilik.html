@@ -20,7 +20,7 @@
   <li>Kaydettiğin parolalar ve çeviri anahtarları. Windows hesabınla şifrelenirler.</li>
   <li>Aero bir hata yüzünden kapanırsa hatanın kaydı (<code>crash.txt</code>). Kendiliğinden gönderilmez.</li>
 </ul>
-<p>Geçmişi ve çerezleri Ayarlar'daki Gizlilik bölümünden silebilirsin. Aero'yu kaldırırken bu klasörün de silinip silinmeyeceği sorulur. Gizli pencerenin geçmişi ve çerezleri pencere kapanınca silinir; indirdiklerin ve yer imlerin kalır.</p>
+<p>Uyumlu motorla açılan siteler (Netflix, Instagram, Spotify ve senin eklediklerin) verilerini ayrı, <code>webview</code> klasöründe tutar. Geçmişi ve çerezleri Ayarlar'daki Gizlilik bölümünden, uyumlu motorunkileri Uyumlu motor bölümünden silebilirsin. Aero'yu kaldırırken bu klasörün de silinip silinmeyeceği sorulur. Gizli pencerenin geçmişi ve çerezleri pencere kapanınca silinir; indirdiklerin ve yer imlerin kalır.</p>
 
 <h2>Aero'nun bağlandığı yerler</h2>
 <p>Bir yere bağlanan her program gibi, karşı taraf IP adresini görür.</p>
@@ -31,6 +31,7 @@
   <tr><td>GitHub</td><td>Açılıştan yarım dakika sonra ve üç saatte bir</td><td>Yeni sürüm var mı diye bakılır. Sana ait bilgi gitmez.</td></tr>
   <tr><td>easylist.to, gitlab.io, GitHub</td><td>Haftada bir; sahte site listeleri için günde bir iki kez</td><td>Süzgeç listeleri iner. Arama bilgisayarında yapılır, gezdiğin adresler gönderilmez.</td></tr>
   <tr><td>Google (Chromium bileşenleri)</td><td>Aero açıkken ara sıra</td><td>Chromium'un kendi güvenlik verileri güncellenir. Chromium sürümü ve Windows sürümü gider.</td></tr>
+  <tr><td>Microsoft (WebView2)</td><td>Yalnızca uyumlu motorda bir site açıkken</td><td>WebView2 Windows'un parçasıdır ve Microsoft'un kurallarına uyar. SmartScreen bu sitelerin ve oradaki indirmelerin adresini denetleyebilir.</td></tr>
   <tr><td>Google (Chrome Web Mağazası)</td><td>Eklenti kurunca ve günde bir</td><td>Kurduğun eklentilerin kimliği ve sürümü.</td></tr>
   <tr><td>Google ya da DeepL (çeviri)</td><td>Yalnızca sayfayı çevirmek istediğinde</td><td>Sayfadaki yazılar. Hangisine gideceğini Ayarlar'dan seçersin. Hesap ya da parola içeren sayfaları çevirme.</td></tr>
   <tr><td>Ana sayfadaki siteler</td><td>Simgesi bilinmiyorsa</td><td>Sitenin simgesi istenir.</td></tr>

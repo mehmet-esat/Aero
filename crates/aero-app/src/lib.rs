@@ -7,6 +7,7 @@ mod anim;
 mod app;
 mod cli;
 mod downloads;
+mod engines;
 mod extensions;
 mod frame;
 mod import;
@@ -69,7 +70,7 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     }
     let private = profile.join("private");
     // Left behind by one that did not end properly.
-    remove_private(&private, 1);
+    remove_private(&private);
     let started = if cli.private {
         aero_engine::init(&private, &[], true, &sandbox)
     } else {
@@ -88,6 +89,13 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     if !cli.private {
         extensions::tidy(&profile);
     }
+    let web = aero_webview::Options {
+        folder: if cli.private { private.join("webview") } else { profile.join("webview") },
+        private: cli.private,
+        language: aero_core::lang::current().chromium.into(),
+        never_focus: &aero_engine::NEVER_FOCUS,
+    };
+    let (engine, events) = engines::Engines::join(engine, events, web);
     let result = app::windows::run(engine.clone(), events, profile, cli.private, cli.open_urls, cli.open);
     let installer = app::INSTALL.lock().unwrap().take();
     if let Some(installer) = installer {
@@ -98,7 +106,14 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     if engine.live_count() == 0 {
         engine.shutdown();
         if cli.private {
-            remove_private(&private, 20);
+            // WebView2's part in this process keeps a handle there: the folder cannot be
+            // renamed, but it can be deleted. It is ours, no other window uses it now.
+            for _ in 0..20 {
+                if std::fs::remove_dir_all(&private).is_ok() || !private.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
         }
     } else {
         // CEF's shutdown would wait forever for a page that did not close.
@@ -114,19 +129,12 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
 
 /// Deletes what a private window left on the disk: Chromium's lists and logs, no
 /// pages. While one is open the folder is in use, cannot be renamed and stays.
-/// Chromium's processes take a moment to end, so it can take several tries.
-fn remove_private(dir: &std::path::Path, tries: u32) {
+fn remove_private(dir: &std::path::Path) {
     let old = dir.with_extension("old");
-    for left in (0..tries).rev() {
-        let _ = std::fs::remove_dir_all(&old);
-        if !dir.exists() || std::fs::rename(dir, &old).is_ok() {
-            break;
-        }
-        if left > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    }
     let _ = std::fs::remove_dir_all(&old);
+    if dir.exists() && std::fs::rename(dir, &old).is_ok() {
+        let _ = std::fs::remove_dir_all(&old);
+    }
 }
 
 /// Starts another Aero, which waits until this one has ended.

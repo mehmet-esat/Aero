@@ -6,6 +6,7 @@ use crate::menu::AeroMenu;
 use crate::page_use::{AeroDialogs, PageUse, on_answer, on_sound};
 use crate::permission::{AeroPermissions, Asks};
 use crate::request::AeroRequest;
+use aero_core::compat::CompatSites;
 use aero_core::engine::{EngineEvent, PopupKind, ViewShape};
 use aero_core::filter::RequestFilter;
 use aero_core::geometry::PhysRect;
@@ -56,6 +57,8 @@ pub struct Shared {
     tx: Sender<EngineEvent>,
     pub tabs: Mutex<Tabs>,
     pub filter: RwLock<Option<Arc<dyn RequestFilter>>>,
+    /// What the other engine shows; `None` if there is no other.
+    pub compat: RwLock<Option<CompatSites>>,
     blocked: Mutex<HashMap<TabId, BlockedCount>>,
     uses: Mutex<HashMap<TabId, PageUse>>,
     downloads: Mutex<Downloads>,
@@ -74,6 +77,7 @@ impl Shared {
             tx,
             tabs: Mutex::default(),
             filter: RwLock::default(),
+            compat: RwLock::default(),
             blocked: Mutex::default(),
             uses: Mutex::default(),
             downloads: Mutex::default(),

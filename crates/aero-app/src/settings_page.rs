@@ -43,7 +43,7 @@ pub fn view(s: &Aero) -> El<'_> {
     .spacing(12);
     let guard = item(
         tr("Warn of fake and harmful sites"),
-        tr("The lists are renewed twice a day and searched on this computer. The addresses you visit are not sent anywhere."),
+        tr("The lists are renewed twice a day and searched on this computer. Aero sends the addresses you visit nowhere."),
         on_off(st.guard, Message::SetGuard),
     );
     if !off_sites.is_empty() {
@@ -97,6 +97,7 @@ pub fn view(s: &Aero) -> El<'_> {
             item(tr("Memory limit"), tr("Above it, the tab you have not looked at for the longest time sleeps earlier."), chips(memory)),
         ].spacing(18)),
         section(tr("Blocking"), column![blocking, guard].spacing(12)),
+        s.engine.has_second().then(|| section(tr("Compatible engine"), compat(s))),
         // A private window runs without them, and without the profile's passwords.
         (!s.private).then(|| section(tr("Extensions"), extensions(s))),
         section(tr("Site permissions"), asked),
@@ -337,6 +338,31 @@ fn translation(s: &Aero) -> El<'_> {
         });
     }
     all.into()
+}
+
+/// The sites the second engine shows.
+fn compat(s: &Aero) -> El<'_> {
+    let mut all = column![note(tr(
+        "Some videos need formats or copy protection that Aero’s own engine lacks. These sites open with the WebView2 that comes with Windows. You sign in to them once more; extensions, translation and the reading view do not work there. Windows may check their addresses with Microsoft."
+    ))]
+    .spacing(12);
+    for site in s.settings.compat.iter() {
+        let off = Message::SetCompat(format!("https://{site}"), false, None);
+        all = all.push(entry(site.to_string(), None, tr("Remove"), off));
+    }
+    let input = text_input(tr("Address of a site, then Enter"), &s.compat_input)
+        .on_input(Message::CompatInput)
+        .on_submit(Message::CompatAdd)
+        .size(13)
+        .padding([8, 14]);
+    let wipe = if s.wipe_asked { tr("Are you sure? Delete") } else { tr("Delete") };
+    all.push(small_field(s, input))
+        .push(item(
+            tr("Data of the compatible engine"),
+            tr("Cookies, history and stored data of these sites are kept apart. Deleting them signs you out there."),
+            chips([(wipe, s.wipe_asked, Message::WipeCompat)]),
+        ))
+        .into()
 }
 
 fn section<'a>(title: &'a str, content: impl Into<El<'a>>) -> El<'a> {

@@ -3,6 +3,7 @@
 use crate::client::{AeroClient, Pending, Shared};
 use crate::page_use::{AeroRenderer, sleep_if_unused};
 use crate::ui_task::on_ui;
+use aero_core::compat::CompatSites;
 use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, ViewShape, WantedExtension};
 use aero_core::filter::RequestFilter;
 use aero_core::geometry::PhysRect;
@@ -873,6 +874,12 @@ impl Engine for CefEngine {
     fn set_filter(&self, filter: Arc<dyn RequestFilter>) {
         if let Ok(mut f) = self.shared.filter.write() {
             *f = Some(filter);
+        }
+    }
+
+    fn set_compat(&self, sites: CompatSites) {
+        if let Ok(mut c) = self.shared.compat.write() {
+            *c = Some(sites);
         }
     }
 }

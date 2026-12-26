@@ -2,6 +2,7 @@
 
 use crate::theme;
 use crate::translate::Service;
+use aero_core::compat::CompatSites;
 use aero_core::lang::{self, Language, tr};
 use aero_core::sleep::SleepPolicy;
 use aero_store::Store;
@@ -247,6 +248,7 @@ const SEARCH: &str = "search.engine";
 const RESTORE: &str = "session.restore";
 const ADBLOCK: &str = "adblock.enabled";
 const GUARD: &str = "guard.enabled";
+const COMPAT: &str = "compat.sites";
 const TAB_LAYOUT: &str = "tabs.layout";
 const SLEEP_MINUTES: &str = "sleep.minutes";
 const MEMORY_MB: &str = "sleep.memory_mb";
@@ -272,6 +274,8 @@ pub struct Settings {
     pub adblock: bool,
     /// Warns of fake and harmful pages.
     pub guard: bool,
+    /// Sites the second engine shows.
+    pub compat: CompatSites,
     pub backdrop: Backdrop,
     /// Percent the new-tab picture is darkened by.
     pub dim: u8,
@@ -301,6 +305,7 @@ impl Default for Settings {
             restore_session: true,
             adblock: true,
             guard: true,
+            compat: CompatSites::default(),
             backdrop: Backdrop::default(),
             dim: 0,
             accent: None,
@@ -337,6 +342,7 @@ impl Settings {
             restore_session: flag(RESTORE, d.restore_session),
             adblock: flag(ADBLOCK, d.adblock),
             guard: flag(GUARD, d.guard),
+            compat: store.get_setting(COMPAT).ok().flatten().map_or(d.compat, |t| CompatSites::from_text(&t)),
             backdrop: Backdrop::ALL.into_iter().find(|b| backdrop.as_deref() == Some(b.name())).unwrap_or(d.backdrop),
             dim: number(DIM, 0).min(90) as u8,
             accent: store.get_setting(ACCENT).ok().flatten().filter(|a| theme::ACCENTS.iter().any(|(n, _)| n == a)),
@@ -356,6 +362,7 @@ impl Settings {
             TabLayout::Left => "left",
         };
         let (sleep, memory, dim) = (self.sleep_minutes.to_string(), self.memory_mb.to_string(), self.dim.to_string());
+        let compat = self.compat.to_text();
         let flag = |on| if on { "1" } else { "0" };
         let all = [
             (LANGUAGE, self.language.code),
@@ -366,6 +373,7 @@ impl Settings {
             (RESTORE, flag(self.restore_session)),
             (ADBLOCK, flag(self.adblock)),
             (GUARD, flag(self.guard)),
+            (COMPAT, &compat),
             (BACKDROP, self.backdrop.name()),
             (DIM, &dim),
             (ACCENT, self.accent.as_deref().unwrap_or("")),
@@ -441,6 +449,7 @@ mod tests {
             restore_session: false,
             adblock: false,
             guard: false,
+            compat: CompatSites::from_text(""),
             backdrop: Backdrop::Own,
             dim: 40,
             accent: Some("Nane".into()),

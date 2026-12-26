@@ -20,7 +20,7 @@
   <li>Saved passwords and translation keys, encrypted for your Windows account.</li>
   <li>If Aero ends with an error of its own, a record of that error (<code>crash.txt</code>). It is not sent by itself.</li>
 </ul>
-<p>History and cookies can be deleted in the settings. The uninstaller asks whether this folder should be deleted too. The history and cookies of a private window are deleted when it closes; downloads and bookmarks stay.</p>
+<p>Sites that open with the compatible engine (Netflix, Instagram, Spotify and those you add) keep their data apart, in the folder <code>webview</code>. History and cookies can be deleted in the settings; those of the compatible engine have a button of their own there. The uninstaller asks whether this folder should be deleted too. The history and cookies of a private window are deleted when it closes; downloads and bookmarks stay.</p>
 
 <h2>Where Aero connects to</h2>
 <p>Whoever is at the other end sees your IP address, as with any program.</p>
@@ -31,6 +31,7 @@
   <tr><td>GitHub</td><td>Half a minute after the start and every three hours</td><td>A look for a new version, nothing about you</td></tr>
   <tr><td>easylist.to, gitlab.io, GitHub</td><td>Once a week; once or twice a day for the lists of fake sites</td><td>Filter lists are downloaded. They are searched on your computer, the addresses you visit are not sent</td></tr>
   <tr><td>Google (Chromium components)</td><td>Now and then while Aero is open</td><td>Chromium renews its own security data. The versions of Chromium and Windows are sent</td></tr>
+  <tr><td>Microsoft (WebView2)</td><td>Only while a site is open in the compatible engine</td><td>WebView2 is part of Windows and follows Microsoft's rules. Its SmartScreen may check the addresses of these sites and of downloads there</td></tr>
   <tr><td>Google (Chrome Web Store)</td><td>When you install an extension, and once a day</td><td>The identifiers and versions of your extensions</td></tr>
   <tr><td>Google or DeepL (translation)</td><td>Only when you ask for a page to be translated</td><td>The text of the page. The settings say which service gets it</td></tr>
   <tr><td>Sites on the home page</td><td>If their icon is not known yet</td><td>A request for the icon</td></tr>

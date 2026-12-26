@@ -490,7 +490,9 @@ fn nav_bar(s: &Aero) -> El<'_> {
         let color = if open { theme::accent() } else { theme::NAV_TEXT };
         icon_btn_color(icons::reader(), Message::Shortcut(Shortcut::Reader), color)
     });
-    let buttons = translate.is_some() as u32 + reader.is_some() as u32;
+    let second = s.active_id().is_some_and(|id| s.engine.is_second(id));
+    let compat = second.then(|| icon_btn(icons::compat(), Some(Message::TogglePanel(Panel::Site))));
+    let buttons = translate.is_some() as u32 + reader.is_some() as u32 + compat.is_some() as u32;
     let right = 51.0 + if zoom.is_some() { 54.0 } else { 0.0 } + buttons as f32 * 42.0;
     let address = field(
         s,
@@ -500,7 +502,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
             .on_submit(Message::AddressSubmit)
             .size(13)
             .padding(Padding { top: 9.0, right, bottom: 9.0, left: 41.0 }),
-        row![icon(icons::search(), theme::ICON, theme::NAV_TEXT), space::horizontal(), zoom, reader, translate, star]
+        row![icon(icons::search(), theme::ICON, theme::NAV_TEXT), space::horizontal(), zoom, compat, reader, translate, star]
             .spacing(9)
             .align_y(Alignment::Center)
             .padding(Padding { right: 9.0, left: 15.0, ..Padding::ZERO }),
@@ -562,6 +564,14 @@ fn nav_bar(s: &Aero) -> El<'_> {
         color: theme::accent(),
     };
     stack![bar, line].into()
+}
+
+/// Gives the site of a page to the other engine.
+fn engine_option<'a>(s: &Aero, id: TabId, url: &str) -> Option<El<'a>> {
+    site_of(url).filter(|_| s.engine.has_second())?;
+    let on = s.settings.compat.has(url);
+    let label = if on { tr("Open with Aero’s own engine") } else { tr("Open with the compatible engine") };
+    Some(option(label.into(), Message::SetCompat(url.to_string(), !on, Some(id))))
 }
 
 /// Content blocking on this site, with the number of blocked requests.
@@ -1285,6 +1295,9 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                     items.push(option(tr("Put the tab to sleep").into(), Message::SleepNow(id)));
                 }
             }
+            if let Some(o) = tab.filter(|t| t.state == TabState::Live).and_then(|t| engine_option(s, id, &t.url)) {
+                items.push(o);
+            }
             if s.tabs.partner(id).is_some() {
                 items.push(option(tr("End the split view").into(), Message::EndSplit(id)));
                 items.push(option(tr("Swap the sides").into(), Message::SwapSides(id)));
@@ -1358,6 +1371,16 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                 items.push(option(label.into(), Message::SetBlocking(site.clone(), !on)));
             } else {
                 items.push(option(tr("Open the settings").into(), Message::OpenSettings));
+            }
+            let page = s.tabs.active().and_then(|t| engine_option(s, t.id, &t.url));
+            if let Some(o) = page {
+                items.push(Space::new().height(10).into());
+                items.push(note(if s.active_id().is_some_and(|id| s.engine.is_second(id)) {
+                    tr("The compatible engine shows this page, without extensions, translation and the reading view.")
+                } else {
+                    tr("If a video here does not play, try the compatible engine. You may have to sign in again.")
+                }));
+                items.push(o);
             }
             items.push(Space::new().height(10).into());
             items.push(note(tr("Deletes cookies and what this page has stored. You are signed out of the site.")));

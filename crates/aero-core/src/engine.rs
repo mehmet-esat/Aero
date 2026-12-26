@@ -1,6 +1,7 @@
 //! The contract between the shell and a web engine. Only `aero-engine` knows CEF;
 //! everything else talks through these types.
 
+use crate::compat::CompatSites;
 use crate::geometry::PhysRect;
 use crate::filter::{Danger, RequestFilter};
 use crate::ids::TabId;
@@ -138,6 +139,9 @@ pub enum EngineEvent {
     DownloadRefused { tab: TabId, url: String },
     /// A browser shortcut was pressed while a page had the keyboard.
     Shortcut { tab: TabId, key: Shortcut },
+    /// A page is on its way to a site the other engine shows, and was held back. Only
+    /// whoever holds both engines hears this.
+    ChangesEngine { tab: TabId, url: String },
     /// The user moved the keyboard focus into the page.
     PageFocused { tab: TabId },
     /// Requests the filter has blocked on the tab's current page so far.
@@ -200,6 +204,7 @@ impl EngineEvent {
             | Dangerous { tab, .. }
             | DownloadRefused { tab, .. }
             | PageFocused { tab }
+            | ChangesEngine { tab, .. }
             | Shortcut { tab, .. }
             | Blocked { tab, .. }
             | Closed { tab }
@@ -213,6 +218,51 @@ impl EngineEvent {
             | FindResult { tab, .. }
             | ExtensionPopupSize { tab, .. }
             | PermissionAsked { tab, .. } => Some(*tab),
+            Relaunched { .. } | ExtensionTab { .. } | ExtensionsSet { .. } | Memory(_) | PopupClosed | Download(_) | PermissionGone { .. } => None,
+        }
+    }
+
+    /// The same event about another tab.
+    pub fn for_tab(mut self, to: TabId) -> EngineEvent {
+        if let Some(tab) = self.tab_mut() {
+            *tab = to;
+        }
+        self
+    }
+
+    fn tab_mut(&mut self) -> Option<&mut TabId> {
+        use EngineEvent::*;
+        match self {
+            AddressChanged { tab, .. }
+            | TitleChanged { tab, .. }
+            | LoadingState { tab, .. }
+            | Progress { tab, .. }
+            | Favicon { tab, .. }
+            | OpenRequested { opener: tab, .. }
+            | SearchRequested { opener: tab, .. }
+            | LoadError { tab, .. }
+            | LoadStart { tab }
+            | LoadEnd { tab, .. }
+            | Fullscreen { tab, .. }
+            | Sound { tab, .. }
+            | Crashed { tab }
+            | Dangerous { tab, .. }
+            | DownloadRefused { tab, .. }
+            | PageFocused { tab }
+            | ChangesEngine { tab, .. }
+            | Shortcut { tab, .. }
+            | Blocked { tab, .. }
+            | Closed { tab }
+            | Slept { tab }
+            | StaysAwake { tab, .. }
+            | Language { tab, .. }
+            | Translated { tab, .. }
+            | Reader { tab, .. }
+            | ReaderLook { tab, .. }
+            | StoreButton { tab }
+            | FindResult { tab, .. }
+            | ExtensionPopupSize { tab, .. }
+            | PermissionAsked { tab, .. } => Some(tab),
             Relaunched { .. } | ExtensionTab { .. } | ExtensionsSet { .. } | Memory(_) | PopupClosed | Download(_) | PermissionGone { .. } => None,
         }
     }
@@ -275,4 +325,6 @@ pub trait Engine: Send + Sync {
     fn set_shape(&self, tab: TabId, shape: ViewShape);
     /// Installs the content blocker for all tabs.
     fn set_filter(&self, filter: Arc<dyn RequestFilter>);
+    /// The sites that belong to the second engine.
+    fn set_compat(&self, sites: CompatSites);
 }

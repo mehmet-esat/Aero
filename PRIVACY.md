@@ -8,10 +8,11 @@ Everything is in `%LOCALAPPDATA%\Aero\Profile`:
 
 - History, bookmarks, open tabs, settings and site permissions.
 - Cookies, data stored by sites, and the cache.
+- The same, kept apart in the folder `webview`, for sites that open with the compatible engine (Netflix, Instagram, Spotify and those you add).
 - Saved passwords and translation keys, encrypted for your Windows account.
 - If Aero ends with an error of its own, a record of that error (`crash.txt`). It is not sent by itself.
 
-History and cookies can be deleted in the settings. The uninstaller asks whether this folder should be deleted too. The history and cookies of a private window are deleted when it closes; downloads and bookmarks stay.
+History and cookies can be deleted in the settings; those of the compatible engine have a button of their own there. The uninstaller asks whether this folder should be deleted too. The history and cookies of a private window are deleted when it closes; downloads and bookmarks stay.
 
 ## Where Aero connects to
 
@@ -24,6 +25,7 @@ Whoever is at the other end sees your IP address, as with any program.
 | GitHub | Half a minute after the start and every three hours | A look for a new version, nothing about you |
 | easylist.to, gitlab.io, GitHub | Once a week; once or twice a day for the lists of fake sites | Filter lists are downloaded. They are searched on your computer, the addresses you visit are not sent |
 | Google (Chromium components) | Now and then while Aero is open | Chromium renews its own security data. The versions of Chromium and Windows are sent |
+| Microsoft (WebView2) | Only while a site is open in the compatible engine | WebView2 is part of Windows and follows Microsoft's rules. Its SmartScreen may check the addresses of these sites and of downloads there |
 | Google (Chrome Web Store) | When you install an extension, and once a day | The identifiers and versions of your extensions |
 | Google or DeepL (translation) | Only when you ask for a page to be translated | The text of the page. The settings say which service gets it |
 | Sites on the home page | If their icon is not known yet | A request for the icon |

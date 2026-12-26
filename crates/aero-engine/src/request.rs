@@ -1,6 +1,7 @@
 //! Requests: content blocking, "open in new tab" clicks, crashed renderers.
 
 use crate::client::{Shared, disposition, is_popup, s, uf};
+use aero_core::compat::changes_engine;
 use aero_core::engine::{EngineEvent, PopupKind};
 use aero_core::filter::{RequestFilter, ResourceKind};
 use aero_core::ids::TabId;
@@ -26,8 +27,19 @@ wrap_request_handler! {
         ) -> i32 {
             let (Some(browser), Some(frame), Some(request)) = (browser, frame, request) else { return 0 };
             let url = uf(&request.url());
-            let Some(danger) = self.shared.filter().and_then(|f| f.danger(&url)) else { return 0 };
             let popup = browser.is_popup() != 0;
+            let Some(danger) = self.shared.filter().and_then(|f| f.danger(&url)) else {
+                if popup || frame.is_main() == 0 {
+                    return 0;
+                }
+                let sends_form = uf(&request.method()) != "GET";
+                let sites = self.shared.compat.read().ok().and_then(|c| c.clone());
+                let leaves = sites.is_some_and(|s| changes_engine(&s, false, &uf(&frame.url()), &url, sends_form));
+                if leaves {
+                    self.shared.send(EngineEvent::ChangesEngine { tab: self.tab, url });
+                }
+                return leaves as i32;
+            };
             if frame.is_main() == 0 {
                 if !popup {
                     self.shared.count_blocked(self.tab);

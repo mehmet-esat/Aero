@@ -26,7 +26,8 @@ use aero_core::sleep::{TabActivity, tabs_to_sleep};
 use aero_core::tabs::{SETTINGS_URL, TabState, Tabs};
 use aero_core::translate::google_original;
 use aero_core::zoom::{Zoom, zoom_level, zoom_step};
-use aero_engine::{CefEngine, process_tree_private_bytes};
+use crate::engines::Engines;
+use aero_engine::process_tree_private_bytes;
 use aero_store::{Bookmark, HistoryEntry, SessionGroup, SessionTab, Store};
 use iced::widget::operation;
 use iced::{Size, Task, keyboard, window};
@@ -247,7 +248,7 @@ pub struct Aero {
     start: Option<windows::Start>,
     /// Its only tab holds it in the user's hand.
     carried: bool,
-    pub engine: CefEngine,
+    pub engine: Engines,
     store: Rc<Store>,
     /// The profile's own store, in a private window; only for bookmarks.
     shared: Option<Rc<Store>>,
@@ -311,10 +312,14 @@ pub struct Aero {
     fullscreen_hint: bool,
     /// "Clear history" was pressed once and waits for the second press.
     pub clear_asked: bool,
+    /// The same for what the second engine has stored.
+    pub wipe_asked: bool,
     /// Something the user asked for did not work; shown above the page.
     pub notice: Option<String>,
     /// The key being typed for a translation service.
     pub key_input: String,
+    /// A site typed into the settings, for the second engine.
+    pub compat_input: String,
     /// The page, not the shell, has the keyboard.
     pub page_focus: bool,
     /// `false` with `--open-urls`: such a run leaves the saved session alone.
@@ -377,6 +382,11 @@ pub enum Message {
     Pin(TabId, bool),
     ReopenTab,
     SetBlocking(String, bool),
+    /// The site of this address goes to the second engine, or back; a tab that shows it
+    /// follows at once.
+    SetCompat(String, bool, Option<TabId>),
+    CompatInput(String),
+    CompatAdd,
     SaveSession,
     NewWindow,
     /// A tab was pulled out of its strip: where the mouse is, and how far that is from
@@ -430,6 +440,7 @@ pub enum Message {
     HistoryInput(String),
     ForgetVisit(String),
     ClearHistory,
+    WipeCompat,
     OpenSettings,
     FindInput(String),
     FindSubmit,
@@ -545,7 +556,7 @@ fn window_icon() -> Option<window::Icon> {
 
 impl Aero {
     fn new(
-        engine: CefEngine,
+        engine: Engines,
         profile: PathBuf,
         private: bool,
         open_urls: Vec<String>,
@@ -574,6 +585,7 @@ impl Aero {
         filter.guard.keep_fresh();
         engine.set_filter(filter.clone());
         engine.set_download_dir(downloads::folder(&store));
+        engine.set_compat(settings.compat.clone());
         let permissions = Permissions::load(&store, &engine);
         let bookmarks = shared.as_ref().unwrap_or(&store).bookmarks().unwrap_or_default();
         let zoom = store.settings_with_prefix(ZOOM).unwrap_or_default();
@@ -663,7 +675,7 @@ impl Aero {
         key: u64,
         tabs: Tabs,
         common: Rc<Common>,
-        engine: CefEngine,
+        engine: Engines,
         store: Rc<Store>,
         filter: Arc<AdFilter>,
         profile: PathBuf,
@@ -719,8 +731,10 @@ impl Aero {
             before_fullscreen: None,
             fullscreen_hint: false,
             clear_asked: false,
+            wipe_asked: false,
             notice: None,
             key_input: String::new(),
+            compat_input: String::new(),
             page_focus: false,
             keep_session: true,
             profile,
@@ -1180,6 +1194,7 @@ impl Aero {
         let window = if self.fullscreen.is_some_and(|id| id != tab.id) { self.leave_fullscreen() } else { Task::none() };
         self.permissions.shown(tab.id);
         self.clear_asked = false;
+        self.wipe_asked = false;
         self.address = tab.url.clone();
         self.editing = false;
         self.drop_panel();
@@ -2135,6 +2150,27 @@ impl Aero {
                 self.sync_views();
                 return self.reload(true);
             }
+            Message::SetCompat(url, on, tab) => {
+                if on {
+                    self.settings.compat.add(&url);
+                } else {
+                    self.settings.compat.remove(&url);
+                }
+                self.settings.save(&self.store);
+                self.engine.set_compat(self.settings.compat.clone());
+                if let Some(id) = tab {
+                    self.drop_panel();
+                    if self.created.contains(&id) {
+                        self.engine.navigate(id, &url);
+                    }
+                    self.sync_views();
+                }
+            }
+            Message::CompatInput(t) => self.compat_input = t,
+            Message::CompatAdd => {
+                let typed = std::mem::take(&mut self.compat_input);
+                return self.handle(Message::SetCompat(typed, true, None));
+            }
             Message::CloseEmpty => return self.quit(),
             // `windows.rs` sees to these.
             Message::SaveSession | Message::NewWindow | Message::TornOff(..) | Message::ToNewWindow(_) | Message::ToOtherWindow(_) => {}
@@ -2378,6 +2414,12 @@ impl Aero {
                     self.forget_icons();
                 }
                 self.clear_asked = !self.clear_asked;
+            }
+            Message::WipeCompat => {
+                if self.wipe_asked {
+                    self.engine.wipe_second();
+                }
+                self.wipe_asked = !self.wipe_asked;
             }
             Message::OpenSettings => return self.open_settings(),
             Message::FindInput(text) => {

@@ -256,6 +256,7 @@ mod tests {
         fn focus(&self, _: TabId) {}
         fn set_shape(&self, _: TabId, _: ViewShape) {}
         fn set_filter(&self, _: Arc<dyn RequestFilter>) {}
+        fn set_compat(&self, _: aero_core::compat::CompatSites) {}
     }
 
     const PAGE: &str = "https://a.test/oda";

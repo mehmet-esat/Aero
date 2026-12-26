@@ -1,0 +1,786 @@
+//! Both engines behind one: CEF for nearly everything, WebView2 for the sites that
+//! need it. The shell knows only tabs; which engine shows a page, and going back from
+//! one engine to the other, is decided here.
+//!
+//! Every view gets a number of its own, because a tab can have two: when a link leads
+//! from CEF to the other engine, the page left stays loaded, silent and hidden, and
+//! going back is instant and keeps its history. WebView2 pages are closed when they are
+//! left, so that its processes can end; going back loads them again.
+
+use aero_core::compat::CompatSites;
+use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, ViewShape, WantedExtension};
+use aero_core::filter::RequestFilter;
+use aero_core::geometry::PhysRect;
+use aero_core::ids::TabId;
+use aero_core::permission::Permission;
+use aero_core::translate::Translator;
+use aero_engine::{CefEngine, process_tree_private_bytes};
+use aero_webview::WebViewEngine;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// Pages one can go back to in the other engine.
+const MOST_BEHIND: usize = 20;
+
+/// What a tab showed before its engine changed.
+struct Behind {
+    second: bool,
+    /// Still loaded.
+    view: Option<TabId>,
+    url: String,
+    title: String,
+}
+
+struct Tab {
+    second: bool,
+    view: TabId,
+    url: String,
+    title: String,
+    /// The view itself can go back.
+    can_back: bool,
+    behind: Vec<Behind>,
+    parent: isize,
+    rect: PhysRect,
+    shape: Option<ViewShape>,
+    visible: bool,
+    zoom: f64,
+    muted: bool,
+}
+
+#[derive(Default)]
+struct State {
+    tabs: HashMap<TabId, Tab>,
+    /// Whose view it is, until it has closed.
+    owner: HashMap<TabId, TabId>,
+    last_view: u64,
+    sites: CompatSites,
+}
+
+struct Both<C, W> {
+    cef: C,
+    web: W,
+    /// Windows has a WebView2.
+    has_web: bool,
+    state: Mutex<State>,
+    tx: Mutex<Sender<EngineEvent>>,
+}
+
+/// Cheap to clone; all clones drive the same pages.
+pub struct Engines<C = CefEngine, W = WebViewEngine>(Arc<Both<C, W>>);
+
+impl<C, W> Clone for Engines<C, W> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl State {
+    fn new_view(&mut self, tab: TabId) -> TabId {
+        self.last_view += 1;
+        let view = TabId(self.last_view);
+        self.owner.insert(view, tab);
+        view
+    }
+}
+
+impl Tab {
+    fn enter(&mut self, view: TabId, second: bool, url: String) {
+        self.view = view;
+        self.second = second;
+        self.url = url;
+        self.title.clear();
+        self.can_back = false;
+    }
+}
+
+impl Engines {
+    /// Joins the two and starts to pass on what they report.
+    pub fn join(cef: CefEngine, from_cef: Receiver<EngineEvent>, web: aero_webview::Options) -> (Self, Receiver<EngineEvent>) {
+        let (web_tx, from_web) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        let has_web = aero_webview::version().is_some();
+        let both = Self::new(cef, WebViewEngine::new(web, web_tx), has_web, tx);
+        for (from, of_web) in [(from_cef, false), (from_web, true)] {
+            let both = both.clone();
+            std::thread::spawn(move || {
+                while let Ok(ev) = from.recv() {
+                    both.pass_on(ev, |ev| both.with_web_memory(ev), of_web);
+                }
+            });
+        }
+        (both, rx)
+    }
+
+    /// Adds the pages of the second engine to what the first has measured. Their
+    /// processes are Aero's, too, and were counted as its own.
+    fn with_web_memory(&self, ev: EngineEvent) -> EngineEvent {
+        let EngineEvent::Memory(mut all) = ev else { return ev };
+        let Some(process) = self.0.web.process() else { return EngineEvent::Memory(all) };
+        let used = process_tree_private_bytes(process);
+        let views: Vec<TabId> = self.state().tabs.values().filter(|t| t.second).map(|t| t.view).collect();
+        if !views.is_empty() {
+            all.own = all.own.saturating_sub(used);
+            all.tabs.extend(views.iter().map(|v| (*v, used / views.len() as u64)));
+        }
+        EngineEvent::Memory(all)
+    }
+
+    /// Asks every page to close, without waiting; each reports it.
+    pub fn close_all(&self) {
+        self.0.cef.close_all();
+        self.0.web.close_all();
+    }
+
+    /// The same for the tabs of one window of several.
+    pub fn close_window(&self, parent: isize, tabs: Vec<TabId>) {
+        let (mut cef, mut web) = (Vec::new(), Vec::new());
+        {
+            let state = self.state();
+            for t in tabs.iter().filter_map(|t| state.tabs.get(t)) {
+                if t.second { web.push(t.view) } else { cef.push(t.view) }
+                cef.extend(t.behind.iter().filter_map(|b| b.view));
+            }
+        }
+        self.0.cef.close_window(parent, cef);
+        self.0.web.close_tabs(web);
+    }
+
+    /// Pages and popups that are still there.
+    pub fn live_count(&self) -> usize {
+        self.0.cef.live_count() + self.0.web.live_count()
+    }
+
+    /// Deletes all that the second engine has stored.
+    pub fn wipe_second(&self) {
+        self.0.web.wipe();
+    }
+
+    /// Ends CEF. Call once, when nothing is left.
+    pub fn shutdown(self) {
+        self.0.cef.clone().shutdown();
+    }
+}
+
+impl<C: Engine, W: Engine> Engines<C, W> {
+    fn new(cef: C, web: W, has_web: bool, tx: Sender<EngineEvent>) -> Self {
+        Self(Arc::new(Both { cef, web, has_web, state: Mutex::default(), tx: Mutex::new(tx) }))
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn send(&self, ev: EngineEvent) {
+        let _ = self.0.tx.lock().unwrap_or_else(|e| e.into_inner()).send(ev);
+    }
+
+    fn engine(&self, second: bool) -> &dyn Engine {
+        if second { &self.0.web } else { &self.0.cef }
+    }
+
+    /// There is a second engine to choose.
+    pub fn has_second(&self) -> bool {
+        self.0.has_web
+    }
+
+    /// Whether the second engine shows this tab.
+    pub fn is_second(&self, tab: TabId) -> bool {
+        self.state().tabs.get(&tab).is_some_and(|t| t.second)
+    }
+
+    /// The engine that has the tab, and the tab's number there. Popups of extensions
+    /// are not in the list and belong to CEF.
+    fn on(&self, tab: TabId, f: impl FnOnce(&dyn Engine, TabId)) {
+        let state = self.state();
+        match state.tabs.get(&tab) {
+            Some(t) => f(self.engine(t.second), t.view),
+            None => f(&self.0.cef, tab),
+        }
+    }
+
+    /// Makes the tab's view in the engine that is to show it.
+    fn make_view(&self, tab: TabId, t: &Tab) {
+        let e = self.engine(t.second);
+        e.create_tab(t.view, t.parent, t.rect, &t.url);
+        if let Some(s) = t.shape {
+            e.set_shape(t.view, s);
+        }
+        e.set_visible(t.view, t.visible);
+        if t.second && t.zoom != 0.0 {
+            e.set_zoom(t.view, t.zoom);
+        }
+        if t.muted {
+            e.set_muted(t.view, true);
+        }
+        self.send(EngineEvent::AddressChanged { tab, url: t.url.clone() });
+        self.send(EngineEvent::LoadingState { tab, loading: true, can_back: !t.behind.is_empty(), can_forward: false });
+    }
+
+    /// Goes to `url` in the other engine; the page shown now lies behind it.
+    fn change(&self, state: &mut State, tab: TabId, url: &str) {
+        let view = state.new_view(tab);
+        let Some(t) = state.tabs.get_mut(&tab) else { return };
+        let (left, was_second) = (t.view, t.second);
+        let old = Behind {
+            second: was_second,
+            view: (!was_second && !t.url.is_empty()).then_some(left),
+            url: std::mem::take(&mut t.url),
+            title: std::mem::take(&mut t.title),
+        };
+        if old.view.is_some() {
+            // Only one page is kept loaded.
+            for b in &mut t.behind {
+                if let Some(v) = b.view.take() {
+                    self.0.cef.close_tab(v);
+                }
+            }
+            self.0.cef.set_visible(left, false);
+            self.0.cef.set_muted(left, true);
+        } else {
+            self.engine(was_second).close_tab(left);
+        }
+        if !old.url.is_empty() {
+            t.behind.push(old);
+            if t.behind.len() > MOST_BEHIND {
+                let b = t.behind.remove(0);
+                b.view.into_iter().for_each(|v| self.0.cef.close_tab(v));
+            }
+        }
+        t.enter(view, !was_second, url.to_string());
+        self.make_view(tab, t);
+    }
+
+    /// Back over the change of engine.
+    fn change_back(&self, state: &mut State, tab: TabId) {
+        let fresh = state.new_view(tab);
+        let Some(t) = state.tabs.get_mut(&tab) else { return };
+        let Some(b) = t.behind.pop() else { return };
+        let (left, was_second) = (t.view, t.second);
+        t.enter(b.view.unwrap_or(fresh), b.second, b.url);
+        if b.view.is_none() {
+            self.make_view(tab, t);
+        } else {
+            state.owner.remove(&fresh);
+            let Some(t) = state.tabs.get_mut(&tab) else { return };
+            t.title = b.title;
+            // The link that led away was followed from here, so there is no telling whether
+            // it can go back; trying does no harm.
+            t.can_back = true;
+            let e = self.engine(t.second);
+            e.set_bounds(t.view, t.rect);
+            if let Some(s) = t.shape {
+                e.set_shape(t.view, s);
+            }
+            e.set_visible(t.view, t.visible);
+            e.set_muted(t.view, t.muted);
+            self.send(EngineEvent::AddressChanged { tab, url: t.url.clone() });
+            self.send(EngineEvent::TitleChanged { tab, title: t.title.clone() });
+            self.send(EngineEvent::LoadStart { tab });
+            self.send(EngineEvent::LoadingState { tab, loading: false, can_back: true, can_forward: false });
+        }
+        self.engine(was_second).close_tab(left);
+        if let Some(t) = state.tabs.get(&tab).filter(|t| t.visible) {
+            self.engine(t.second).focus(t.view);
+        }
+    }
+
+    /// Turns a view's report into one about its tab, or keeps it: the shell does not
+    /// hear of pages that lie behind.
+    fn pass_on(&self, ev: EngineEvent, memory: impl Fn(EngineEvent) -> EngineEvent, of_web: bool) {
+        use EngineEvent::*;
+        if let Memory(_) = &ev {
+            let Memory(mut all) = memory(ev) else { return };
+            let state = self.state();
+            let mut tabs: Vec<(TabId, u64)> = Vec::new();
+            for (view, bytes) in all.tabs {
+                let tab = state.owner.get(&view).copied().unwrap_or(view);
+                match tabs.iter_mut().find(|(t, _)| *t == tab) {
+                    Some((_, sum)) => *sum += bytes,
+                    None => tabs.push((tab, bytes)),
+                }
+            }
+            all.tabs = tabs;
+            drop(state);
+            return self.send(Memory(all));
+        }
+        let Some(view) = ev.tab() else { return self.send(ev) };
+        let mut state = self.state();
+        let Some(tab) = state.owner.get(&view).copied() else {
+            drop(state);
+            return self.send(ev);
+        };
+        let shown = state.tabs.get(&tab).is_some_and(|t| t.view == view);
+        let mut ev = ev;
+        match &mut ev {
+            Closed { .. } | Slept { .. } => {
+                state.owner.remove(&view);
+                if !shown {
+                    if let Some(t) = state.tabs.get_mut(&tab) {
+                        t.behind.iter_mut().filter(|b| b.view == Some(view)).for_each(|b| b.view = None);
+                    }
+                    drop(state);
+                    // Aero may be waiting for the last page to close.
+                    return self.send(PopupClosed);
+                }
+                if let Some(t) = state.tabs.remove(&tab) {
+                    t.behind.iter().filter_map(|b| b.view).for_each(|v| self.0.cef.close_tab(v));
+                }
+            }
+            PermissionAsked { id, .. } if !shown => {
+                self.engine(of_web).answer_permission(*id, PermissionAnswer::Dismiss);
+                return;
+            }
+            _ if !shown => return,
+            ChangesEngine { url, .. } => {
+                let url = std::mem::take(url);
+                if self.0.has_web {
+                    let keyboard = state.tabs.get(&tab).is_some_and(|t| t.visible);
+                    self.change(&mut state, tab, &url);
+                    if let Some(t) = state.tabs.get(&tab).filter(|_| keyboard) {
+                        self.engine(t.second).focus(t.view);
+                    }
+                }
+                return;
+            }
+            AddressChanged { url, .. } => {
+                if let Some(t) = state.tabs.get_mut(&tab) {
+                    t.url = url.clone();
+                }
+            }
+            TitleChanged { title, .. } => {
+                if let Some(t) = state.tabs.get_mut(&tab) {
+                    t.title = title.clone();
+                }
+            }
+            LoadingState { can_back, .. } => {
+                if let Some(t) = state.tabs.get_mut(&tab) {
+                    t.can_back = *can_back;
+                    *can_back |= !t.behind.is_empty();
+                }
+            }
+            _ => {}
+        }
+        drop(state);
+        self.send(ev.for_tab(tab));
+    }
+}
+
+impl<C: Engine, W: Engine> Engine for Engines<C, W> {
+    fn create_tab(&self, tab: TabId, parent_hwnd: isize, rect: PhysRect, url: &str) {
+        let mut state = self.state();
+        let second = self.0.has_web && state.sites.has(url);
+        let view = state.new_view(tab);
+        self.engine(second).create_tab(view, parent_hwnd, rect, url);
+        // The address follows once there is a page: a link that only leads on must not be
+        // gone back to.
+        let t = Tab {
+            second,
+            view,
+            url: String::new(),
+            title: String::new(),
+            can_back: false,
+            behind: Vec::new(),
+            parent: parent_hwnd,
+            rect,
+            shape: None,
+            visible: false,
+            zoom: 0.0,
+            muted: false,
+        };
+        state.tabs.insert(tab, t);
+    }
+
+    fn open_extension_popup(&self, tab: TabId, parent_hwnd: isize, rect: PhysRect, url: &str, page: &str) {
+        // It asks for the page by its address, which only CEF's pages have.
+        self.0.cef.open_extension_popup(tab, parent_hwnd, rect, url, page);
+    }
+
+    fn move_tab(&self, tab: TabId, parent_hwnd: isize) {
+        let mut state = self.state();
+        let Some(t) = state.tabs.get_mut(&tab) else { return self.0.cef.move_tab(tab, parent_hwnd) };
+        t.parent = parent_hwnd;
+        let (view, second) = (t.view, t.second);
+        let behind: Vec<TabId> = t.behind.iter().filter_map(|b| b.view).collect();
+        // It waits for CEF's thread, which must not wait for this lock.
+        drop(state);
+        self.engine(second).move_tab(view, parent_hwnd);
+        behind.into_iter().for_each(|v| self.0.cef.move_tab(v, parent_hwnd));
+    }
+
+    fn navigate(&self, tab: TabId, url: &str) {
+        let mut state = self.state();
+        let wanted = self.0.has_web && state.sites.has(url);
+        match state.tabs.get(&tab) {
+            None => self.0.cef.navigate(tab, url),
+            // Aero's own and Chromium's pages, and scripts, are for the engine that is there.
+            Some(t) if t.second == wanted || !url.starts_with("http") && !t.second => self.engine(t.second).navigate(t.view, url),
+            Some(_) => self.change(&mut state, tab, url),
+        }
+    }
+
+    fn go_back(&self, tab: TabId) {
+        let mut state = self.state();
+        match state.tabs.get(&tab) {
+            None => self.0.cef.go_back(tab),
+            Some(t) if t.can_back || t.behind.is_empty() => self.engine(t.second).go_back(t.view),
+            Some(_) => self.change_back(&mut state, tab),
+        }
+    }
+
+    fn go_forward(&self, tab: TabId) {
+        self.on(tab, |e, v| e.go_forward(v));
+    }
+
+    fn reload(&self, tab: TabId, fresh: bool) {
+        self.on(tab, |e, v| e.reload(v, fresh));
+    }
+
+    fn stop(&self, tab: TabId) {
+        self.on(tab, |e, v| e.stop(v));
+    }
+
+    fn set_bounds(&self, tab: TabId, rect: PhysRect) {
+        if let Some(t) = self.state().tabs.get_mut(&tab) {
+            t.rect = rect;
+        }
+        self.on(tab, |e, v| e.set_bounds(v, rect));
+    }
+
+    fn set_visible(&self, tab: TabId, visible: bool) {
+        if let Some(t) = self.state().tabs.get_mut(&tab) {
+            t.visible = visible;
+        }
+        self.on(tab, |e, v| e.set_visible(v, visible));
+    }
+
+    /// The pages behind go once this one has: it may ask to stay.
+    fn close_tab(&self, tab: TabId) {
+        self.on(tab, |e, v| e.close_tab(v));
+    }
+
+    fn sleep_tab(&self, tab: TabId, asked: bool) {
+        self.on(tab, |e, v| e.sleep_tab(v, asked));
+    }
+
+    fn measure_tabs(&self) {
+        self.0.cef.measure_tabs();
+    }
+
+    fn find(&self, tab: TabId, text: &str, forward: bool, next: bool) {
+        self.on(tab, |e, v| e.find(v, text, forward, next));
+    }
+
+    fn stop_find(&self, tab: TabId) {
+        self.on(tab, |e, v| e.stop_find(v));
+    }
+
+    fn set_zoom(&self, tab: TabId, level: f64) {
+        if let Some(t) = self.state().tabs.get_mut(&tab) {
+            t.zoom = level;
+        }
+        self.on(tab, |e, v| e.set_zoom(v, level));
+    }
+
+    fn translate(&self, tab: TabId, by: Arc<dyn Translator>) {
+        self.on(tab, |e, v| e.translate(v, by));
+    }
+
+    fn undo_translation(&self, tab: TabId) {
+        self.on(tab, |e, v| e.undo_translation(v));
+    }
+
+    fn set_reader(&self, tab: TabId, look: Option<&str>) {
+        self.on(tab, |e, v| e.set_reader(v, look));
+    }
+
+    fn set_extensions(&self, want: Vec<WantedExtension>) {
+        self.0.cef.set_extensions(want);
+    }
+
+    fn exit_fullscreen(&self, tab: TabId) {
+        self.on(tab, |e, v| e.exit_fullscreen(v));
+    }
+
+    fn set_muted(&self, tab: TabId, muted: bool) {
+        if let Some(t) = self.state().tabs.get_mut(&tab) {
+            t.muted = muted;
+        }
+        self.on(tab, |e, v| e.set_muted(v, muted));
+    }
+
+    fn clear_site(&self, tab: TabId, site: &str) {
+        self.on(tab, |e, v| e.clear_site(v, site));
+    }
+
+    fn print(&self, tab: TabId) {
+        self.on(tab, |e, v| e.print(v));
+    }
+
+    fn open_dev_tools(&self, tab: TabId) {
+        self.on(tab, |e, v| e.open_dev_tools(v));
+    }
+
+    fn set_download_dir(&self, dir: PathBuf) {
+        self.0.cef.set_download_dir(dir.clone());
+        self.0.web.set_download_dir(dir);
+    }
+
+    fn cancel_download(&self, id: u32) {
+        self.engine(id >= aero_webview::FIRST_DOWNLOAD).cancel_download(id);
+    }
+
+    fn answer_permission(&self, id: u64, answer: PermissionAnswer) {
+        self.engine(id >= aero_webview::FIRST_ASK).answer_permission(id, answer);
+    }
+
+    fn forget_permission(&self, origin: &str, kind: Permission) {
+        self.0.cef.forget_permission(origin, kind);
+        self.0.web.forget_permission(origin, kind);
+    }
+
+    fn focus(&self, tab: TabId) {
+        // Outside the lock: it can wait for a page's thread.
+        let to = self.state().tabs.get(&tab).map(|t| (t.second, t.view));
+        let (second, view) = to.unwrap_or((false, tab));
+        self.engine(second).focus(view);
+    }
+
+    fn set_shape(&self, tab: TabId, shape: ViewShape) {
+        if let Some(t) = self.state().tabs.get_mut(&tab) {
+            t.shape = Some(shape);
+        }
+        self.on(tab, |e, v| e.set_shape(v, shape));
+    }
+
+    fn set_filter(&self, filter: Arc<dyn RequestFilter>) {
+        self.0.cef.set_filter(filter.clone());
+        self.0.web.set_filter(filter);
+    }
+
+    fn set_compat(&self, sites: CompatSites) {
+        if self.0.has_web {
+            self.0.cef.set_compat(sites.clone());
+            self.0.web.set_compat(sites.clone());
+        }
+        self.state().sites = sites;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes down what it is told.
+    #[derive(Clone, Default)]
+    struct Fake(Arc<Mutex<Vec<String>>>);
+
+    impl Fake {
+        fn note(&self, what: String) {
+            self.0.lock().unwrap().push(what);
+        }
+
+        fn told(&self) -> Vec<String> {
+            std::mem::take(&mut self.0.lock().unwrap())
+        }
+    }
+
+    impl Engine for Fake {
+        fn create_tab(&self, t: TabId, _: isize, _: PhysRect, url: &str) { self.note(format!("create {} {url}", t.0)); }
+        fn navigate(&self, t: TabId, url: &str) { self.note(format!("navigate {} {url}", t.0)); }
+        fn go_back(&self, t: TabId) { self.note(format!("back {}", t.0)); }
+        fn close_tab(&self, t: TabId) { self.note(format!("close {}", t.0)); }
+        fn set_visible(&self, t: TabId, on: bool) { self.note(format!("visible {} {on}", t.0)); }
+        fn set_muted(&self, t: TabId, on: bool) { self.note(format!("muted {} {on}", t.0)); }
+        fn answer_permission(&self, id: u64, _: PermissionAnswer) { self.note(format!("answer {id}")); }
+        fn open_extension_popup(&self, _: TabId, _: isize, _: PhysRect, _: &str, _: &str) {}
+        fn move_tab(&self, _: TabId, _: isize) {}
+        fn go_forward(&self, _: TabId) {}
+        fn reload(&self, _: TabId, _: bool) {}
+        fn stop(&self, _: TabId) {}
+        fn set_bounds(&self, _: TabId, _: PhysRect) {}
+        fn sleep_tab(&self, _: TabId, _: bool) {}
+        fn measure_tabs(&self) {}
+        fn find(&self, _: TabId, _: &str, _: bool, _: bool) {}
+        fn stop_find(&self, _: TabId) {}
+        fn set_zoom(&self, _: TabId, _: f64) {}
+        fn translate(&self, _: TabId, _: Arc<dyn Translator>) {}
+        fn undo_translation(&self, _: TabId) {}
+        fn set_reader(&self, _: TabId, _: Option<&str>) {}
+        fn set_extensions(&self, _: Vec<WantedExtension>) {}
+        fn exit_fullscreen(&self, _: TabId) {}
+        fn clear_site(&self, _: TabId, _: &str) {}
+        fn print(&self, _: TabId) {}
+        fn open_dev_tools(&self, _: TabId) {}
+        fn set_download_dir(&self, _: PathBuf) {}
+        fn cancel_download(&self, _: u32) {}
+        fn forget_permission(&self, _: &str, _: Permission) {}
+        fn focus(&self, _: TabId) {}
+        fn set_shape(&self, _: TabId, _: ViewShape) {}
+        fn set_filter(&self, _: Arc<dyn RequestFilter>) {}
+        fn set_compat(&self, _: CompatSites) {}
+    }
+
+    const SEARCH: &str = "https://www.google.com/search?q=cat";
+    const REEL: &str = "https://www.instagram.com/reel/1/";
+    /// The shell's number; views count from 1.
+    const T: TabId = TabId(70);
+
+    struct Test {
+        cef: Fake,
+        web: Fake,
+        both: Engines<Fake, Fake>,
+        rx: Receiver<EngineEvent>,
+    }
+
+    fn start(has_web: bool, url: &str) -> Test {
+        let (tx, rx) = mpsc::channel();
+        let (cef, web) = (Fake::default(), Fake::default());
+        let both = Engines::new(cef.clone(), web.clone(), has_web, tx);
+        both.set_compat(CompatSites::default());
+        both.create_tab(T, 0, PhysRect::default(), url);
+        both.set_visible(T, true);
+        Test { cef, web, both, rx }
+    }
+
+    impl Test {
+        fn says(&self, ev: EngineEvent) {
+            self.both.pass_on(ev, |e| e, false);
+        }
+
+        fn shows(&self, view: u64, url: &str) {
+            self.says(EngineEvent::AddressChanged { tab: TabId(view), url: url.into() });
+            self.says(EngineEvent::LoadingState { tab: TabId(view), loading: false, can_back: false, can_forward: false });
+        }
+
+        fn heard(&self) -> Vec<EngineEvent> {
+            self.rx.try_iter().collect()
+        }
+
+        fn quiet(&self) {
+            self.cef.told();
+            self.web.told();
+            self.heard();
+        }
+    }
+
+    #[test]
+    fn the_address_chooses_the_engine() {
+        let t = start(true, REEL);
+        assert_eq!((t.cef.told(), t.web.told()), (vec![], vec![format!("create 1 {REEL}"), "visible 1 true".into()]));
+        assert!(t.both.is_second(T));
+        let t = start(true, SEARCH);
+        assert_eq!(t.web.told(), Vec::<String>::new());
+        assert!(!t.both.is_second(T));
+        // Without a WebView2 everything stays as it was.
+        assert_eq!(start(false, REEL).web.told(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_link_changes_the_engine_and_back_brings_the_page_again() {
+        let t = start(true, SEARCH);
+        t.shows(1, SEARCH);
+        t.quiet();
+        t.says(EngineEvent::ChangesEngine { tab: TabId(1), url: REEL.into() });
+        assert_eq!(t.cef.told(), ["visible 1 false", "muted 1 true"]);
+        assert_eq!(t.web.told(), [format!("create 2 {REEL}"), "visible 2 true".into()]);
+        assert!(t.heard().contains(&EngineEvent::LoadingState { tab: T, loading: true, can_back: true, can_forward: false }));
+        t.shows(2, REEL);
+        // The page behind is not the tab's any more.
+        t.says(EngineEvent::TitleChanged { tab: TabId(1), title: "cat".into() });
+        assert!(!t.heard().iter().any(|e| matches!(e, EngineEvent::TitleChanged { .. })));
+
+        t.both.go_back(T);
+        assert_eq!(t.cef.told(), ["visible 1 true", "muted 1 false"]);
+        assert_eq!(t.web.told(), ["close 2"]);
+        assert!(t.heard().contains(&EngineEvent::AddressChanged { tab: T, url: SEARCH.into() }));
+        // The shell must not take the end of the view for the end of the tab.
+        t.says(EngineEvent::Closed { tab: TabId(2) });
+        assert_eq!(t.heard(), [EngineEvent::PopupClosed]);
+        assert!(!t.both.is_second(T));
+    }
+
+    #[test]
+    fn the_way_back_first_goes_through_the_pages_of_the_same_engine() {
+        let t = start(true, SEARCH);
+        t.shows(1, SEARCH);
+        t.both.navigate(T, REEL);
+        t.says(EngineEvent::LoadingState { tab: TabId(2), loading: false, can_back: true, can_forward: false });
+        t.quiet();
+        t.both.go_back(T);
+        assert_eq!((t.cef.told(), t.web.told()), (vec![], vec!["back 2".to_string()]));
+    }
+
+    #[test]
+    fn a_page_of_the_second_engine_closes_when_it_is_left() {
+        let t = start(true, REEL);
+        t.shows(1, REEL);
+        t.quiet();
+        t.both.navigate(T, "https://example.com/");
+        assert_eq!(t.web.told(), ["close 1"]);
+        assert_eq!(t.cef.told(), ["create 2 https://example.com/", "visible 2 true"]);
+        t.shows(2, "https://example.com/");
+        t.both.go_back(T);
+        assert_eq!(t.web.told(), [format!("create 3 {REEL}"), "visible 3 true".into()]);
+        assert_eq!(t.cef.told(), ["close 2"]);
+    }
+
+    #[test]
+    fn a_link_that_only_leads_on_is_not_gone_back_to() {
+        let t = start(true, "https://t.example/abc");
+        t.quiet();
+        t.says(EngineEvent::ChangesEngine { tab: TabId(1), url: REEL.into() });
+        assert_eq!(t.cef.told(), ["close 1"]);
+        t.shows(2, REEL);
+        assert!(t.heard().contains(&EngineEvent::LoadingState { tab: T, loading: false, can_back: false, can_forward: false }));
+    }
+
+    #[test]
+    fn closing_a_tab_closes_what_lies_behind() {
+        let t = start(true, SEARCH);
+        t.shows(1, SEARCH);
+        t.both.navigate(T, REEL);
+        t.quiet();
+        t.both.close_tab(T);
+        assert_eq!((t.cef.told(), t.web.told()), (vec![], vec!["close 2".to_string()]));
+        t.says(EngineEvent::Closed { tab: TabId(2) });
+        assert_eq!(t.cef.told(), ["close 1"]);
+        t.says(EngineEvent::Closed { tab: TabId(1) });
+        assert_eq!(t.heard(), [EngineEvent::Closed { tab: T }, EngineEvent::PopupClosed]);
+    }
+
+    #[test]
+    fn a_hidden_page_gets_no_permission() {
+        let t = start(true, SEARCH);
+        t.shows(1, SEARCH);
+        t.both.navigate(T, REEL);
+        t.quiet();
+        t.says(EngineEvent::PermissionAsked { tab: TabId(1), id: 5, origin: SEARCH.into(), kinds: vec![] });
+        assert_eq!(t.cef.told(), ["answer 5"]);
+        assert_eq!(t.heard(), []);
+    }
+
+    #[test]
+    fn popups_of_extensions_keep_their_number() {
+        let t = start(true, SEARCH);
+        t.quiet();
+        let popup = TabId(1 << 63);
+        t.both.close_tab(popup);
+        assert_eq!(t.cef.told(), [format!("close {}", popup.0)]);
+        t.says(EngineEvent::Closed { tab: popup });
+        assert_eq!(t.heard(), [EngineEvent::Closed { tab: popup }]);
+    }
+
+    #[test]
+    fn memory_is_told_by_tab() {
+        let t = start(true, SEARCH);
+        t.shows(1, SEARCH);
+        t.both.navigate(T, REEL);
+        t.quiet();
+        let all = aero_core::engine::MemoryUse { tabs: vec![(TabId(1), 10), (TabId(2), 30)], extensions: 0, own: 5 };
+        t.says(EngineEvent::Memory(all));
+        let [EngineEvent::Memory(all)] = &t.heard()[..] else { panic!() };
+        assert_eq!((&all.tabs[..], all.total()), (&[(T, 40)][..], 45));
+    }
+}

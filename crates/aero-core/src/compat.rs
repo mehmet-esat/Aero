@@ -1,0 +1,96 @@
+//! Which pages the second engine shows. Aero's own Chromium has no H.264, AAC or
+//! copy protection; the WebView2 that comes with Windows does. Only sites that
+//! need it go there.
+
+use crate::filter::{host_and_parents, site_of};
+use url::Url;
+
+/// What a new profile starts with.
+pub const DEFAULT: [&str; 3] = ["instagram.com", "netflix.com", "spotify.com"];
+
+/// The sites shown by the second engine, each with all below it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CompatSites(Vec<String>);
+
+impl Default for CompatSites {
+    fn default() -> Self {
+        Self(DEFAULT.map(String::from).to_vec())
+    }
+}
+
+impl CompatSites {
+    /// As written by [`Self::to_text`]. An empty text is an empty list.
+    pub fn from_text(text: &str) -> Self {
+        let mut all = Self(Vec::new());
+        for site in text.split(',') {
+            all.add(site);
+        }
+        all
+    }
+
+    pub fn to_text(&self) -> String {
+        self.0.join(",")
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+
+    /// Takes an address or a bare host. `false` if it is neither, or already there.
+    pub fn add(&mut self, typed: &str) -> bool {
+        let typed = typed.trim();
+        let url = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
+        let Some(site) = site_of(&url).filter(|s| s.contains('.') && !s.contains(',')) else { return false };
+        if self.0.contains(&site) {
+            return false;
+        }
+        self.0.push(site);
+        self.0.sort();
+        true
+    }
+
+    /// Takes out whatever puts `url` on the list, the site itself or one above it.
+    pub fn remove(&mut self, url: &str) {
+        if let Some(host) = web_host(url) {
+            self.0.retain(|s| !host_and_parents(&host).any(|h| h == s));
+        }
+    }
+
+    pub fn has(&self, url: &str) -> bool {
+        web_host(url).is_some_and(|host| host_and_parents(&host).any(|h| self.0.iter().any(|s| s == h)))
+    }
+}
+
+fn web_host(url: &str) -> Option<String> {
+    let u = Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https"))?;
+    Some(u.host_str()?.to_string())
+}
+
+/// Steps of signing in go from site to site and back, and must stay where they
+/// began: the other engine has other cookies and does not know what was typed.
+pub fn is_sign_in(url: &str) -> bool {
+    let Ok(u) = Url::parse(url) else { return false };
+    let host = u.host_str().unwrap_or_default();
+    let first = host.split('.').next().unwrap_or_default();
+    if matches!(first, "accounts" | "account" | "login" | "signin" | "auth" | "sso" | "id" | "appleid" | "idmsa") {
+        return true;
+    }
+    let told = |k: &str| matches!(k, "redirect_uri" | "client_id" | "SAMLRequest" | "oauth_token");
+    u.query_pairs().any(|(k, _)| told(&k))
+        || u.path().split('/').any(|p| {
+            let p = p.trim_end_matches(".php").to_ascii_lowercase();
+            p.starts_with("oauth") || matches!(p.as_str(), "authorize" | "login" | "signin" | "checkpoint" | "saml")
+        })
+}
+
+/// Whether a page's own way from `from` to `to` changes the engine. `second` says
+/// which one shows `from` now. A sent form never does: its data would be lost.
+pub fn changes_engine(sites: &CompatSites, second: bool, from: &str, to: &str, sends_form: bool) -> bool {
+    if sends_form || web_host(to).is_none() || is_sign_in(to) {
+        return false;
+    }
+    // In the middle of signing in the second engine shows other sites, too, and
+    // what follows belongs to it.
+    let settled = if second { sites.has(from) } else { true };
+    settled && sites.has(to) != second
+}

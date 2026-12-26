@@ -80,7 +80,7 @@ fn open_window(size: Size) -> (window::Id, Task<window::Id>) {
 }
 
 pub fn run(
-    engine: CefEngine,
+    engine: Engines,
     events: Receiver<EngineEvent>,
     profile: PathBuf,
     private: bool,

@@ -1,5 +1,6 @@
 //! Engine-free browser logic: ids, the engine contract, geometry, omnibox.
 
+pub mod compat;
 pub mod download;
 pub mod engine;
 pub mod filter;

@@ -72,6 +72,11 @@ pub fn puzzle() -> Handle {
     line("M9.5 5.5a2.3 2.3 0 0 1 4.6 0V7H18a1 1 0 0 1 1 1v3.6h-1.2a2.3 2.3 0 0 0 0 4.6H19V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h3.5Z", 1.7)
 }
 
+/// A page with a film in it: the second engine shows it.
+pub fn compat() -> Handle {
+    line("M5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-11A1.5 1.5 0 0 1 5.5 5ZM10 9.2v5.6l4.6-2.8Z", 1.7)
+}
+
 pub fn dots() -> Handle {
     line("M5 12h.2M12 12h.2M19 12h.2", 3.5)
 }
