@@ -31,7 +31,7 @@ Kod: `aero-webview` (motor), `aero-app/src/engines.rs` (hangi sekme hangi motord
 - FDM, uBlock Origin Lite, Dark Reader, SponsorBlock, YouTube Fresh Home ve Claude klasörden yüklendi; kimlikleri mağazadakiyle aynı, servis betikleri çalışıyor.
 - Çalışan: `chrome.tabs.query`, `scripting`, `debugger`, uBlock'un engellemesi, Dark Reader'ın karartması, SponsorBlock'un düğmeleri, FDM'nin bilgisayardaki programla bağlantısı (`connectNative`).
 - Her sayfa kendi "popup" penceresinde ve hepsi etkin görünür. Açılır pencere `chrome-extension://` adresiyle ayrı bir sayfada açılır; `extension_popup.js` ile uBlock doğru siteyi gösterdi. Dark Reader kendi penceresini etkin sekme sandı, ayrıca çözülmeli.
-- Arka plandan `chrome.tabs.create` Aero'nun dışında ayrı bir pencere açar. Yakalama yolu aranmadı.
+- Arka plandan `chrome.tabs.create` Aero'nun dışında ayrı bir pencere açar. Yakalama yolu aranmadı. Bu pencere, program kapandıktan sonra da WebView2 süreçlerini açık tuttu.
 - `chrome.tabs.group` çalışmaz ("Tabs can only be moved to and from normal windows"). Yan panelin yeri yok; Claude'un `sidepanel.html` sayfası sekme gibi açılınca giriş ekranı geldi, girişten sonrası denenmedi.
 - Bellek, aynı 5 site, 45. saniye, eklentisiz, tek ölçüm: CEF 46 MB (ayrılan 527), WebView2 67 MB (ayrılan 692).
 
