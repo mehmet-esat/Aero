@@ -14,6 +14,7 @@ Kod: `aero-webview` (motor), `aero-app/src/engines.rs` (hangi sekme hangi motord
 **Siteyi kendisi bulma** (0.4.0'dan sonra; `aero-engine/src/stuck.rs`, `stuck.js`, `refused.js`)
 
 - `KNOWN` listesindeki 28 site ilk ziyarette doğrudan WebView2'de açılır. Kullanıcının çıkardığı site `compat.not` ayarına yazılır; YouTube baştan orada, çünkü hemen her videoyu VP9 ya da AV1 ile verir.
+  - Bu gerekçe eksik (27 Aralık 2026): YouTube bazı videolarda VP9'u yalnızca 360p'ye kadar verir, üstü yalnızca H.264. Bakılan 10 ders videosunun 5'i böyleydi. `ll4EyL8GdtA`: CEF `medium` (360p), WebView2 `hd1080`. Video boş kalmadığı için `stuck.rs` bunu görmez.
 - Öteki sitelerde iz aranır: HLS/DASH listesi, `video/mp4` yanıtı ya da `addSourceBuffer` reddi. İz yoksa sayfaya hiç bakılmaz.
 - Liste inerken `CODECS` okunur. Yalnızca eksik biçimler varsa boş videoya ilk bakış yeter. Listede biçim yazmıyorsa video 22 bakış (yaklaşık 3,5 sn) boş kalmalı. Biçim yazmayan parça listesi `.ts` parçalardan oluşuyorsa beklenmez: MPEG-TS, CEF'in oynattığı biçimleri taşımaz. Türk kanallarının çoğu böyle.
 - Video sayfanın ana işiyse (en az 640 px ve genişliğin %45'i) site geçer, değilse çubuk sorar. Neden: geçişte site yeni çerezlerle açılır, X akışındaki tek video yüzünden oturum kapanmış gibi görünmemeli. Çerçevedeki videoda kullanıcının oraya tıklamış olması gerekir, yoksa reklamlar tetikler.
