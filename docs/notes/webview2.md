@@ -26,6 +26,15 @@ Kod: `aero-webview` (motor), `aero-app/src/engines.rs` (hangi sekme hangi motord
 
 **Bellek** (özel çalışma kümesi, geliştirme derlemesi): Instagram videosu açıkken WebView2 248 MB, CEF ve kabuk 56 MB. Normal sayfaya dönünce WebView2 0 MB, toplam 67 MB. Yayın derlemesinde (0.4.0): 300 MB ve 85 MB, dönünce 0 MB, toplam 47 MB.
 
+**Eklentiler WebView2'de** (27 Aralık 2026, Aero dışında küçük bir programla, `AddBrowserExtension`, 159.0.4402.78)
+
+- FDM, uBlock Origin Lite, Dark Reader, SponsorBlock, YouTube Fresh Home ve Claude klasörden yüklendi; kimlikleri mağazadakiyle aynı, servis betikleri çalışıyor.
+- Çalışan: `chrome.tabs.query`, `scripting`, `debugger`, uBlock'un engellemesi, Dark Reader'ın karartması, SponsorBlock'un düğmeleri, FDM'nin bilgisayardaki programla bağlantısı (`connectNative`).
+- Her sayfa kendi "popup" penceresinde ve hepsi etkin görünür. Açılır pencere `chrome-extension://` adresiyle ayrı bir sayfada açılır; `extension_popup.js` ile uBlock doğru siteyi gösterdi. Dark Reader kendi penceresini etkin sekme sandı, ayrıca çözülmeli.
+- Arka plandan `chrome.tabs.create` Aero'nun dışında ayrı bir pencere açar. Yakalama yolu aranmadı.
+- `chrome.tabs.group` çalışmaz ("Tabs can only be moved to and from normal windows"). Yan panelin yeri yok; Claude'un `sidepanel.html` sayfası sekme gibi açılınca giriş ekranı geldi, girişten sonrası denenmedi.
+- Bellek, aynı 5 site, 45. saniye, eklentisiz, tek ölçüm: CEF 46 MB (ayrılan 527), WebView2 67 MB (ayrılan 692).
+
 **Deneme tuzakları**
 
 - `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` ikinci motora DevTools bağlar.
