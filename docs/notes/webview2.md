@@ -26,12 +26,22 @@ Kod: `aero-webview` (motor), `aero-app/src/engines.rs` (hangi sekme hangi motord
 
 **Bellek** (özel çalışma kümesi, geliştirme derlemesi): Instagram videosu açıkken WebView2 248 MB, CEF ve kabuk 56 MB. Normal sayfaya dönünce WebView2 0 MB, toplam 67 MB. Yayın derlemesinde (0.4.0): 300 MB ve 85 MB, dönünce 0 MB, toplam 47 MB.
 
-**Eklentiler WebView2'de** (27 Aralık 2026, Aero dışında küçük bir programla, `AddBrowserExtension`, 159.0.4402.78)
+**Ana motor olarak** (0.5.0, 28 Aralık 2026)
+
+- `engine.windows` ayarı (varsayılan açık, yeniden başlatınca geçerli). Açıkken `engine.own_sites` listesindekiler ve `chrome://` sayfaları dışında her şey WebView2'de; CEF yerinde duruyor, kullanıcı onaylamadan kaldırılmayacak.
+- Kurallar (`rules.rs`): betik `NavigationStarting` içinde eklenirse çabuk açılan sayfaya yetişmez (example.org'da ilk açılışta hiç, YouTube'da hep yetişti). Bu yüzden `view::navigate` kayıt bitmeden yola çıkmaz. Bağlantıya tıklanan geçişte yol hâlâ eski.
+- Engellenen istek 403 alır: `fetch(no-cors)` başarılı görünür, denemede `<script>` kullan.
+- Çeviri, okuma ve dil (`world.rs`): CDP ile ayrı dünya. `Runtime.addBinding`'e dünyanın adı verilirse `Runtime.enable` olmadan çalışmaz, numarası verilmeli.
+- Eklenti açılır penceresi: betik kaydedilmeden sayfa istenirse betik hiç çalışmaz. Dark Reader arka planda `windowType: "normal"` sorar, WebView2'de her pencere "popup"; `background.js` bunu düzeltir. Servis betiği uyuyorsa düzeltilemez.
+- Eklentinin açtığı sekme ve pencere `Target.targetCreated` ile yakalanıp Aero sekmesi olur, kendi penceresi kapatılır. 15 ms arayla bakan betik ekranda pencere görmedi.
+- Eklenti ayarları CEF'ten bir kez kopyalanır (`bring_settings`), `chrome.storage.local` kaydıyla denendi.
+- Parola: kaydetme sorusu geliyor. Yönetim sayfası yok (`edge://settings/passwords`, `edge://wallet/passwords` ve benzerleri açılmıyor), yalnızca hepsi silinebilir. CEF'tekiler taşınmaz.
+- Çerez ve parola silme bir işaret dosyasıyla (`aero-wipe`, `aero-wipe-passwords`): açık sayfa yoksa sonraki ilk sayfadan önce yapılır.
+
+**Eklentiler WebView2'de, ilk deneme** (27 Aralık 2026, Aero dışında küçük bir programla, `AddBrowserExtension`, 159.0.4402.78)
 
 - FDM, uBlock Origin Lite, Dark Reader, SponsorBlock, YouTube Fresh Home ve Claude klasörden yüklendi; kimlikleri mağazadakiyle aynı, servis betikleri çalışıyor.
 - Çalışan: `chrome.tabs.query`, `scripting`, `debugger`, uBlock'un engellemesi, Dark Reader'ın karartması, SponsorBlock'un düğmeleri, FDM'nin bilgisayardaki programla bağlantısı (`connectNative`).
-- Her sayfa kendi "popup" penceresinde ve hepsi etkin görünür. Açılır pencere `chrome-extension://` adresiyle ayrı bir sayfada açılır; `extension_popup.js` ile uBlock doğru siteyi gösterdi. Dark Reader kendi penceresini etkin sekme sandı, ayrıca çözülmeli.
-- Arka plandan `chrome.tabs.create` Aero'nun dışında ayrı bir pencere açar. Yakalama yolu aranmadı. Bu pencere, program kapandıktan sonra da WebView2 süreçlerini açık tuttu.
 - `chrome.tabs.group` çalışmaz ("Tabs can only be moved to and from normal windows"). Yan panelin yeri yok; Claude'un `sidepanel.html` sayfası sekme gibi açılınca giriş ekranı geldi, girişten sonrası denenmedi.
 - Bellek, aynı 5 site, 45. saniye, eklentisiz, tek ölçüm: CEF 46 MB (ayrılan 527), WebView2 67 MB (ayrılan 692).
 

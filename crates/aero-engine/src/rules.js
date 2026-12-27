@@ -1,6 +1,7 @@
 // Hides ad elements in one page or frame. Called before the page's own scripts, so what it
-// needs later is taken now, before the page can replace it.
-((css, generic, query) => {
+// needs later is taken now, before the page can replace it. `find` asks for selectors by
+// classes and ids, where the engine has another way than a scheme of its own.
+((css, generic, query, find) => {
   const doc = document, get = fetch, sheet = new CSSStyleSheet();
   sheet.replaceSync(css);
   // Some sites set their own list of sheets and drop ours.
@@ -21,7 +22,8 @@
     const c = classes.splice(0, 400), i = ids.splice(0, 200);
     if (classes.length || ids.length) later();
     try {
-      const text = await (await get(`aerofilter://hide/?${query}&c=${encodeURIComponent(c.join(' '))}&i=${encodeURIComponent(i.join(' '))}`)).text();
+      const text = find ? await find(c, i)
+        : await (await get(`aerofilter://hide/?${query}&c=${encodeURIComponent(c.join(' '))}&i=${encodeURIComponent(i.join(' '))}`)).text();
       for (const s of text.split('\n')) if (s) try { sheet.insertRule(`${s}{display:none!important}`); } catch {}
     } catch {}
   };

@@ -4,7 +4,8 @@ use crate::chrome::VIEW_SOURCE;
 use crate::client::{Shared, uf};
 use aero_core::engine::{EngineEvent, PopupKind};
 use aero_core::ids::TabId;
-use aero_core::lang::{tr, tr_with};
+use aero_core::lang::tr;
+use aero_core::menu::search_label;
 use cef::*;
 use std::sync::Arc;
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
@@ -100,18 +101,6 @@ wrap_context_menu_handler! {
     }
 }
 
-/// `None` if nothing is selected. `&` marks a menu's shortcut letter.
-fn search_label(selected: &str) -> Option<String> {
-    const MAX: usize = 30;
-    let text = selected.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.is_empty() {
-        return None;
-    }
-    let short: String = text.chars().take(MAX).collect();
-    let more = if text.chars().count() > MAX { "…" } else { "" };
-    Some(tr_with("Search for “{0}”", &[&(short.replace('&', "&&") + more)]))
-}
-
 pub fn view_source(shared: &Shared, tab: TabId, browser: &Browser) {
     let Some(frame) = browser.main_frame() else { return };
     let kind = PopupKind::Tab { foreground: true };
@@ -156,17 +145,5 @@ fn copy(text: &str) {
             SetClipboardData(CF_UNICODETEXT, block);
         }
         CloseClipboard();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::search_label;
-
-    #[test]
-    fn search_label_is_one_short_line() {
-        assert_eq!(search_label(" \n "), None);
-        assert_eq!(search_label("R&D\n ekibi").as_deref(), Some("Search for “R&&D ekibi”"));
-        assert_eq!(search_label(&"ş".repeat(40)).unwrap(), format!("Search for “{}…”", "ş".repeat(30)));
     }
 }

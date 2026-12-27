@@ -129,6 +129,50 @@ pub fn folders(profile: &Path) -> Vec<PathBuf> {
     folders
 }
 
+/// The same for WebView2, which gets them with its first page.
+pub fn to_load(profile: &Path) -> Vec<WantedExtension> {
+    let folders = folders(profile);
+    let all = Extensions::load(profile).list.into_iter().filter(|e| folders.contains(&e.folder));
+    all.map(|e| WantedExtension { id: e.id, version: e.version, folder: e.folder, fresh: false }).collect()
+}
+
+/// What the extensions stored in CEF, once for each: WebView2 keeps it the same way,
+/// in a place of its own.
+pub fn bring_settings(profile: &Path) {
+    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)?.flatten() {
+            let to = to.join(e.file_name());
+            if e.file_type()?.is_dir() {
+                copy(&e.path(), &to)?;
+            } else if e.file_name() != "LOCK" {
+                std::fs::copy(e.path(), to)?;
+            }
+        }
+        Ok(())
+    }
+    let (from, to) = (profile.join("cef").join("Default"), profile.join("webview").join("EBWebView").join("Default"));
+    for e in Extensions::load(profile).list {
+        let stores = [
+            format!("Local Extension Settings/{}", e.id),
+            format!("Sync Extension Settings/{}", e.id),
+            format!("IndexedDB/chrome-extension_{}_0.indexeddb.leveldb", e.id),
+            format!("IndexedDB/chrome-extension_{}_0.indexeddb.blob", e.id),
+        ];
+        // One it has started to fill is not touched.
+        if stores.iter().any(|s| to.join(s).exists()) {
+            continue;
+        }
+        for s in stores.iter().filter(|s| from.join(s).is_dir()) {
+            if let Err(e) = copy(&from.join(s), &to.join(s)) {
+                eprintln!("settings of an extension: {e}");
+                // Half of it would be worse than nothing.
+                let _ = std::fs::remove_dir_all(to.join(s));
+            }
+        }
+    }
+}
+
 /// Some extensions ask for an address that changes with every start for the
 /// pictures they put into pages. CEF does not find the file behind such an
 /// address, and the page shows a broken picture; so they get the fixed one.
@@ -162,14 +206,15 @@ pub fn tidy(profile: &Path) {
                 }
             }
             None => {
-                let chromium = profile.join("cef").join("Default");
-                for kind in ["Local Extension Settings", "Sync Extension Settings", "Managed Extension Settings"] {
-                    let _ = std::fs::remove_dir_all(chromium.join(kind).join(&id));
-                }
-                for kind in ["leveldb", "blob"] {
-                    let _ = std::fs::remove_dir_all(
-                        chromium.join("IndexedDB").join(format!("chrome-extension_{id}_0.indexeddb.{kind}")),
-                    );
+                for chromium in [profile.join("cef").join("Default"), profile.join("webview").join("EBWebView").join("Default")] {
+                    for kind in ["Local Extension Settings", "Sync Extension Settings", "Managed Extension Settings"] {
+                        let _ = std::fs::remove_dir_all(chromium.join(kind).join(&id));
+                    }
+                    for kind in ["leveldb", "blob"] {
+                        let _ = std::fs::remove_dir_all(
+                            chromium.join("IndexedDB").join(format!("chrome-extension_{id}_0.indexeddb.{kind}")),
+                        );
+                    }
                 }
                 let _ = std::fs::remove_dir_all(&of_one);
             }
@@ -837,6 +882,29 @@ mod tests {
         all.remove(ID).unwrap();
         tidy(&p);
         assert!(!p.join("extensions").join(ID).exists());
+        std::fs::remove_dir_all(&p).unwrap();
+    }
+
+    #[test]
+    fn settings_come_along_once() {
+        let p = profile("bring");
+        let id = "a".repeat(32);
+        let old = p.join("extensions").join(&id).join("1");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("manifest.json"), r#"{"manifest_version":3,"name":"x","version":"1"}"#).unwrap();
+        std::fs::write(p.join("extensions").join("list.json"), json!({ "list": [{ "id": id, "version": "1", "on": true }] }).to_string()).unwrap();
+        let from = p.join("cef/Default/Local Extension Settings").join(&id);
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("1.log"), "old").unwrap();
+        std::fs::write(from.join("LOCK"), "").unwrap();
+        bring_settings(&p);
+        let to = p.join("webview/EBWebView/Default/Local Extension Settings").join(&id);
+        assert_eq!(std::fs::read_to_string(to.join("1.log")).unwrap(), "old");
+        assert!(!to.join("LOCK").exists());
+        std::fs::write(to.join("1.log"), "new").unwrap();
+        bring_settings(&p);
+        assert_eq!(std::fs::read_to_string(to.join("1.log")).unwrap(), "new");
+        assert_eq!(to_load(&p).len(), 1);
         std::fs::remove_dir_all(&p).unwrap();
     }
 

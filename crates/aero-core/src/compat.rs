@@ -1,6 +1,6 @@
 //! Which pages the second engine shows. Aero's own Chromium has no H.264, AAC or
-//! copy protection; the WebView2 that comes with Windows does. Only sites that
-//! need it go there.
+//! copy protection; the WebView2 that comes with Windows does. Either only the sites
+//! that need it go there, or everything but the sites the user keeps in the first.
 
 use crate::filter::{host_and_parents, site_of};
 use url::Url;
@@ -10,7 +10,7 @@ pub const DEFAULT: [&str; 3] = ["instagram.com", "netflix.com", "spotify.com"];
 
 /// Sites that live on video and offer it only in formats or with copy protection that
 /// Aero's own Chromium lacks. They open in the second engine from the first visit.
-pub const KNOWN: [&str; 28] = [
+pub const KNOWN: [&str; 29] = [
     "atv.com.tr",
     "cnnturk.com",
     "crunchyroll.com",
@@ -38,27 +38,38 @@ pub const KNOWN: [&str; 28] = [
     "todtv.com.tr",
     "tv8.com.tr",
     "twitch.tv",
+    "udemy.com",
     "vimeo.com",
 ];
 
 /// The sites shown by the second engine, each with all below it.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct CompatSites(Vec<String>);
+pub struct CompatSites(Vec<String>, /** The list is of what stays out. */ bool);
 
 impl Default for CompatSites {
     fn default() -> Self {
-        Self(DEFAULT.map(String::from).to_vec())
+        Self(DEFAULT.map(String::from).to_vec(), false)
     }
 }
 
 impl CompatSites {
     /// As written by [`Self::to_text`]. An empty text is an empty list.
     pub fn from_text(text: &str) -> Self {
-        let mut all = Self(Vec::new());
+        let mut all = Self(Vec::new(), false);
         for site in text.split(',') {
             all.add(site);
         }
         all
+    }
+
+    /// Everything belongs to the second engine but these sites, and Chromium's own pages.
+    pub fn all_but(these: &CompatSites) -> CompatSites {
+        Self(these.0.clone(), true)
+    }
+
+    /// Made by [`Self::all_but`].
+    pub fn is_all(&self) -> bool {
+        self.1
     }
 
     pub fn to_text(&self) -> String {
@@ -101,7 +112,8 @@ impl CompatSites {
     }
 
     pub fn has(&self, url: &str) -> bool {
-        web_host(url).is_some_and(|host| host_and_parents(&host).any(|h| self.0.iter().any(|s| s == h)))
+        let listed = web_host(url).is_some_and(|host| host_and_parents(&host).any(|h| self.0.iter().any(|s| s == h)));
+        if self.1 { !listed && !url.starts_with("chrome://") } else { listed }
     }
 }
 

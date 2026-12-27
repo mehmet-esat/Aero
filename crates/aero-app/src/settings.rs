@@ -251,6 +251,8 @@ const GUARD: &str = "guard.enabled";
 const COMPAT: &str = "compat.sites";
 const COMPAT_NOT: &str = "compat.not";
 const COMPAT_AUTO: &str = "compat.auto";
+const WINDOWS_ENGINE: &str = "engine.windows";
+const OWN_SITES: &str = "engine.own_sites";
 const TAB_LAYOUT: &str = "tabs.layout";
 const SLEEP_MINUTES: &str = "sleep.minutes";
 const MEMORY_MB: &str = "sleep.memory_mb";
@@ -282,6 +284,11 @@ pub struct Settings {
     pub compat_not: CompatSites,
     /// Finds sites for the second engine by itself.
     pub compat_auto: bool,
+    /// The WebView2 of Windows shows everything, and the three above rest. Another
+    /// choice counts from the next start on, see [`choose_windows_engine`].
+    pub windows_engine: bool,
+    /// Sites that Aero's own engine shows all the same.
+    pub own_sites: CompatSites,
     pub backdrop: Backdrop,
     /// Percent the new-tab picture is darkened by.
     pub dim: u8,
@@ -315,6 +322,8 @@ impl Default for Settings {
             // It has other formats for nearly every video.
             compat_not: CompatSites::from_text("youtube.com"),
             compat_auto: true,
+            windows_engine: true,
+            own_sites: CompatSites::from_text(""),
             backdrop: Backdrop::default(),
             dim: 0,
             accent: None,
@@ -354,6 +363,8 @@ impl Settings {
             compat: store.get_setting(COMPAT).ok().flatten().map_or(d.compat, |t| CompatSites::from_text(&t)),
             compat_not: store.get_setting(COMPAT_NOT).ok().flatten().map_or(d.compat_not, |t| CompatSites::from_text(&t)),
             compat_auto: flag(COMPAT_AUTO, d.compat_auto),
+            windows_engine: flag(WINDOWS_ENGINE, d.windows_engine),
+            own_sites: store.get_setting(OWN_SITES).ok().flatten().map_or(d.own_sites, |t| CompatSites::from_text(&t)),
             backdrop: Backdrop::ALL.into_iter().find(|b| backdrop.as_deref() == Some(b.name())).unwrap_or(d.backdrop),
             dim: number(DIM, 0).min(90) as u8,
             accent: store.get_setting(ACCENT).ok().flatten().filter(|a| theme::ACCENTS.iter().any(|(n, _)| n == a)),
@@ -373,7 +384,7 @@ impl Settings {
             TabLayout::Left => "left",
         };
         let (sleep, memory, dim) = (self.sleep_minutes.to_string(), self.memory_mb.to_string(), self.dim.to_string());
-        let (compat, compat_not) = (self.compat.to_text(), self.compat_not.to_text());
+        let (compat, compat_not, own_sites) = (self.compat.to_text(), self.compat_not.to_text(), self.own_sites.to_text());
         let flag = |on| if on { "1" } else { "0" };
         let all = [
             (LANGUAGE, self.language.code),
@@ -387,6 +398,7 @@ impl Settings {
             (COMPAT, &compat),
             (COMPAT_NOT, &compat_not),
             (COMPAT_AUTO, flag(self.compat_auto)),
+            (OWN_SITES, &own_sites),
             (BACKDROP, self.backdrop.name()),
             (DIM, &dim),
             (ACCENT, self.accent.as_deref().unwrap_or("")),
@@ -405,14 +417,33 @@ impl Settings {
         }
     }
 
-    /// All sites the second engine shows: the user's list and the well-known ones.
+    /// All sites the second engine shows: the user's list and the well-known ones, or
+    /// everything but a few.
     pub fn second_sites(&self) -> CompatSites {
+        if self.windows_engine {
+            return CompatSites::all_but(&self.own_sites);
+        }
         self.compat.with_known(&self.compat_not)
+    }
+
+    /// Gives the site of `url` to the second engine, or takes it back.
+    pub fn choose_engine(&mut self, url: &str, second: bool) {
+        let (here, there) = match (self.windows_engine, second) {
+            (true, true) => return self.own_sites.remove(url),
+            (true, false) => {
+                self.own_sites.add(url);
+                return;
+            }
+            (false, true) => (&mut self.compat, &mut self.compat_not),
+            (false, false) => (&mut self.compat_not, &mut self.compat),
+        };
+        here.add(url);
+        there.remove(url);
     }
 
     /// Whether a video that does not play may move this page's site to the second engine.
     pub fn finds(&self, url: &str) -> bool {
-        self.compat_auto && !self.second_sites().has(url) && !self.compat_not.has(url)
+        !self.windows_engine && self.compat_auto && !self.second_sites().has(url) && !self.compat_not.has(url)
     }
 
     pub fn sleep_policy(&self) -> SleepPolicy {
@@ -431,6 +462,20 @@ impl Settings {
 
 fn saved_language(store: &Store) -> Option<&'static Language> {
     lang::find(&store.get_setting(LANGUAGE).ok()??)
+}
+
+pub fn choose_windows_engine(store: &Store, on: bool) {
+    if let Err(e) = store.set_setting(WINDOWS_ENGINE, if on { "1" } else { "0" }) {
+        eprintln!("settings: {e}");
+    }
+}
+
+/// Whether the WebView2 of Windows shows everything. Asked before either engine starts,
+/// because only one of them loads the extensions.
+pub fn windows_engine(profile: &Path) -> bool {
+    let db = profile.join("aero.db");
+    let saved = db.exists().then(|| Store::open(&db).ok()).flatten().and_then(|s| s.get_setting(WINDOWS_ENGINE).ok()?);
+    saved.map_or(Settings::default().windows_engine, |v| v == "1")
 }
 
 /// The one the user chose, or else that of Windows. Chromium wants to know it before
@@ -460,7 +505,7 @@ mod tests {
 
     #[test]
     fn a_site_is_found_once_and_never_against_the_users_wish() {
-        let mut s = Settings::default();
+        let mut s = Settings { windows_engine: false, ..Settings::default() };
         assert!(s.finds("https://video.example.com/1") && !s.finds("https://kick.com/someone"));
         assert!(!s.finds("https://www.netflix.com/") && !s.finds("https://www.youtube.com/watch?v=1"));
         s.compat_not.add("kick.com");
@@ -469,6 +514,19 @@ mod tests {
         assert!(!s.finds("https://video.example.com/1"));
         s.compat_auto = false;
         assert!(!s.finds("https://other.example/"));
+    }
+
+    #[test]
+    fn a_site_can_go_to_either_engine() {
+        let url = "https://www.example.com/a";
+        for windows_engine in [true, false] {
+            let mut s = Settings { windows_engine, ..Settings::default() };
+            for second in [false, true, false] {
+                s.choose_engine(url, second);
+                assert_eq!(s.second_sites().has(url), second);
+                assert!(!s.finds(url));
+            }
+        }
     }
 
     #[test]
@@ -488,6 +546,8 @@ mod tests {
             compat: CompatSites::from_text(""),
             compat_not: CompatSites::from_text("example.com"),
             compat_auto: false,
+            windows_engine: false,
+            own_sites: CompatSites::from_text("example.org"),
             backdrop: Backdrop::Own,
             dim: 40,
             accent: Some("Nane".into()),
@@ -500,6 +560,8 @@ mod tests {
             auto_update: false,
         };
         s.save(&store);
+        assert!(Settings::load(&store, nowhere).windows_engine);
+        choose_windows_engine(&store, false);
         assert_eq!(Settings::load(&store, nowhere), s);
         store.set_setting(TAB_LAYOUT, "sideways").unwrap();
         assert_eq!(Settings::load(&store, nowhere).tab_layout, TabLayout::Top);

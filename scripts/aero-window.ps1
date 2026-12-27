@@ -18,7 +18,7 @@ public class AeroWindow {
       if (ok(t.ToString(), c.ToString())) { found = h; return false; } return true; }, IntPtr.Zero);
     return found;
   }
-  public static IntPtr Find(int id) { return Search(id, (t, c) => t == "Aero"); }
+  public static IntPtr Find(int id) { return Search(id, (t, c) => t == "Aero" || t.StartsWith("Aero (")); }
   public static bool Close(int id) { var h = Find(id); return h != IntPtr.Zero && PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
   public static IntPtr EventTarget(int id) { return Search(id, (t, c) => c.StartsWith("Winit Thread")); }
   public static bool CloseEventTarget(int id) { var h = EventTarget(id); return h != IntPtr.Zero && PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }

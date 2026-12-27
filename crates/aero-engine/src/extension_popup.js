@@ -9,7 +9,8 @@
   if (tabs) {
     const query = tabs.query.bind(tabs);
     const front = async (want) => {
-      const { active, currentWindow, lastFocusedWindow, windowId, ...rest } = want;
+      // WebView2 calls none of its windows "normal".
+      const { active, currentWindow, lastFocusedWindow, windowId, windowType, ...rest } = want;
       const all = (await query({ ...rest, active: true })).filter((t) => !(t.url || '').startsWith(location.origin));
       all.sort((a, b) => (b.url === PAGE) - (a.url === PAGE) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
       return all.slice(0, 1);

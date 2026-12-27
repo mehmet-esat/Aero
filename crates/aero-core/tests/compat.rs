@@ -48,6 +48,17 @@ fn links_change_the_engine_both_ways() {
 }
 
 #[test]
+fn the_second_engine_can_have_all_but_a_few() {
+    let l = CompatSites::all_but(&list("example.com"));
+    assert!(l.is_all() && !CompatSites::default().is_all());
+    assert!(l.has("https://www.youtube.com/") && l.has("file:///C:/a.html") && l.has("chrome-extension://abc/options.html"));
+    assert!(!l.has("https://www.example.com/x") && !l.has("chrome://settings/clearBrowserData"));
+    assert!(changes_engine(&l, true, "https://www.youtube.com/", "https://example.com/", false));
+    assert!(changes_engine(&l, false, "chrome://password-manager/passwords", "https://www.youtube.com/", false));
+    assert!(!changes_engine(&l, true, "https://a.example/", "https://b.example/", false));
+}
+
+#[test]
 fn signing_in_stays_where_it_began() {
     let l = CompatSites::default();
     let google = "https://accounts.google.com/o/oauth2/v2/auth?client_id=1";

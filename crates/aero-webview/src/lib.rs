@@ -1,15 +1,21 @@
-//! The second engine: the WebView2 that comes with Windows. It shows the few sites
-//! that need H.264, AAC or copy protection, which Aero's own Chromium lacks.
+//! The second engine: the WebView2 that comes with Windows. It has H.264, AAC and copy
+//! protection, which Aero's own Chromium lacks. It shows everything, or, if the user
+//! chose the other one, the sites that need those.
 //!
 //! Threading: WebView2 wants a thread with a message loop. It gets its own, started
 //! with the first page; every command is posted there, every callback becomes an
 //! [`EngineEvent`]. With the last page all its processes end.
 
+mod cdp;
 mod download;
+mod extensions;
 mod keys;
+mod menu;
 mod permission;
+mod rules;
 mod thread;
 mod view;
+mod world;
 
 use aero_core::compat::CompatSites;
 use aero_core::engine::{Engine, EngineEvent, PermissionAnswer, ViewShape, WantedExtension};
@@ -35,6 +41,8 @@ pub struct Options {
     pub private: bool,
     /// Like `en-US`.
     pub language: String,
+    /// What works from the first page on. `None`: the other engine has the extensions.
+    pub extensions: Option<Vec<WantedExtension>>,
     /// For tests: pages never take the keyboard.
     pub never_focus: &'static AtomicBool,
 }
@@ -45,6 +53,8 @@ pub(crate) struct Shared {
     filter: RwLock<Option<Arc<dyn RequestFilter>>>,
     pub sites: RwLock<CompatSites>,
     pub downloads: Mutex<PathBuf>,
+    /// See [`Options::extensions`]; as the shell wants them now.
+    pub extensions: Mutex<Option<Vec<WantedExtension>>>,
     /// Views asked for and not gone yet.
     pub live: AtomicUsize,
     /// WebView2's main process, 0 if there is none.
@@ -53,6 +63,21 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// A file that says that the data of the sites is to go.
+    pub fn wipe_mark(&self) -> PathBuf {
+        self.options.folder.join("aero-wipe")
+    }
+
+    /// The same for the saved passwords.
+    pub fn passwords_mark(&self) -> PathBuf {
+        self.options.folder.join("aero-wipe-passwords")
+    }
+
+    /// WebView2 is the engine of all pages, not only of a few sites.
+    pub fn is_main(&self) -> bool {
+        self.extensions.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
     pub fn send(&self, ev: EngineEvent) {
         let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(ev);
     }
@@ -83,9 +108,10 @@ pub fn version() -> Option<String> {
 
 impl WebViewEngine {
     /// Costs nothing until the first page.
-    pub fn new(options: Options, tx: Sender<EngineEvent>) -> Self {
+    pub fn new(mut options: Options, tx: Sender<EngineEvent>) -> Self {
         Self {
             shared: Arc::new(Shared {
+                extensions: Mutex::new(options.extensions.take()),
                 options,
                 tx: Mutex::new(tx),
                 filter: RwLock::default(),
@@ -112,8 +138,28 @@ impl WebViewEngine {
         self.post(move |s| tabs.iter().for_each(|t| view::close(s, *t, false)));
     }
 
+    /// Only WebView2 can sort out what it has stored: now, or before its next page, even
+    /// if that is after a restart.
+    fn wipe_marked(&self, mark: &std::path::Path) {
+        let marked = std::fs::create_dir_all(&self.shared.options.folder).and_then(|()| std::fs::write(mark, ""));
+        if let Err(e) = marked {
+            eprintln!("webview: its data could not be deleted: {e}");
+        }
+        thread::start(&self.shared);
+        self.post(view::wipe_due);
+    }
+
+    /// Deletes every saved password.
+    pub fn wipe_passwords(&self) {
+        self.wipe_marked(&self.shared.passwords_mark());
+    }
+
     /// Deletes all it has stored, from every site: cookies, history, cache.
     pub fn wipe(&self) {
+        if self.shared.is_main() {
+            // Passwords and extensions lie there, too.
+            return self.wipe_marked(&self.shared.wipe_mark());
+        }
         if self.process().is_some() {
             return self.post(|_| view::wipe());
         }
@@ -155,10 +201,20 @@ impl Engine for WebViewEngine {
         self.shared.live.fetch_add(1, Ordering::SeqCst);
         thread::start(&self.shared);
         let url = url.to_string();
-        self.post(move |s| view::create(s, tab, parent_hwnd, rect, url));
+        self.post(move |s| view::create(s, tab, parent_hwnd, rect, url, None));
     }
 
-    fn open_extension_popup(&self, _tab: TabId, _parent: isize, _rect: PhysRect, _url: &str, _page: &str) {}
+    fn open_extension_popup(&self, tab: TabId, parent_hwnd: isize, rect: PhysRect, url: &str, page: &str) {
+        self.shared.live.fetch_add(1, Ordering::SeqCst);
+        thread::start(&self.shared);
+        // What Rust escapes in a string, it writes the way JavaScript does.
+        let script = include_str!("../../aero-engine/src/extension_popup.js").replace("PAGE", &format!("{page:?}"));
+        // There the popup tells its size on the console.
+        let script = script.replace("console.debug.bind(console)", "m => window.chrome.webview.postMessage(m)");
+        let background = include_str!("background.js").replace("PAGE", &format!("{page:?}"));
+        let url = url.to_string();
+        self.post(move |s| view::create(s, tab, parent_hwnd, rect, url, Some(view::Popup { script, background })));
+    }
 
     fn move_tab(&self, tab: TabId, parent_hwnd: isize) {
         self.with(tab, move |v| v.set_parent(parent_hwnd));
@@ -217,12 +273,25 @@ impl Engine for WebViewEngine {
         self.with(tab, move |v| v.set_zoom(level));
     }
 
-    // These run inside the page's process in the other engine. The shell offers them only
-    // for pages that report a language or a text, and none do here.
-    fn translate(&self, _tab: TabId, _by: Arc<dyn Translator>) {}
-    fn undo_translation(&self, _tab: TabId) {}
-    fn set_reader(&self, _tab: TabId, _look: Option<&str>) {}
-    fn set_extensions(&self, _want: Vec<WantedExtension>) {}
+    fn translate(&self, tab: TabId, by: Arc<dyn Translator>) {
+        self.with(tab, move |v| world::translate(v, by));
+    }
+
+    fn undo_translation(&self, tab: TabId) {
+        self.with(tab, world::undo_translation);
+    }
+
+    fn set_reader(&self, tab: TabId, look: Option<&str>) {
+        let look = look.map(str::to_string);
+        self.with(tab, move |v| world::set_reader(v, look));
+    }
+
+    fn set_extensions(&self, want: Vec<WantedExtension>) {
+        *self.shared.extensions.lock().unwrap_or_else(|e| e.into_inner()) = Some(want.clone());
+        // Also where there was no page yet, so that the shell hears of it.
+        thread::start(&self.shared);
+        self.post(move |s| extensions::change(s, want));
+    }
 
     fn exit_fullscreen(&self, tab: TabId) {
         self.with(tab, |v| v.exit_fullscreen());

@@ -166,6 +166,7 @@ fn import(s: &Aero) -> El<'_> {
     let said = match &s.imported {
         Some(Ok(how)) => text(how).size(13).color(theme::accent()),
         Some(Err(why)) => text(why).size(13).color(theme::DENIED_TEXT),
+        None if crate::settings_page::web_main(s) => text(tr("Passwords are not imported.")).size(12).color(theme::PLACEHOLDER),
         None => text(tr("Passwords are not imported; the password page in the settings can read them from a file.")).size(12).color(theme::PLACEHOLDER),
     };
     column(rows).spacing(10).push(Space::new().height(4)).push(said).into()

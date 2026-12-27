@@ -34,6 +34,12 @@ pub fn crashed() -> bool {
     LAST.get().is_some()
 }
 
+/// Aero and the engines it can use, with their versions.
+pub fn engines() -> String {
+    let web = aero_webview::version().and_then(|v| Some(format!(" · WebView2 {}", v.split('.').next()?)));
+    format!("Aero {} · Chromium {}{}", env!("CARGO_PKG_VERSION"), aero_engine::CHROMIUM, web.unwrap_or_default())
+}
+
 /// The end of the path is enough to find the line, and holds no name of an account.
 fn place(file: &str, line: u32) -> String {
     let parts: Vec<&str> = file.split(['/', '\\']).collect();
@@ -50,7 +56,7 @@ fn versions() -> String {
         RtlGetVersion(&mut v);
         format!("{}.{}.{}", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber)
     };
-    format!("Aero {} · Chromium {} · Windows {windows}", env!("CARGO_PKG_VERSION"), aero_engine::CHROMIUM)
+    format!("{} · Windows {windows}", engines())
 }
 
 /// The form for telling us, filled in as far as we can.

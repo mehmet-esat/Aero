@@ -490,7 +490,8 @@ fn nav_bar(s: &Aero) -> El<'_> {
         let color = if open { theme::accent() } else { theme::NAV_TEXT };
         icon_btn_color(icons::reader(), Message::Shortcut(Shortcut::Reader), color)
     });
-    let second = s.active_id().is_some_and(|id| s.engine.is_second(id));
+    // Only where it is not the usual one.
+    let second = s.active_id().is_some_and(|id| s.engine.has_second() && site_of(&s.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default()).is_some() && s.engine.is_second(id) != s.settings.windows_engine);
     let compat = second.then(|| icon_btn(icons::compat(), Some(Message::TogglePanel(Panel::Site))));
     let buttons = translate.is_some() as u32 + reader.is_some() as u32 + compat.is_some() as u32;
     let right = 51.0 + if zoom.is_some() { 54.0 } else { 0.0 } + buttons as f32 * 42.0;
@@ -570,7 +571,7 @@ fn nav_bar(s: &Aero) -> El<'_> {
 fn engine_option<'a>(s: &Aero, id: TabId, url: &str) -> Option<El<'a>> {
     site_of(url).filter(|_| s.engine.has_second())?;
     let on = s.settings.second_sites().has(url);
-    let label = if on { tr("Open with Aero’s own engine") } else { tr("Open with the compatible engine") };
+    let label = if on { tr("Open with Aero’s own engine") } else { tr("Open with WebView2") };
     Some(option(label.into(), Message::SetCompat(url.to_string(), !on, Some(id))))
 }
 
@@ -722,9 +723,9 @@ fn cannot_play_bar(s: &Aero) -> Option<El<'_>> {
     let url = format!("https://{}/", c.site);
     let url = s.tabs.get(c.tab).map_or(url, |t| t.url.clone());
     let (what, label) = if c.moved {
-        (tr_with("{0} now opens with the compatible engine, because its video did not play. You may have to sign in again.", &[&c.site]), tr("Undo"))
+        (tr_with("{0} now opens with WebView2, because its video did not play. You may have to sign in again.", &[&c.site]), tr("Undo"))
     } else {
-        (tr("Aero’s own engine cannot play a video on this page. You may have to sign in again.").into(), tr("Open with the compatible engine"))
+        (tr("Aero’s own engine cannot play a video on this page. You may have to sign in again.").into(), tr("Open with WebView2"))
     };
     let line = row![
         icon(icons::compat(), theme::ICON, theme::accent()),
@@ -1191,11 +1192,21 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(row![face, name].spacing(12).align_y(Alignment::Center).into());
             items.push(Space::new().height(10).into());
             if !s.private {
-                items.push(option(tr("Passwords").into(), Message::OpenOwn(settings_page::PASSWORDS_URL.into())));
+                // For WebView2 the settings do it.
+                let open = match settings_page::web_main(s) {
+                    true => Message::OpenSettings,
+                    false => Message::OpenOwn(settings_page::PASSWORDS_URL.into()),
+                };
+                items.push(option(tr("Passwords").into(), open));
             }
             items.push(option(tr("Bookmarks").into(), Message::TogglePanel(Panel::Bookmarks)));
             items.push(option(with_keys(tr("History"), "Ctrl+H"), Message::TogglePanel(Panel::History)));
-            items.push(option(tr("Clear browsing data").into(), Message::OpenOwn(settings_page::CLEAR_URL.into())));
+            let clear = if settings_page::web_main(s) && !s.private {
+                Message::OpenSettings
+            } else {
+                Message::OpenOwn(settings_page::CLEAR_URL.into())
+            };
+            items.push(option(tr("Clear browsing data").into(), clear));
             if !s.private {
                 items.push(option(with_keys(tr("Private window"), "Ctrl+Shift+N"), Message::Shortcut(Shortcut::NewPrivate)));
             }
@@ -1394,10 +1405,12 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             let page = s.tabs.active().and_then(|t| engine_option(s, t.id, &t.url));
             if let Some(o) = page {
                 items.push(Space::new().height(10).into());
-                items.push(note(if s.active_id().is_some_and(|id| s.engine.is_second(id)) {
-                    tr("The compatible engine shows this page, without extensions, translation and the reading view.")
-                } else {
-                    tr("If a video here does not play, try the compatible engine. You may have to sign in again.")
+                let second = s.active_id().is_some_and(|id| s.engine.is_second(id));
+                items.push(note(match (second, s.settings.windows_engine) {
+                    (true, false) => tr("WebView2 shows this page, without extensions."),
+                    (false, true) => tr("Aero’s own engine shows this page, without extensions."),
+                    (true, true) => tr("If this page does not work as it should, try Aero’s own engine. You may have to sign in again."),
+                    (false, false) => tr("If a video here does not play, try WebView2. You may have to sign in again."),
                 }));
                 items.push(o);
             }

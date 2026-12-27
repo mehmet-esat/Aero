@@ -1,7 +1,7 @@
 //! One page: its window, its WebView2, and what that reports.
 
 use crate::thread::PAGE_CLASS;
-use crate::{Shared, download, keys, permission};
+use crate::{Shared, cdp, download, extensions, keys, menu, permission, rules, world};
 use aero_core::compat::changes_engine;
 use aero_core::engine::{Busy, EngineEvent, PopupKind, ViewShape};
 use aero_core::filter::ResourceKind;
@@ -9,9 +9,12 @@ use aero_core::geometry::PhysRect;
 use aero_core::ids::TabId;
 use aero_core::popup::{Disposition, PopupRequest, classify_popup};
 use aero_core::shortcuts::Shortcut;
+use aero_core::translate::Translator;
 use aero_core::zoom::{Wheel, Zoom};
+use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -30,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
 pub struct View {
-    tab: TabId,
+    pub tab: TabId,
     host: HWND,
     /// `None` until WebView2 has made it. What is asked for before is kept below.
     page: RefCell<Option<(ICoreWebView2Controller, ICoreWebView2)>>,
@@ -44,7 +47,15 @@ pub struct View {
     /// A page was shown; before that there is only an empty window.
     committed: Cell<bool>,
     /// Where the page is going or is, redirects included.
-    from: RefCell<String>,
+    pub from: RefCell<String>,
+    /// Counts the documents, for answers that come after the next one.
+    pub document: Cell<u32>,
+    /// Where our scripts run in this document, see `world.rs`.
+    pub world: Cell<Option<i64>>,
+    pub translator: RefCell<Option<Arc<dyn Translator>>>,
+    pub rules: rules::AllGiven,
+    /// The popup of an extension, with the script that makes it feel at home.
+    popup: Option<Popup>,
     blocked: Cell<u32>,
     reported: Cell<Option<Instant>>,
     wheel: RefCell<Wheel>,
@@ -78,7 +89,7 @@ pub fn text(get: impl FnOnce(*mut PWSTR) -> Result<()>) -> String {
     }
 }
 
-fn flag(get: impl FnOnce(*mut BOOL) -> Result<()>) -> bool {
+pub fn flag(get: impl FnOnce(*mut BOOL) -> Result<()>) -> bool {
     let mut b = BOOL(0);
     get(&mut b).is_ok() && b.as_bool()
 }
@@ -87,11 +98,26 @@ pub fn get(tab: TabId) -> Option<Rc<View>> {
     VIEWS.with_borrow(|v| v.get(&tab).cloned())
 }
 
+pub fn any_page() -> Option<ICoreWebView2> {
+    all().iter().find_map(|v| v.page())
+}
+
+pub fn env() -> Option<ICoreWebView2Environment> {
+    ENV.with_borrow(|e| if let Env::Ready(env) = e { Some(env.clone()) } else { None })
+}
+
 fn all() -> Vec<Rc<View>> {
     VIEWS.with_borrow(|v| v.values().cloned().collect())
 }
 
-pub fn create(shared: &Arc<Shared>, tab: TabId, parent: isize, rect: PhysRect, url: String) {
+#[derive(Clone)]
+pub struct Popup {
+    pub script: String,
+    /// The same for the extension's background script, see `background.js`.
+    pub background: String,
+}
+
+pub fn create(shared: &Arc<Shared>, tab: TabId, parent: isize, rect: PhysRect, url: String, popup: Option<Popup>) {
     // SAFETY: the class is registered on this thread; a stale parent only makes it fail.
     let host = unsafe {
         CreateWindowExW(
@@ -117,6 +143,11 @@ pub fn create(shared: &Arc<Shared>, tab: TabId, parent: isize, rect: PhysRect, u
         loading: Cell::new(false),
         committed: Cell::new(false),
         from: RefCell::default(),
+        document: Cell::new(0),
+        world: Cell::new(None),
+        translator: RefCell::default(),
+        rules: RefCell::default(),
+        popup,
         blocked: Cell::new(0),
         reported: Cell::new(None),
         wheel: RefCell::default(),
@@ -126,7 +157,12 @@ pub fn create(shared: &Arc<Shared>, tab: TabId, parent: isize, rect: PhysRect, u
         downloads: Cell::new(0),
         retired: Cell::new(false),
     };
+    // Nobody shows a popup separately.
+    let popup = view.popup.is_some();
     VIEWS.with_borrow_mut(|v| v.insert(tab, Rc::new(view)));
+    if let Some(v) = get(tab).filter(|_| popup) {
+        v.set_visible(true);
+    }
     fill(shared, tab);
 }
 
@@ -163,8 +199,12 @@ fn make_env(shared: &Arc<Shared>) -> Result<()> {
     // Marks that it was asked for; the real number follows with the first page.
     shared.process.store(u32::MAX, Ordering::SeqCst);
     let options = CoreWebView2EnvironmentOptions::default();
+    let extensions = shared.extensions.lock().unwrap_or_else(|e| e.into_inner()).is_some();
     // SAFETY: not shared with anyone yet.
-    unsafe { options.set_language(shared.options.language.clone()) };
+    unsafe {
+        options.set_language(shared.options.language.clone());
+        options.set_are_browser_extensions_enabled(extensions);
+    }
     let options: ICoreWebView2EnvironmentOptions = options.into();
     let folder = HSTRING::from(shared.options.folder.as_os_str());
     let s = shared.clone();
@@ -198,6 +238,7 @@ fn make_env(shared: &Arc<Shared>) -> Result<()> {
 fn forget_env(shared: &Shared) {
     if VIEWS.with_borrow(|v| v.is_empty()) && ENV.with_borrow(|e| matches!(e, Env::Ready(_))) {
         ENV.set(Env::None);
+        extensions::forget();
         shared.process.store(0, Ordering::SeqCst);
     }
 }
@@ -242,6 +283,8 @@ fn dress(shared: &Arc<Shared>, v: &Rc<View>, controller: ICoreWebView2Controller
         settings.SetIsStatusBarEnabled(false)?;
         // Aero zooms itself, see `WHEEL`.
         settings.SetIsZoomControlEnabled(false)?;
+        // It asks before it keeps one. Off by default.
+        settings.cast::<ICoreWebView2Settings4>()?.SetIsPasswordAutosaveEnabled(shared.is_main() && !shared.options.private)?;
         listen(shared, v.tab, &controller, &page)?;
         controller.SetZoomFactor(v.zoom.get())?;
         page.cast::<ICoreWebView2_8>()?.SetIsMuted(v.muted.get())?;
@@ -251,8 +294,24 @@ fn dress(shared: &Arc<Shared>, v: &Rc<View>, controller: ICoreWebView2Controller
         if v.focus.take() {
             v.focus();
         }
-        let url = v.url.borrow().clone();
-        page.Navigate(&HSTRING::from(url))
+        wipe_due(shared);
+        let (s, tab) = (shared.clone(), v.tab);
+        let of = page.clone();
+        extensions::before(shared, &page, Box::new(move || {
+            let Some(v) = get(tab) else { return };
+            // Not inside the calls: `navigate` writes to the same cell.
+            let url = v.url.borrow().clone();
+            let Some(Popup { script, background }) = v.popup.clone() else { return navigate(&s, tab, url) };
+            // Other scripts of ours do not run in the pages of extensions.
+            cdp::call(&of, "Page.enable", &json!({}), |_| {});
+            // The page may only be asked for once the script is known.
+            let extension = url.split('/').nth(2).unwrap_or_default().to_string();
+            let p = of.clone();
+            cdp::call(&of, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": script }), move |_| {
+                cdp::in_background(&p, &extension, background, move || navigate(&s, tab, url));
+            });
+        }));
+        Ok(())
     }
 }
 
@@ -260,6 +319,13 @@ fn dress(shared: &Arc<Shared>, v: &Rc<View>, controller: ICoreWebView2Controller
 const WHEEL: &str = concat!(
     include_str!("../../aero-engine/src/wheel.js"),
     "(turned => window.chrome?.webview?.postMessage('aero.wheel ' + turned));"
+);
+
+/// Of the other engine as well: the store's button asks Aero for the extension.
+const STORE: &str = concat!(
+    "if(self===top&&location.origin==='https://chromewebstore.google.com')",
+    include_str!("../../aero-engine/src/store.js"),
+    "(()=>window.chrome?.webview?.postMessage('aero.store'));"
 );
 
 /// `add` one handler that finds its view again by the tab.
@@ -302,9 +368,22 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
                 s.send(EngineEvent::ChangesEngine { tab, url });
                 return Ok(());
             }
+            rules::prepare(&s, &v, &url, false, Box::new(|| {}));
             *v.from.borrow_mut() = url;
             v.set_loading(&s, true);
             s.send(EngineEvent::Progress { tab, done: 0.1 });
+        });
+        on!(shared, tab, page, add_FrameNavigationStarting, NavigationStartingEventHandler, |s, v, args| {
+            let (Some(args), Some(filter)) = (args, s.filter()) else { return Ok(()) };
+            let url = text(|p| args.Uri(p));
+            if filter.should_block(&url, &v.source(), ResourceKind::Document) {
+                args.SetCancel(true)?;
+                v.count_blocked(&s);
+            } else if filter.danger(&url).is_some() {
+                args.SetCancel(true)?;
+            } else {
+                rules::prepare(&s, &v, &url, true, Box::new(|| {}));
+            }
         });
         on!(shared, tab, page, add_SourceChanged, SourceChangedEventHandler, |s, v, _args| {
             if !v.retired.get() {
@@ -315,6 +394,8 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
         });
         on!(shared, tab, page, add_ContentLoading, ContentLoadingEventHandler, |s, v, args| {
             v.blocked.set(0);
+            v.document.set(v.document.get() + 1);
+            v.world.set(None);
             v.capturing.set(false);
             v.find.take();
             permission::drop_asks(&s, tab);
@@ -341,6 +422,9 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
             s.send(EngineEvent::Blocked { tab, count: v.blocked.get() });
             if flag(|b| args.IsSuccess(b)) || status >= 400 {
                 s.send(EngineEvent::LoadEnd { tab, http_status: status });
+                if v.popup.is_none() {
+                    world::look(&s, &v);
+                }
             } else if why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED && why != COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED {
                 let url = v.from.borrow().clone();
                 s.send(EngineEvent::LoadError { tab, url, code: why.0, text: reason(why).into() });
@@ -397,6 +481,7 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
                     // Every page of it is dead; `navigate` makes a new one.
                     v.page.take();
                     ENV.set(Env::None);
+                    extensions::forget();
                     s.process.store(0, Ordering::SeqCst);
                     s.send(EngineEvent::Crashed { tab });
                 }
@@ -410,8 +495,22 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
             }
         });
         on!(shared, tab, page, add_WebMessageReceived, WebMessageReceivedEventHandler, |s, v, args| {
-            // Any page can say this; all it gets is another size.
+            // Any page can say these: it gets another size, or learns which selectors are
+            // hidden. The others are only heard from where they belong.
             let said = args.map(|a| text(|p| a.TryGetWebMessageAsString(p))).unwrap_or_default();
+            if let Some(question) = said.strip_prefix("aero.hide ") {
+                rules::asked(&s, &v, question);
+                return Ok(());
+            }
+            if said == "aero.store" && v.source().starts_with("https://chromewebstore.google.com/") {
+                s.send(EngineEvent::StoreButton { tab });
+                return Ok(());
+            }
+            let size = said.strip_prefix("aero-popup ").filter(|_| v.popup.is_some()).and_then(|m| m.split_once('x'));
+            if let Some((Ok(w), Ok(h))) = size.map(|(w, h)| (w.parse(), h.parse())) {
+                s.send(EngineEvent::ExtensionPopupSize { tab, w, h });
+                return Ok(());
+            }
             let Some(turned) = said.strip_prefix("aero.wheel ").and_then(|t| t.parse::<f64>().ok()) else { return Ok(()) };
             let scale = GetDpiForWindow(v.host).max(96) as f64 / 96.0;
             let steps = v.wheel.borrow_mut().turn(turned / (WHEEL_DELTA as f64 * scale));
@@ -421,6 +520,12 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
             }
         });
         page.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(WHEEL), None)?;
+        page.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(STORE), None)?;
+        world::listen(shared, tab, page)?;
+        menu::listen(shared, tab, page)?;
+        if shared.extensions.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            extensions::watch_windows(shared, page)?;
+        }
         for kind in [
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
@@ -445,8 +550,7 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
             if !filter.should_block(&url, &v.source(), kind) {
                 return Ok(());
             }
-            let env = ENV.with_borrow(|e| if let Env::Ready(env) = e { Some(env.clone()) } else { None });
-            if let Some(env) = env {
+            if let Some(env) = env() {
                 args.SetResponse(&env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?)?;
                 v.count_blocked(&s);
             }
@@ -531,7 +635,7 @@ fn reason(why: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
 }
 
 impl View {
-    fn page(&self) -> Option<ICoreWebView2> {
+    pub fn page(&self) -> Option<ICoreWebView2> {
         self.page.borrow().as_ref().map(|(_, p)| p.clone())
     }
 
@@ -539,7 +643,7 @@ impl View {
         self.page.borrow().as_ref().map(|(c, _)| c.clone())
     }
 
-    fn source(&self) -> String {
+    pub fn source(&self) -> String {
         // SAFETY: a valid pointer.
         self.page().map(|p| text(|t| unsafe { p.Source(t) })).unwrap_or_default()
     }
@@ -774,14 +878,21 @@ impl View {
 /// Also brings back a page whose processes have died.
 pub fn navigate(shared: &Arc<Shared>, tab: TabId, url: String) {
     let Some(v) = get(tab) else { return };
-    let to = HSTRING::from(url.as_str());
-    *v.url.borrow_mut() = url;
+    *v.url.borrow_mut() = url.clone();
     match v.page() {
-        // SAFETY: the text outlives the call.
         Some(p) => {
-            if let Err(e) = unsafe { p.Navigate(&to) } {
-                failed(shared, tab, &e);
-            }
+            let (s, to) = (shared.clone(), url.clone());
+            let go = move || {
+                // Sent somewhere else, or closed, in the meantime.
+                if get(tab).is_none_or(|v| *v.url.borrow() != to) {
+                    return;
+                }
+                // SAFETY: the text outlives the call.
+                if let Err(e) = unsafe { p.Navigate(&HSTRING::from(to.as_str())) } {
+                    failed(&s, tab, &e);
+                }
+            };
+            rules::prepare(shared, &v, &url, false, Box::new(go));
         }
         None => fill(shared, tab),
     }
@@ -894,8 +1005,7 @@ pub fn find(shared: &Arc<Shared>, tab: TabId, what: &str, forward: bool, next: b
 }
 
 fn start_find(shared: &Arc<Shared>, v: &View, what: &str) -> Result<()> {
-    let env = ENV.with_borrow(|e| if let Env::Ready(env) = e { Some(env.clone()) } else { None });
-    let (Some(env), Some(page)) = (env, v.page()) else { return Ok(()) };
+    let (Some(env), Some(page)) = (env(), v.page()) else { return Ok(()) };
     let tab = v.tab;
     // SAFETY: valid pointers; the handlers run on this thread.
     unsafe {
@@ -929,7 +1039,6 @@ fn found(shared: &Shared, tab: TabId) {
     shared.send(EngineEvent::FindResult { tab, count, active, done: true });
 }
 
-/// Every so often: tells the pages when Aero's window was moved.
 /// Every page shares one profile: one of them empties it, then all load anew.
 pub fn wipe() {
     // SAFETY: valid pointers; the handler runs on this thread.
@@ -949,6 +1058,37 @@ pub fn wipe() {
     }
 }
 
+/// Deletes what the sites have stored and the passwords, whichever is due.
+pub fn wipe_due(shared: &Arc<Shared>) {
+    let sites = COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE
+        | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE
+        | COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY
+        | COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY;
+    wipe_kinds(shared.wipe_mark(), sites, true);
+    wipe_kinds(shared.passwords_mark(), COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE, false);
+}
+
+fn wipe_kinds(mark: PathBuf, kinds: COREWEBVIEW2_BROWSING_DATA_KINDS, reload: bool) {
+    let Some(page) = any_page().filter(|_| mark.exists()) else { return };
+    let done = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        result?;
+        let _ = std::fs::remove_file(&mark);
+        all().iter().filter(|v| reload && v.committed.get()).for_each(|v| v.reload(true));
+        Ok(())
+    }));
+    // SAFETY: valid pointers; the handler runs on this thread.
+    let asked = unsafe {
+        page.cast::<ICoreWebView2_13>()
+            .and_then(|p| p.Profile())
+            .and_then(|p| p.cast::<ICoreWebView2Profile2>())
+            .and_then(|p| p.ClearBrowsingData(kinds, &done))
+    };
+    if let Err(e) = asked {
+        eprintln!("webview: its data could not be deleted: {e}");
+    }
+}
+
+/// Every so often: tells the pages when Aero's window was moved.
 pub fn followed() {
     all().iter().filter(|v| v.visible.get()).for_each(|v| v.moved());
 }

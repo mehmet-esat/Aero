@@ -133,7 +133,7 @@ mod tests {
     /// Every literal the interface passes to `tr` and `tr_with`.
     fn used() -> BTreeSet<String> {
         let mut dirs: Vec<_> =
-            ["aero-app", "aero-engine"].map(|c| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(c).join("src")).into();
+            ["aero-app/src", "aero-engine/src", "aero-webview/src", "aero-core/src/menu"].map(|c| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(c)).into();
         let mut all = BTreeSet::new();
         while let Some(dir) = dirs.pop() {
             for file in std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()) {

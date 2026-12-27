@@ -13,11 +13,15 @@ $list = @('--profile', $ProfileDir) + $ExtraArgs
 if ($Urls) { $list += '--open-urls'; $list += $Urls }
 $p = Start-Process $Exe -ArgumentList $list -PassThru -RedirectStandardError "$ProfileDir.log"
 function Get-Tree {
-  $procs = @(Get-CimInstance Win32_Process -Filter "Name='aero.exe'" | Where-Object { $_.ProcessId -eq $p.Id -or $_.ParentProcessId -eq $p.Id })
+  $all = @(Get-CimInstance Win32_Process -Filter "Name='aero.exe' or Name='msedgewebview2.exe'")
+  $procs = @($all | Where-Object { $_.ProcessId -eq $p.Id -or $_.ParentProcessId -eq $p.Id })
+  # WebView2's main process is a child of Aero, the others are children of that one.
+  $web = @($procs | Where-Object Name -eq 'msedgewebview2.exe' | ForEach-Object ProcessId)
+  $procs += @($all | Where-Object { $web -contains $_.ParentProcessId })
   $perf = @{}
-  Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object Name -like 'aero*' | ForEach-Object { $perf[[int]$_.IDProcess] = $_.WorkingSetPrivate }
+  Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.Name -like 'aero*' -or $_.Name -like 'msedgewebview2*' } | ForEach-Object { $perf[[int]$_.IDProcess] = $_.WorkingSetPrivate }
   foreach ($x in $procs) {
-    $kind = if ($x.CommandLine -match '--type=([\w-]+)') { $Matches[1] } else { 'browser' }
+    $kind = if ($x.CommandLine -match '--type=([\w-]+)') { $Matches[1] } elseif ($x.Name -eq 'aero.exe') { 'browser' } else { 'webview2' }
     [pscustomobject]@{ Kind = $kind; MB = [math]::Round($perf[[int]$x.ProcessId] / 1MB, 1) }
   }
 }

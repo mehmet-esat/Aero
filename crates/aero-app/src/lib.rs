@@ -71,11 +71,14 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     let private = profile.join("private");
     // Left behind by one that did not end properly.
     remove_private(&private);
+    // Only one engine loads the extensions: the one that shows most pages.
+    let web_main = settings::windows_engine(&profile) && aero_webview::version().is_some();
     let started = if cli.private {
         aero_engine::init(&private, &[], true, &sandbox)
     } else {
         extensions::prepare(&profile);
-        aero_engine::init(&profile, &extensions::folders(&profile), false, &sandbox)
+        let folders = if web_main { Vec::new() } else { extensions::folders(&profile) };
+        aero_engine::init(&profile, &folders, false, &sandbox)
     };
     let (engine, events) = match started {
         Ok(v) => v,
@@ -88,14 +91,19 @@ fn run(sandbox: aero_engine::Sandbox) -> i32 {
     };
     if !cli.private {
         extensions::tidy(&profile);
+        if web_main {
+            // CEF runs without them, so nothing has these files open.
+            extensions::bring_settings(&profile);
+        }
     }
     let web = aero_webview::Options {
         folder: if cli.private { private.join("webview") } else { profile.join("webview") },
         private: cli.private,
         language: aero_core::lang::current().chromium.into(),
+        extensions: (web_main && !cli.private).then(|| extensions::to_load(&profile)),
         never_focus: &aero_engine::NEVER_FOCUS,
     };
-    let (engine, events) = engines::Engines::join(engine, events, web);
+    let (engine, events) = engines::Engines::join(engine, events, web, web_main);
     let result = app::windows::run(engine.clone(), events, profile, cli.private, cli.open_urls, cli.open);
     let installer = app::INSTALL.lock().unwrap().take();
     if let Some(installer) = installer {

@@ -183,6 +183,8 @@ pub struct Find {
 #[derive(Clone)]
 pub struct Common {
     pub settings: Settings,
+    /// The engine the next start is to use, see `Settings::windows_engine`.
+    pub windows_engine: bool,
     /// Sites whose icon was saved in this run.
     pub icons_saved: HashSet<String>,
     /// Sites that were asked for their icon in this run.
@@ -314,6 +316,8 @@ pub struct Aero {
     pub clear_asked: bool,
     /// The same for what the second engine has stored.
     pub wipe_asked: bool,
+    /// The same for the passwords saved there.
+    pub passwords_asked: bool,
     /// Something the user asked for did not work; shown above the page.
     pub notice: Option<String>,
     /// The key being typed for a translation service.
@@ -399,6 +403,7 @@ pub enum Message {
     CompatInput(String),
     CompatAdd,
     SetCompatAuto(bool),
+    SetWindowsEngine(bool),
     CannotPlayClose,
     SaveSession,
     NewWindow,
@@ -454,6 +459,7 @@ pub enum Message {
     ForgetVisit(String),
     ClearHistory,
     WipeCompat,
+    WipePasswords,
     OpenSettings,
     FindInput(String),
     FindSubmit,
@@ -635,6 +641,7 @@ impl Aero {
         let sync = if private { Sync::default() } else { Sync::load(&store) };
         let user = std::env::var("USERNAME").unwrap_or_default();
         let common = Common {
+            windows_engine: settings.windows_engine,
             settings,
             icons_saved: HashSet::new(),
             icons_asked: HashSet::new(),
@@ -745,6 +752,7 @@ impl Aero {
             fullscreen_hint: false,
             clear_asked: false,
             wipe_asked: false,
+            passwords_asked: false,
             notice: None,
             key_input: String::new(),
             compat_input: String::new(),
@@ -1211,6 +1219,7 @@ impl Aero {
         self.permissions.shown(tab.id);
         self.clear_asked = false;
         self.wipe_asked = false;
+        self.passwords_asked = false;
         self.address = tab.url.clone();
         self.editing = false;
         self.drop_panel();
@@ -2174,13 +2183,7 @@ impl Aero {
                 return self.reload(true);
             }
             Message::SetCompat(url, on, tab) => {
-                if on {
-                    self.settings.compat.add(&url);
-                    self.settings.compat_not.remove(&url);
-                } else {
-                    self.settings.compat.remove(&url);
-                    self.settings.compat_not.add(&url);
-                }
+                self.settings.choose_engine(&url, on);
                 self.cannot_play = None;
                 self.settings.save(&self.store);
                 self.engine.set_compat(self.settings.second_sites());
@@ -2195,11 +2198,15 @@ impl Aero {
             Message::CompatInput(t) => self.compat_input = t,
             Message::CompatAdd => {
                 let typed = std::mem::take(&mut self.compat_input);
-                return self.handle(Message::SetCompat(typed, true, None));
+                return self.handle(Message::SetCompat(typed, !self.settings.windows_engine, None));
             }
             Message::SetCompatAuto(on) => {
                 self.settings.compat_auto = on;
                 self.settings.save(&self.store);
+            }
+            Message::SetWindowsEngine(on) => {
+                self.windows_engine = on;
+                crate::settings::choose_windows_engine(&self.store, on);
             }
             Message::CannotPlayClose => {
                 if let Some(c) = self.cannot_play.take() {
@@ -2456,6 +2463,12 @@ impl Aero {
                     self.engine.wipe_second();
                 }
                 self.wipe_asked = !self.wipe_asked;
+            }
+            Message::WipePasswords => {
+                if self.passwords_asked {
+                    self.engine.wipe_passwords();
+                }
+                self.passwords_asked = !self.passwords_asked;
             }
             Message::OpenSettings => return self.open_settings(),
             Message::FindInput(text) => {

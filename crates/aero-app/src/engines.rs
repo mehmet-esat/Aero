@@ -80,6 +80,8 @@ struct Both<C, W> {
     web: W,
     /// Windows has a WebView2.
     has_web: bool,
+    /// It is the one that has the extensions, and with them their popups.
+    web_main: bool,
     state: Mutex<State>,
     tx: Mutex<Sender<EngineEvent>>,
 }
@@ -124,11 +126,11 @@ impl Tab {
 
 impl Engines {
     /// Joins the two and starts to pass on what they report.
-    pub fn join(cef: CefEngine, from_cef: Receiver<EngineEvent>, web: aero_webview::Options) -> (Self, Receiver<EngineEvent>) {
+    pub fn join(cef: CefEngine, from_cef: Receiver<EngineEvent>, web: aero_webview::Options, web_main: bool) -> (Self, Receiver<EngineEvent>) {
         let (web_tx, from_web) = mpsc::channel();
         let (tx, rx) = mpsc::channel();
         let has_web = aero_webview::version().is_some();
-        let both = Self::new(cef, WebViewEngine::new(web, web_tx), has_web, tx);
+        let both = Self::new(cef, WebViewEngine::new(web, web_tx), has_web, web_main && has_web, tx);
         for (from, of_web) in [(from_cef, false), (from_web, true)] {
             let both = both.clone();
             std::thread::spawn(move || {
@@ -185,6 +187,11 @@ impl Engines {
         self.0.web.wipe();
     }
 
+    /// Deletes every password saved in the second engine.
+    pub fn wipe_passwords(&self) {
+        self.0.web.wipe_passwords();
+    }
+
     /// Ends CEF. Call once, when nothing is left.
     pub fn shutdown(self) {
         self.0.cef.clone().shutdown();
@@ -192,8 +199,8 @@ impl Engines {
 }
 
 impl<C: Engine + 'static, W: Engine + 'static> Engines<C, W> {
-    fn new(cef: C, web: W, has_web: bool, tx: Sender<EngineEvent>) -> Self {
-        Self(Arc::new(Both { cef, web, has_web, state: Mutex::default(), tx: Mutex::new(tx) }))
+    fn new(cef: C, web: W, has_web: bool, web_main: bool, tx: Sender<EngineEvent>) -> Self {
+        Self(Arc::new(Both { cef, web, has_web, web_main, state: Mutex::default(), tx: Mutex::new(tx) }))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -208,6 +215,11 @@ impl<C: Engine + 'static, W: Engine + 'static> Engines<C, W> {
         if second { &self.0.web } else { &self.0.cef }
     }
 
+    /// The one popups of extensions are in.
+    fn main(&self) -> &dyn Engine {
+        self.engine(self.0.web_main)
+    }
+
     /// There is a second engine to choose.
     pub fn has_second(&self) -> bool {
         self.0.has_web
@@ -219,12 +231,12 @@ impl<C: Engine + 'static, W: Engine + 'static> Engines<C, W> {
     }
 
     /// The engine that has the tab, and the tab's number there. Popups of extensions
-    /// are not in the list and belong to CEF.
+    /// are not in the list and belong to the main one.
     fn on(&self, tab: TabId, f: impl FnOnce(&dyn Engine, TabId)) {
         let state = self.state();
         match state.tabs.get(&tab) {
             Some(t) => f(self.engine(t.second), t.view),
-            None => f(&self.0.cef, tab),
+            None => f(self.main(), tab),
         }
     }
 
@@ -483,14 +495,14 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
     }
 
     fn open_extension_popup(&self, tab: TabId, parent_hwnd: isize, rect: PhysRect, url: &str, page: &str) {
-        // It asks for the page by its address, which only CEF's pages have.
-        self.0.cef.open_extension_popup(tab, parent_hwnd, rect, url, page);
+        // It asks for the page by its address, which only pages of the same engine have.
+        self.main().open_extension_popup(tab, parent_hwnd, rect, url, page);
     }
 
     fn move_tab(&self, tab: TabId, parent_hwnd: isize) {
         let mut state = self.state();
         self.uncover(&mut state, tab);
-        let Some(t) = state.tabs.get_mut(&tab) else { return self.0.cef.move_tab(tab, parent_hwnd) };
+        let Some(t) = state.tabs.get_mut(&tab) else { return self.main().move_tab(tab, parent_hwnd) };
         t.parent = parent_hwnd;
         let (view, second) = (t.view, t.second);
         let behind: Vec<TabId> = t.behind.iter().filter_map(|b| b.view).collect();
@@ -505,9 +517,12 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
         let wanted = self.0.has_web && state.sites.has(url);
         self.uncover(&mut state, tab);
         match state.tabs.get(&tab) {
-            None => self.0.cef.navigate(tab, url),
+            None => self.main().navigate(tab, url),
             // Aero's own and Chromium's pages, and scripts, are for the engine that is there.
-            Some(t) if t.second == wanted || !url.starts_with("http") && !t.second => self.engine(t.second).navigate(t.view, url),
+            // Where the second engine has everything, that is only true of scripts.
+            Some(t) if t.second == wanted
+                || url.starts_with("javascript:")
+                || !url.starts_with("http") && !t.second && !state.sites.is_all() => self.engine(t.second).navigate(t.view, url),
             Some(_) => self.change(&mut state, tab, url),
         }
     }
@@ -516,7 +531,7 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
         let mut state = self.state();
         self.uncover(&mut state, tab);
         match state.tabs.get(&tab) {
-            None => self.0.cef.go_back(tab),
+            None => self.main().go_back(tab),
             Some(t) if t.can_back || t.behind.is_empty() => self.engine(t.second).go_back(t.view),
             Some(_) => self.change_back(&mut state, tab),
         }
@@ -536,7 +551,7 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
 
     fn set_bounds(&self, tab: TabId, rect: PhysRect) {
         let mut state = self.state();
-        let Some(t) = state.tabs.get_mut(&tab) else { return self.0.cef.set_bounds(tab, rect) };
+        let Some(t) = state.tabs.get_mut(&tab) else { return self.main().set_bounds(tab, rect) };
         t.rect = rect;
         self.engine(t.second).set_bounds(t.view, t.place());
         if let Some(c) = &t.cover {
@@ -597,7 +612,7 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
     }
 
     fn set_extensions(&self, want: Vec<WantedExtension>) {
-        self.0.cef.set_extensions(want);
+        self.main().set_extensions(want);
     }
 
     fn exit_fullscreen(&self, tab: TabId) {
@@ -644,7 +659,7 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
     fn focus(&self, tab: TabId) {
         // Outside the lock: it can wait for a page's thread.
         let to = self.state().tabs.get(&tab).map(|t| (t.second, t.view));
-        let (second, view) = to.unwrap_or((false, tab));
+        let (second, view) = to.unwrap_or((self.0.web_main, tab));
         self.engine(second).focus(view);
     }
 
@@ -739,9 +754,13 @@ mod tests {
     }
 
     fn start(has_web: bool, url: &str) -> Test {
+        start_with(has_web, false, url)
+    }
+
+    fn start_with(has_web: bool, web_main: bool, url: &str) -> Test {
         let (tx, rx) = mpsc::channel();
         let (cef, web) = (Fake::default(), Fake::default());
-        let both = Engines::new(cef.clone(), web.clone(), has_web, tx);
+        let both = Engines::new(cef.clone(), web.clone(), has_web, web_main, tx);
         both.set_compat(CompatSites::default());
         both.create_tab(T, 0, PhysRect::default(), url);
         both.set_visible(T, true);
@@ -933,6 +952,34 @@ mod tests {
         assert_eq!(t.cef.told(), [format!("close {}", popup.0)]);
         t.says(EngineEvent::Closed { tab: popup });
         assert_eq!(t.heard(), [EngineEvent::Closed { tab: popup }]);
+    }
+
+    #[test]
+    fn popups_are_where_the_extensions_are() {
+        let t = start_with(true, true, SEARCH);
+        t.quiet();
+        t.both.set_bounds(TabId(1 << 63), PhysRect::default());
+        t.both.close_tab(TabId(1 << 63));
+        assert_eq!((t.cef.told(), t.web.told().len()), (vec![], 2));
+    }
+
+    #[test]
+    fn everything_can_belong_to_the_second_engine() {
+        const OWN: &str = "chrome://settings/clearBrowserData";
+        let t = start(true, OWN);
+        t.shows(1, OWN);
+        t.both.set_compat(CompatSites::all_but(&CompatSites::from_text("example.com")));
+        t.quiet();
+        t.both.navigate(T, SEARCH);
+        assert_eq!(t.web.told(), [format!("create 2 {SEARCH}"), "visible 2 true".into()]);
+        t.shows(2, SEARCH);
+        t.quiet();
+        for url in ["javascript:x()", "file:///C:/a.html", "chrome-extension://abc/a.html"] {
+            t.both.navigate(T, url);
+            assert_eq!((t.cef.told(), t.web.told()), (vec![], vec![format!("navigate 2 {url}")]));
+        }
+        t.both.navigate(T, "https://example.com/");
+        assert_eq!(t.web.told(), ["close 2"]);
     }
 
     #[test]

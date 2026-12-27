@@ -97,22 +97,42 @@ pub fn view(s: &Aero) -> El<'_> {
             item(tr("Memory limit"), tr("Above it, the tab you have not looked at for the longest time sleeps earlier."), chips(memory)),
         ].spacing(18)),
         section(tr("Blocking"), column![blocking, guard].spacing(12)),
-        s.engine.has_second().then(|| section(tr("Compatible engine"), compat(s))),
+        s.engine.has_second().then(|| section(tr("Engine"), compat(s))),
         // A private window runs without them, and without the profile's passwords.
         (!s.private).then(|| section(tr("Extensions"), extensions(s))),
         section(tr("Site permissions"), asked),
         (!s.private).then(|| section(tr("Sync"), syncing(s))),
         (!s.private).then(|| section(tr("Privacy"), column![
-            item(
-                tr("Saved passwords"),
-                tr("See, change or delete the passwords you saved on sites."),
-                chips([(tr("Open the passwords"), false, Message::Open(PASSWORDS_URL.into()))]),
-            ),
-            item(
-                tr("Cookies and site data"),
-                tr("On the page that opens you choose what is deleted and how far back. Without cookies you are signed out of sites."),
-                chips([(tr("Choose what to delete"), false, Message::Open(CLEAR_URL.into()))]),
-            ),
+            if web_main(s) {
+                let wipe = if s.passwords_asked { tr("Are you sure? Delete") } else { tr("Delete all") };
+                item(
+                    tr("Saved passwords"),
+                    tr("Aero asks before it saves one and fills it in later. WebView2 cannot list them, only delete them all. Those you saved in Aero’s own engine have their own page."),
+                    chips([
+                        (tr("Open the older ones"), false, Message::Open(PASSWORDS_URL.into())),
+                        (wipe, s.passwords_asked, Message::WipePasswords),
+                    ]),
+                )
+            } else {
+                item(
+                    tr("Saved passwords"),
+                    tr("See, change or delete the passwords you saved on sites."),
+                    chips([(tr("Open the passwords"), false, Message::Open(PASSWORDS_URL.into()))]),
+                )
+            },
+            if web_main(s) {
+                item(
+                    tr("Cookies and site data"),
+                    tr("Deletes cookies, stored data and the cache of all sites. You are signed out of them. Passwords and extensions stay."),
+                    wipe_chip(s),
+                )
+            } else {
+                item(
+                    tr("Cookies and site data"),
+                    tr("On the page that opens you choose what is deleted and how far back. Without cookies you are signed out of sites."),
+                    chips([(tr("Choose what to delete"), false, Message::Open(CLEAR_URL.into()))]),
+                )
+            },
             item(
                 tr("Browsing history"),
                 tr("Address suggestions are reset as well. Cookies and bookmarks stay."),
@@ -159,7 +179,7 @@ fn about<'a>() -> El<'a> {
         .filter_map(|(label, name)| beside(label, name))
         .collect();
     column![
-        text(format!("Aero {} · Chromium {}", env!("CARGO_PKG_VERSION"), aero_engine::CHROMIUM)).size(14),
+        text(report::engines()).size(14),
         item(
             tr("Report a problem"),
             tr("Opens a form on GitHub, where an account is needed. Only the versions of Aero and Windows are filled in; everyone can read what you write."),
@@ -259,7 +279,11 @@ fn import(s: &Aero) -> Option<El<'_>> {
     let from = s.others.iter().map(|o| (o.name.as_str(), false, Message::Import(o.clone())));
     let mut all = column![item(
         tr("Import from another browser"),
-        tr("Bookmarks, history and extensions. Passwords are not imported; the password page under Privacy can read them from a file."),
+        if web_main(s) {
+            tr("Bookmarks, history and extensions. Passwords are not imported.")
+        } else {
+            tr("Bookmarks, history and extensions. Passwords are not imported; the password page under Privacy can read them from a file.")
+        },
         row(from.map(|c| chips([c]))).spacing(6).wrap().into(),
     )]
     .spacing(8);
@@ -340,20 +364,38 @@ fn translation(s: &Aero) -> El<'_> {
     all.into()
 }
 
-/// The sites the second engine shows.
+/// Which engine shows what.
 fn compat(s: &Aero) -> El<'_> {
-    let mut all = column![note(tr(
-        "Some videos need formats or copy protection that Aero’s own engine lacks. These sites open with the WebView2 that comes with Windows. You sign in to them once more; extensions, translation and the reading view do not work there. Windows may check their addresses with Microsoft."
-    ))]
+    let windows = s.settings.windows_engine;
+    let mut all = column![item(
+        tr("Engine for pages"),
+        tr("WebView2 comes with Windows and plays every video. Aero’s own engine lacks some formats and copy protection. You sign in to sites separately in each. Windows may check the addresses of WebView2 with Microsoft."),
+        chips([
+            ("WebView2", s.windows_engine, Message::SetWindowsEngine(true)),
+            (tr("Aero’s own"), !s.windows_engine, Message::SetWindowsEngine(false)),
+        ]),
+    )]
     .spacing(12);
-    let auto = s.settings.compat_auto;
-    all = all.push(item(
-        tr("Find these sites by itself"),
-        tr("Well-known video sites such as Kick, Twitch and TikTok always open this way. If the main video of another page cannot play, its site joins this list. For smaller videos Aero asks."),
-        chips([(tr("On"), auto, Message::SetCompatAuto(true)), (tr("Off"), !auto, Message::SetCompatAuto(false))]),
-    ));
-    for site in s.settings.compat.iter() {
-        let off = Message::SetCompat(format!("https://{site}"), false, None);
+    if s.windows_engine != windows {
+        all = all.push(row![
+            container(note(tr("The other engine is used after a restart."))).width(Length::Fill),
+            chips([(tr("Restart"), true, Message::Restart)]),
+        ].spacing(16).align_y(Alignment::Center));
+    }
+    if windows {
+        all = all.push(note(tr("These sites open with Aero’s own engine all the same, without extensions:")));
+    } else {
+        all = all.push(note(tr("These sites open with WebView2 all the same. Extensions do not work there.")));
+        let auto = s.settings.compat_auto;
+        all = all.push(item(
+            tr("Find these sites by itself"),
+            tr("Well-known video sites such as Kick, Twitch and TikTok always open this way. If the main video of another page cannot play, its site joins this list. For smaller videos Aero asks."),
+            chips([(tr("On"), auto, Message::SetCompatAuto(true)), (tr("Off"), !auto, Message::SetCompatAuto(false))]),
+        ));
+    }
+    let sites = if windows { &s.settings.own_sites } else { &s.settings.compat };
+    for site in sites.iter() {
+        let off = Message::SetCompat(format!("https://{site}"), windows, None);
         all = all.push(entry(site.to_string(), None, tr("Remove"), off));
     }
     let input = text_input(tr("Address of a site, then Enter"), &s.compat_input)
@@ -361,14 +403,23 @@ fn compat(s: &Aero) -> El<'_> {
         .on_submit(Message::CompatAdd)
         .size(13)
         .padding([8, 14]);
-    let wipe = if s.wipe_asked { tr("Are you sure? Delete") } else { tr("Delete") };
     all.push(small_field(s, input))
-        .push(item(
-            tr("Data of the compatible engine"),
+        .push((!windows).then(|| item(
+            tr("Data of WebView2"),
             tr("Cookies, history and stored data of these sites are kept apart. Deleting them signs you out there."),
-            chips([(wipe, s.wipe_asked, Message::WipeCompat)]),
-        ))
+            wipe_chip(s),
+        )))
         .into()
+}
+
+/// WebView2 is the engine of all pages in this run.
+pub fn web_main(s: &Aero) -> bool {
+    s.settings.windows_engine && s.engine.has_second()
+}
+
+fn wipe_chip(s: &Aero) -> El<'_> {
+    let wipe = if s.wipe_asked { tr("Are you sure? Delete") } else { tr("Delete") };
+    chips([(wipe, s.wipe_asked, Message::WipeCompat)])
 }
 
 fn section<'a>(title: &'a str, content: impl Into<El<'a>>) -> El<'a> {
