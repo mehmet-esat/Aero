@@ -211,7 +211,7 @@ impl Engine for WebViewEngine {
         let script = include_str!("../../aero-engine/src/extension_popup.js").replace("PAGE", &format!("{page:?}"));
         // There the popup tells its size on the console.
         let script = script.replace("console.debug.bind(console)", "m => window.chrome.webview.postMessage(m)");
-        let background = include_str!("background.js").replace("PAGE", &format!("{page:?}"));
+        let background = include_str!("background.js").replace("PAGE, POPUP", &format!("{page:?}, {url:?}"));
         let url = url.to_string();
         self.post(move |s| view::create(s, tab, parent_hwnd, rect, url, Some(view::Popup { script, background })));
     }
