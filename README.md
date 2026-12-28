@@ -1,8 +1,8 @@
 # Aero
 
-A web browser for Windows 11 that aims to use little memory. The engine is Chromium, through CEF; a few sites use the WebView2 of Windows. The interface is written in Rust with iced and drawn without a web page of its own. It speaks English, Turkish, German, French, Spanish and Russian.
+A web browser for Windows 11 that aims to use little memory. Pages open in the WebView2 that comes with Windows; a second Chromium, through CEF, is included and can be chosen in the settings. The interface is written in Rust with iced and drawn without a web page of its own. It speaks English, Turkish, German, French, Spanish and Russian.
 
-**Status:** version 0.4.1.
+**Status:** version 0.5.0.
 
 ![The home page of Aero: a large clock, a search field and a bar of sites over a photo of a glacier, with two tab groups in the title bar](docs/images/home.webp)
 
@@ -23,20 +23,20 @@ The pictures were taken shortly after version 0.3.0, with an empty profile. The 
 | First start | A setup page in six short steps: import from another browser, wallpaper and colour, place of the tabs, search and blocking, default browser. Every step can be skipped, no account is needed, and the settings open it again |
 | Memory | Tabs that are not used go to sleep, with a time limit and a memory budget you can set. Every few seconds, processes that hold memory they no longer touch hand it back to Windows. A panel in the menu shows what each tab uses and puts one or all of the others to sleep with a click; a tab with a call, a download, sound or unsaved text stays awake and says why |
 | Blocking | Advertisements and trackers, including those on YouTube. Can be turned off per site |
-| Warnings | Fake sites that steal passwords and sites that spread malware are not opened; a warning stands in their place. The lists hold about 430,000 entries, are renewed once or twice a day and are searched on this computer, so Aero sends no address you visit anywhere |
+| Warnings | Fake sites that steal passwords and sites that spread malware are not opened; a warning stands in their place. The lists hold about 430,000 entries, are renewed once or twice a day and are searched on this computer, so Aero sends no address you visit anywhere. WebView2 has a check of its own, SmartScreen, which may ask Microsoft about an address |
 | Tabs | In place of the title bar or on the left, restored at the next start. A dragged tab stays under the mouse while the others make room, and pinned tabs keep to themselves. A sign shows which tab makes a sound, and a click on it mutes the tab |
 | Tab groups | Tabs under a sign with a name and one of eight colours. Drag tabs in and out, move the group by its sign, click the sign to hide its tabs. Groups are there again after a restart |
 | Split view | Two tabs side by side with a bar between them that can be moved. From the menu, from the menu of a tab, or by opening a link beside its page |
-| Compatible engine | Netflix, Instagram, Spotify and 28 well-known video sites such as Kick, Twitch and TikTok open with the WebView2 that comes with Windows, because their videos and music need formats or copy protection that Aero's own engine lacks. The tab, the address bar and the back button stay the same; a sign in the address bar shows which engine is at work. Aero finds other sites itself: when the main video of a page has only formats that are missing, the site moves over and a bar offers to undo it. The page stays on the screen until the new one can take its place. For smaller and embedded videos the bar asks first. Sites can also be added from the menu of a tab or in the settings. It starts with the first such page and ends with the last |
+| Two engines | Pages open with WebView2, which plays the formats and copy protection that Aero's own engine (CEF) lacks. The settings switch all pages to Aero's own engine after a restart, or leave single sites to it. Each engine has its own cookies |
 | Several windows | Pull a tab out of the strip and it becomes a window of its own; let that go over the tabs of another window and it joins them. The page goes on as it is, a video keeps playing. Also from the menu of a tab, or `Ctrl` + `N` for an empty window. Settings, bookmarks and downloads are the same in all of them |
 | Home page | A clock in one of four typefaces, a search field and a bar of your sites with their icons. Fifteen wallpapers (photos from Unsplash and NASA, credited in [PHOTOS.md](crates/aero-app/assets/PHOTOS.md)), or your own picture, and colour themes. Icons come from the sites themselves: from a visit, from the browser you imported from, or by asking a site on the bar for its icon. They are deleted with the history |
 | Translation | In place, with Google and no key, or with Gemini or DeepL and your own key, into any language of the interface. Google's address for this is not an official service and may stop working |
-| Passwords | Saving, filling in, and a page to view and delete saved ones, through Chromium's password manager |
+| Passwords | Aero asks before it saves one and fills it in later. In WebView2 they cannot be listed, only deleted all at once; Aero's own engine has a page to view and delete them |
 | Extensions | Chrome extensions from the Chrome Web Store or from a folder. The package signature is checked and the requested permissions are listed in plain words before anything is installed. Installing, switching off and removing work without a restart |
 | Private window | A second window whose cookies, cache and history stay in memory and disappear when it closes. Downloads and bookmarks are kept |
 | Import | Bookmarks, history and extensions from Chrome, Edge, Brave and Vivaldi. What an extension has stored is not carried over, and Manifest V2 extensions are left out |
 | Profile menu | Passwords, bookmarks, history, clearing data, private window, look and settings in one place. Everything stays on this computer; there is no account |
-| Site data | Cookies and stored data, deleted for one site from the shield menu, or for all with a time range |
+| Site data | Cookies and stored data, deleted for one site from the shield menu, or for all of them in the settings |
 | Reading view | Shows the text of an article without what is around it (`F9`, or the book in the address field, which appears where there is something to read). Text size, typeface, line width and three colours, remembered for the next time |
 | Screen sharing | A tab, a window or a screen, chosen in Chromium's own dialog |
 | Sync | Bookmarks and settings on several computers, without an account or a server. Aero writes them encrypted (AES-256-GCM, key derived from your password) into a folder you choose, and OneDrive or a similar program carries it over. A forgotten password cannot be recovered. History, passwords, open tabs and extensions are not synced |
@@ -48,7 +48,7 @@ The pictures were taken shortly after version 0.3.0, with an empty profile. The 
 
 ## Measurements
 
-Measured with version 0.2.2 and the sandbox on; the YouTube case was repeated with 0.2.3 and gave 274 MB. Memory is the sum of the private working sets of all processes, the value Task Manager shows.
+Measured with version 0.2.2, Aero's own engine and the sandbox on; the YouTube case was repeated with 0.2.3 and gave 274 MB. Memory is the sum of the private working sets of all processes, the value Task Manager shows.
 
 | Scenario | Result |
 | --- | --- |
@@ -57,15 +57,15 @@ Measured with version 0.2.2 and the sandbox on; the YouTube case was repeated wi
 | YouTube playing in 1080p in a 2560 pixel wide window, with six extensions, after 33 seconds | 291 MB |
 | Start to a drawn window, files already cached by Windows | 0.3 to 0.5 seconds |
 
-These are the values once pages have settled. While a page loads, and while you scroll or change videos, the total is higher: about 510 to 610 MB nine seconds after opening YouTube with six extensions. Memory handed back to Windows is not freed by Chromium: what it has reserved stays reserved, 911 MB in the YouTube case, and Windows compresses it or writes it to disk when other programs need the room. The first start after a reboot has not been measured. The method and all results are in [docs/notes/memory.md](docs/notes/memory.md).
+These are the values once pages have settled. While a page loads, and while you scroll or change videos, the total is higher: about 510 to 610 MB nine seconds after opening YouTube with six extensions. Memory handed back to Windows is not freed by Chromium: what it has reserved stays reserved, 911 MB in the YouTube case, and Windows compresses it or writes it to disk when other programs need the room. With WebView2, version 0.5.0 used 97 MB for the five sites after 45 seconds in a single measurement. The first start after a reboot has not been measured. The method and all results are in [docs/notes/memory.md](docs/notes/memory.md).
 
 ## Known limitations
 
-- **No H.264, AAC or DRM in Aero's own engine.** The ready-made CEF build leaves them out. YouTube works. Sites that need them open in the compatible engine. Aero cannot find a site by itself if its player gives up before it loads anything; the menu of the tab moves such a site over.
-- **The compatible engine is plainer.** Extensions, translation and the reading view do not work there, it has its own cookies, so you sign in once more, and it takes more memory: 250 to 300 MB with an Instagram video open.
-- **Extensions are partly supported.** The `activeTab` permission does not work, and extensions are off in private windows.
+- **The two engines are apart.** You sign in to a site once in each, and saved passwords are not carried from one to the other.
+- **No H.264, AAC or DRM in Aero's own engine.** The ready-made CEF build leaves them out. This only matters if you choose that engine.
+- **Extensions are partly supported.** Their side panels have no place in Aero, they cannot make tab groups, and they are off in private windows. The `activeTab` permission does not work in Aero's own engine and has not been tried in WebView2. Sites left to Aero's own engine open without extensions.
 - **Sync covers bookmarks and settings only**, and relies on another program to carry the files between computers.
-- **Fixes of Chromium arrive late.** Aero waits for ready-made CEF builds, which come out later than Chrome's own updates.
+- **Fixes of Chromium arrive in two ways.** WebView2 is updated by Windows. Aero's own engine waits for ready-made CEF builds, which come out later than Chrome's own updates.
 - **The translations are young.** German, French, Spanish and Russian have not been read by a native speaker yet.
 - **After a restart all tabs are in one window**, whichever window they were in before.
 - **The installer is not signed**, so Windows warns when it is downloaded. The packaging script can sign everything as soon as there is a certificate, see [docs/notes/signing.md](docs/notes/signing.md).
@@ -103,7 +103,7 @@ To try a build without touching your own profile, start it with `aero.exe --prof
 | --- | --- |
 | `aero-core` | Logic without a user interface: tabs, sleep rules, shortcuts, translation rules, and the texts of all languages |
 | `aero-engine` | The only crate that uses CEF |
-| `aero-webview` | The second engine, WebView2, for the sites that need it |
+| `aero-webview` | WebView2, the engine of all pages unless the settings say otherwise |
 | `aero-store` | Settings, history and session in SQLite |
 | `aero-adblock` | Filter lists, blocking, and the lists of dangerous sites |
 | `aero-app` | The window and everything drawn in it |
