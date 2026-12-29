@@ -25,7 +25,7 @@ use windows::Win32::Foundation::{E_FAIL, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRoundRectRgn, DeleteObject, HGDIOBJ, RGN_DIFF, SetWindowRgn};
 use windows::Win32::System::Com::IStream;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, VK_CONTROL, VK_MBUTTON, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetWindowRect, HWND_TOP, IsChild, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER,    SetParent, SetWindowPos, ShowWindow, WHEEL_DELTA, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOPARENTNOTIFY,
@@ -62,6 +62,9 @@ pub struct View {
     committed: Cell<bool>,
     /// Where the page is going or is, redirects included.
     pub from: RefCell<String>,
+    /// The link that is about to open: its address, whether the user wants it behind this
+    /// page, and when that was said.
+    link: RefCell<Option<(String, bool, Instant)>>,
     /// How far down the first page begins, after a sleep.
     pub scroll: Cell<i32>,
     /// The page going to be shown is the answer to a form.
@@ -170,6 +173,7 @@ pub fn create(shared: &Arc<Shared>, tab: TabId, parent: isize, rect: PhysRect, u
         loading: Cell::new(false),
         committed: Cell::new(false),
         from: RefCell::default(),
+        link: RefCell::default(),
         scroll: Cell::default(),
         sending: Cell::default(),
         sent: Cell::default(),
@@ -499,17 +503,16 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
                 s.send(EngineEvent::TitleChanged { tab, title: text(|t| p.DocumentTitle(t)) });
             }
         });
-        on!(shared, tab, page, add_NewWindowRequested, NewWindowRequestedEventHandler, |s, _v, args| {
+        on!(shared, tab, page, add_NewWindowRequested, NewWindowRequestedEventHandler, |s, v, args| {
             let Some(args) = args else { return Ok(()) };
             let url = text(|p| args.Uri(p));
             let size = args.WindowFeatures().ok().filter(|f| flag(|b| f.HasSize(b))).and_then(|f| {
                 let (mut w, mut h) = (0, 0);
                 (f.Width(&mut w).is_ok() && f.Height(&mut h).is_ok()).then_some((w as i32, h as i32))
             });
-            let beside = keys::held(VK_CONTROL) || keys::held(VK_MBUTTON);
             let kind = classify_popup(PopupRequest {
                 user_gesture: flag(|b| args.IsUserInitiated(b)),
-                disposition: if beside && !keys::held(VK_SHIFT) { Disposition::NewBackgroundTab } else { Disposition::NewForegroundTab },
+                disposition: Disposition::NewForegroundTab,
                 size,
                 blank: url.is_empty() || url == "about:blank",
             });
@@ -521,8 +524,28 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
             }
             args.SetHandled(true)?;
             let kind = if dangerous { PopupKind::Tab { foreground: true } } else { kind };
-            s.send(EngineEvent::OpenRequested { opener: tab, url, kind });
+            if kind != (PopupKind::Tab { foreground: true }) || v.link.borrow().as_ref().is_some_and(|(of, ..)| *of == url) {
+                open_link(&s, tab, url, kind);
+                return Ok(());
+            }
+            // How it was clicked is told apart from this, and may come after it. Frames of
+            // other sites do not say it at all.
+            let s = s.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(60));
+                s.jobs.post(move |s| open_link(s, tab, url, kind));
+            });
         });
+        cdp::on(page, "Page.frameRequestedNavigation", move |said| {
+            if let (Some(v), "newTab", Some(url)) = (get(tab), said["disposition"].as_str().unwrap_or_default(), said["url"].as_str()) {
+                *v.link.borrow_mut() = Some((url.to_string(), true, Instant::now()));
+            }
+        })?;
+        cdp::on(page, "Page.windowOpen", move |said| {
+            if let (Some(v), Some(url)) = (get(tab), said["url"].as_str()) {
+                *v.link.borrow_mut() = Some((url.to_string(), false, Instant::now()));
+            }
+        })?;
         cdp::on(page, "Page.javascriptDialogOpening", move |said| {
             if let Some(v) = get(tab).filter(|_| said["type"] == "beforeunload") {
                 v.asks.set(true);
@@ -1148,6 +1171,18 @@ fn rest(shared: &Arc<Shared>, tab: TabId, scroll: i32) {
         s.send(EngineEvent::Rests { tab, past, scroll });
         s.jobs.post(move |s| close(s, tab, true));
     });
+}
+
+/// Opens what a page asked for: behind it if the user clicked with the middle button or
+/// with Ctrl, in front if the page itself wanted a new tab.
+fn open_link(shared: &Shared, tab: TabId, url: String, kind: PopupKind) {
+    let said = get(tab).and_then(|v| v.link.take()).filter(|(of, _, at)| *of == url && at.elapsed() < Duration::from_secs(2));
+    let behind = said.is_some_and(|(_, behind, _)| behind) || keys::clicked_behind();
+    let kind = match kind {
+        PopupKind::Tab { foreground: true } => PopupKind::Tab { foreground: !behind || keys::wants_front() },
+        other => other,
+    };
+    shared.send(EngineEvent::OpenRequested { opener: tab, url, kind });
 }
 
 /// Text the user has begun to write.
