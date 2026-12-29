@@ -328,6 +328,8 @@ pub struct Aero {
     pub compat_input: String,
     /// A page whose video Aero's own engine cannot play.
     pub cannot_play: Option<CannotPlay>,
+    /// A page that would send its form again, and whether it was to come past the cache.
+    resend: Option<(TabId, bool)>,
     /// Sites it was said of and the user wants to hear no more, until Aero ends.
     cannot_play_told: HashSet<String>,
     /// The page, not the shell, has the keyboard.
@@ -410,6 +412,8 @@ pub enum Message {
     SetCompatAuto(bool),
     SetWindowsEngine(bool),
     CannotPlayClose,
+    /// The form is to be sent again, or not.
+    Resend(bool),
     SaveSession,
     NewWindow,
     /// A tab was pulled out of its strip: where the mouse is, and how far that is from
@@ -773,6 +777,7 @@ impl Aero {
             key_input: String::new(),
             compat_input: String::new(),
             cannot_play: None,
+            resend: None,
             cannot_play_told: HashSet::new(),
             page_focus: false,
             keep_session: true,
@@ -839,6 +844,7 @@ impl Aero {
         let bars = self.news.is_some() as u32
             + self.notice.is_some() as u32
             + self.cannot_play_here().is_some() as u32
+            + self.asks_resend() as u32
             + (self.store_offer().is_some() || self.shows_restart()) as u32
             + self.find.is_some() as u32
             + self.asked().is_some() as u32;
@@ -1378,6 +1384,11 @@ impl Aero {
             Some((url, Trouble::Danger(_, behind))) => Some((url, behind)),
             _ => None,
         }
+    }
+
+    /// Whether the page shown waits for the user before it sends its form again.
+    pub fn asks_resend(&self) -> bool {
+        self.resend.is_some_and(|(tab, _)| self.active_id() == Some(tab))
     }
 
     /// The active tab, if its page is there and not an error page.
@@ -2243,6 +2254,12 @@ impl Aero {
                 self.windows_engine = on;
                 crate::settings::choose_windows_engine(&self.store, on);
             }
+            Message::Resend(yes) => {
+                if let Some((tab, fresh)) = self.resend.take().filter(|_| yes) {
+                    self.engine.resend(tab, fresh);
+                }
+                self.sync_views();
+            }
             Message::CannotPlayClose => {
                 if let Some(c) = self.cannot_play.take() {
                     self.cannot_play_told.insert(c.site);
@@ -3081,6 +3098,9 @@ impl Aero {
                 if Some(tab) == self.active_id() {
                     self.close_find(tab);
                 }
+                if self.resend.take_if(|(asked, _)| *asked == tab).is_some() {
+                    self.sync_views();
+                }
                 let v = self.views.entry(tab).or_default();
                 v.lang.clear();
                 v.translated = false;
@@ -3178,6 +3198,10 @@ impl Aero {
             EngineEvent::Memory(all) => {
                 self.memory = all.total();
                 self.usage = Some(all);
+            }
+            EngineEvent::AsksResend { tab, fresh } => {
+                self.resend = Some((tab, fresh));
+                self.sync_views();
             }
             EngineEvent::CannotPlay { tab, main } => {
                 let Some(url) = self.tabs.get(tab).map(|t| t.url.clone()) else { return Task::none() };

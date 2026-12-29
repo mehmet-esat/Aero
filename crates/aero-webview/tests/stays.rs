@@ -4,15 +4,23 @@ mod common;
 
 use aero_core::engine::{Engine, EngineEvent};
 use common::{Browser, TAB, page};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, w};
 
+/// How often the form arrived.
+static SENT: AtomicU32 = AtomicU32::new(0);
+
 fn answer(path: &str) -> Option<String> {
     match path {
         "/first" => page("<title>first</title>"),
         "/asks" => page("<title>asks</title><script>onclick=()=>document.title='clicked';onbeforeunload=e=>e.preventDefault()</script>"),
+        "/form" => page("<title>form</title><form method=post action=/sent><input type=submit id=go></form><script>onload=()=>setTimeout(()=>go.click(),300)</script>"),
+        "/sent" => page(&format!("<title>sent {}</title>", SENT.fetch_add(1, Ordering::SeqCst) + 1)),
+        "/long" => page("<title>long</title><div style=height:5000px></div><script>setInterval(()=>{if(scrollY)document.title='at '+Math.round(scrollY)},100)</script>"),
+        "/down" => page("<title>down</title><div style=height:5000px></div><script>onload=()=>{scrollTo(0,700);document.title='moved'}</script>"),
         "/nothing" => Some("HTTP/1.1 204 No Content\r\n\r\n".into()),
         "/file" => Some("HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=a.txt\r\nContent-Length: 1\r\n\r\na".into()),
         "/empty" => Some("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n".into()),
@@ -183,4 +191,42 @@ fn a_page_with_nothing_to_ask_closes_at_once() {
         b.engine.close_tab(TAB);
         assert!(closes(&b, if path == "first" { 400 } else { 1500 }), "{path} does not close");
     }
+}
+
+#[test]
+fn a_form_is_not_sent_again_without_asking() {
+    let Some(b) = Browser::new(answer) else { return };
+    b.open("form");
+    titled(&b, "sent 1");
+    let asks = |within| b.hear(within, |ev| matches!(ev, EngineEvent::AsksResend { tab: TAB, .. }).then_some(()));
+    b.engine.reload(TAB, false);
+    assert!(asks(Duration::from_secs(5)).is_some(), "nobody was asked");
+    b.engine.reload(TAB, true);
+    assert!(asks(Duration::from_secs(5)).is_some(), "nobody was asked past the cache");
+    assert_eq!(SENT.load(Ordering::SeqCst), 1);
+    b.engine.resend(TAB, false);
+    titled(&b, "sent 2");
+    b.engine.navigate(TAB, &b.at("first"));
+    titled(&b, "first");
+    b.engine.reload(TAB, false);
+    assert!(asks(Duration::from_secs(2)).is_none(), "asked on a page without a form");
+}
+
+#[test]
+fn a_tab_wakes_where_it_fell_asleep() {
+    let Some(b) = Browser::new(answer) else { return };
+    b.open("first");
+    titled(&b, "first");
+    b.engine.navigate(TAB, &b.at("down"));
+    titled(&b, "moved");
+    b.engine.sleep_tab(TAB, true);
+    let rests = b.hear(Duration::from_secs(5), |ev| match ev {
+        EngineEvent::Rests { past, scroll, .. } => Some((past, scroll)),
+        _ => None,
+    });
+    assert_eq!(rests, Some((vec![b.at("first")], 700)));
+    assert!(b.hear(Duration::from_secs(5), |ev| matches!(ev, EngineEvent::Slept { .. }).then_some(())).is_some());
+    b.open("long");
+    b.engine.scroll_to(TAB, 700);
+    titled(&b, "at 700");
 }

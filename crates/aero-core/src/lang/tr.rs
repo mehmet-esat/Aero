@@ -429,6 +429,8 @@ pub const TR: Language = Language {
         ("Could not be downloaded", "İndirilemedi"),
         ("Windows does not know this file and waits for your answer.", "Windows bu dosyayı tanımıyor, kararını bekliyor."),
         ("Decide", "Karar ver"),
+        ("Reloading sends the form again. An order or a payment could be made twice.", "Yenilersen form bir daha gönderilir. Sipariş ya da ödeme iki kez yapılabilir."),
+        ("Send again", "Yine de gönder"),
         ("The picture could not be opened: {0}", "Resim açılamadı: {0}"),
         ("The picture could not be saved.", "Resim kaydedilemedi."),
         ("Open link in a new tab", "Bağlantıyı yeni sekmede aç"),

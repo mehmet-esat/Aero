@@ -192,5 +192,5 @@ fn in_mpeg_ts(list: &str) -> bool {
 fn typed_site(typed: &str) -> Option<String> {
     let typed = typed.trim();
     let url = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
-    site_of(&url).filter(|s| s.contains('.') && !s.contains(','))
+    site_of(&url).filter(|s| (s.contains('.') || s == "localhost") && !s.contains(','))
 }

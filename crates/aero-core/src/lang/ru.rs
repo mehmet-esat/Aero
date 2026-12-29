@@ -429,6 +429,8 @@ pub const RU: Language = Language {
         ("Could not be downloaded", "Не удалось скачать"),
         ("Windows does not know this file and waits for your answer.", "Windows не знает этот файл и ждёт вашего решения."),
         ("Decide", "Решить"),
+        ("Reloading sends the form again. An order or a payment could be made twice.", "При перезагрузке форма отправится ещё раз. Заказ или платёж может быть выполнен дважды."),
+        ("Send again", "Отправить снова"),
         ("The picture could not be opened: {0}", "Не удалось открыть картинку: {0}"),
         ("The picture could not be saved.", "Не удалось сохранить картинку."),
         ("Open link in a new tab", "Открыть ссылку в новой вкладке"),

@@ -72,6 +72,8 @@ struct State {
     /// Whose view it is, until it has closed.
     owner: HashMap<TabId, TabId>,
     last_view: u64,
+    /// What sleeping tabs had behind them, and how far down they were.
+    resting: HashMap<TabId, (Vec<Behind>, i32)>,
     sites: CompatSites,
 }
 
@@ -411,6 +413,22 @@ impl<C: Engine + 'static, W: Engine + 'static> Engines<C, W> {
                     t.behind.iter().filter_map(|b| b.view).for_each(|v| self.0.cef.close_tab(v));
                 }
             }
+            Rests { past, scroll, .. } => {
+                if let Some(t) = state.tabs.get_mut(&tab).filter(|_| shown) {
+                    let mut all = std::mem::take(&mut t.behind);
+                    for b in &mut all {
+                        if let Some(v) = b.view.take() {
+                            self.0.cef.close_tab(v);
+                        }
+                    }
+                    let second = t.second;
+                    all.extend(past.drain(..).map(|url| Behind { second, view: None, url, title: String::new() }));
+                    all.drain(..all.len().saturating_sub(MOST_BEHIND));
+                    let rest = (all, *scroll);
+                    state.resting.insert(tab, rest);
+                }
+                return;
+            }
             PermissionAsked { id, .. } if !shown => {
                 self.engine(of_web).answer_permission(*id, PermissionAnswer::Dismiss);
                 return;
@@ -474,6 +492,10 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
         let second = self.0.has_web && state.sites.has(url);
         let view = state.new_view(tab);
         self.engine(second).create_tab(view, parent_hwnd, rect, url);
+        let (behind, scroll) = state.resting.remove(&tab).unwrap_or_default();
+        if scroll > 0 {
+            self.engine(second).scroll_to(view, scroll);
+        }
         // The address follows once there is a page: a link that only leads on must not be
         // gone back to.
         let t = Tab {
@@ -482,7 +504,7 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
             url: String::new(),
             title: String::new(),
             can_back: false,
-            behind: Vec::new(),
+            behind,
             cover: None,
             parent: parent_hwnd,
             rect,
@@ -543,6 +565,10 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
 
     fn reload(&self, tab: TabId, fresh: bool) {
         self.on(tab, |e, v| e.reload(v, fresh));
+    }
+
+    fn resend(&self, tab: TabId, fresh: bool) {
+        self.on(tab, |e, v| e.resend(v, fresh));
     }
 
     fn stop(&self, tab: TabId) {
@@ -802,6 +828,25 @@ mod tests {
         assert!(!t.both.is_second(T));
         // Without a WebView2 everything stays as it was.
         assert_eq!(start(false, REEL).web.told(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_tab_that_slept_can_still_go_back() {
+        let t = start(false, SEARCH);
+        t.shows(1, SEARCH);
+        t.says(EngineEvent::Rests { tab: TabId(1), past: vec!["https://a.b/".into(), "https://c.d/".into()], scroll: 40 });
+        t.says(EngineEvent::Slept { tab: TabId(1) });
+        assert!(!t.heard().iter().any(|e| matches!(e, EngineEvent::Rests { .. })));
+        t.both.create_tab(T, 0, PhysRect::default(), SEARCH);
+        t.shows(2, SEARCH);
+        assert!(t.heard().contains(&EngineEvent::LoadingState { tab: T, loading: false, can_back: true, can_forward: false }));
+        t.quiet();
+        t.both.go_back(T);
+        assert_eq!(t.cef.told()[0], "create 3 https://c.d/");
+        t.shows(3, "https://c.d/");
+        t.both.go_back(T);
+        t.shows(4, "https://a.b/");
+        assert!(t.heard().contains(&EngineEvent::LoadingState { tab: T, loading: false, can_back: false, can_forward: false }));
     }
 
     #[test]

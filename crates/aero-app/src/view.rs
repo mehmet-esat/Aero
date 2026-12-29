@@ -670,7 +670,7 @@ fn suggestions(s: &Aero) -> Option<El<'_>> {
 
 /// Each is `theme::BAR_H` high, see `Aero::page_rect`.
 fn bars(s: &Aero) -> El<'_> {
-    column![].push(news_bar(s)).push(notice_bar(s)).push(cannot_play_bar(s)).push(store_bar(s)).push(find_bar(s)).push(permission_bar(s)).into()
+    column![].push(news_bar(s)).push(notice_bar(s)).push(cannot_play_bar(s)).push(resend_bar(s)).push(store_bar(s)).push(find_bar(s)).push(permission_bar(s)).into()
 }
 
 fn bar<'a>(content: impl Into<El<'a>>) -> El<'a> {
@@ -734,6 +734,18 @@ fn cannot_play_bar(s: &Aero) -> Option<El<'_>> {
         icon_btn(icons::x(), Some(Message::CannotPlayClose)),
     ];
     Some(bar(line.spacing(8).align_y(Alignment::Center)))
+}
+
+/// Loading the page anew would send its form again.
+fn resend_bar(s: &Aero) -> Option<El<'_>> {
+    let what = tr("Reloading sends the form again. An order or a payment could be made twice.");
+    let line = row![
+        icon(icons::danger(), theme::ICON, theme::accent()),
+        container(text(what).size(13).color(Color::WHITE).wrapping(text::Wrapping::None)).clip(true).width(Length::Fill),
+        action(tr("Send again"), true, Message::Resend(true)),
+        icon_btn(icons::x(), Some(Message::Resend(false))),
+    ];
+    s.asks_resend().then(|| bar(line.spacing(8).align_y(Alignment::Center)))
 }
 
 /// On an extension's page in the store, whose own button works only in Chrome.

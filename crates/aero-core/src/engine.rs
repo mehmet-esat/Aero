@@ -147,12 +147,18 @@ pub enum EngineEvent {
     /// A video on the page stays empty because this engine lacks its format. `main`: it
     /// is what the page is about.
     CannotPlay { tab: TabId, main: bool },
+    /// The page came from a form that was sent: loading it anew would send that again.
+    /// Nothing happens until [`Engine::resend`].
+    AsksResend { tab: TabId, fresh: bool },
     /// The user moved the keyboard focus into the page.
     PageFocused { tab: TabId },
     /// Requests the filter has blocked on the tab's current page so far.
     Blocked { tab: TabId, count: u32 },
     /// The view is gone: the tab was closed, by the user or by its page.
     Closed { tab: TabId },
+    /// Said before `Slept`: the addresses behind the page, the oldest first, and how far
+    /// down it was. Whoever makes the view again takes both back.
+    Rests { tab: TabId, past: Vec<String>, scroll: i32 },
     /// The view is gone after [`Engine::sleep_tab`]; the tab itself stays.
     Slept { tab: TabId },
     /// The page stays, although the user asked for it to sleep.
@@ -211,10 +217,12 @@ impl EngineEvent {
             | PageFocused { tab }
             | ChangesEngine { tab, .. }
             | CannotPlay { tab, .. }
+            | AsksResend { tab, .. }
             | Shortcut { tab, .. }
             | Blocked { tab, .. }
             | Closed { tab }
             | Slept { tab }
+            | Rests { tab, .. }
             | StaysAwake { tab, .. }
             | Language { tab, .. }
             | Translated { tab, .. }
@@ -257,10 +265,12 @@ impl EngineEvent {
             | PageFocused { tab }
             | ChangesEngine { tab, .. }
             | CannotPlay { tab, .. }
+            | AsksResend { tab, .. }
             | Shortcut { tab, .. }
             | Blocked { tab, .. }
             | Closed { tab }
             | Slept { tab }
+            | Rests { tab, .. }
             | StaysAwake { tab, .. }
             | Language { tab, .. }
             | Translated { tab, .. }
@@ -290,12 +300,18 @@ pub trait Engine: Send + Sync {
     fn go_forward(&self, tab: TabId);
     /// `fresh` skips the cache, whose files never pass the request filter.
     fn reload(&self, tab: TabId, fresh: bool);
+    /// Loads the page anew although that sends its form again.
+    fn resend(&self, tab: TabId, fresh: bool) {
+        self.reload(tab, fresh);
+    }
     fn stop(&self, tab: TabId);
     fn set_bounds(&self, tab: TabId, rect: PhysRect);
     fn set_visible(&self, tab: TabId, visible: bool);
     /// Closes the tab's view, then reports `Closed`. The page may first ask the
     /// user to stay; a second call forces a page that does not react.
     fn close_tab(&self, tab: TabId);
+    /// How far down the page the tab is about to show begins.
+    fn scroll_to(&self, _tab: TabId, _y: i32) {}
     /// Releases the tab's view to save memory, then reports `Slept`. Does
     /// nothing if its page is in use: sound, camera, unsaved input. With `asked`
     /// it is the user who wants it: sound does not count, and a page that stays

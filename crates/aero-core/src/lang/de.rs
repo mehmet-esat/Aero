@@ -429,6 +429,8 @@ pub const DE: Language = Language {
         ("Could not be downloaded", "Herunterladen fehlgeschlagen"),
         ("Windows does not know this file and waits for your answer.", "Windows kennt diese Datei nicht und wartet auf deine Antwort."),
         ("Decide", "Entscheiden"),
+        ("Reloading sends the form again. An order or a payment could be made twice.", "Beim Neuladen wird das Formular erneut gesendet. Eine Bestellung oder Zahlung könnte doppelt erfolgen."),
+        ("Send again", "Erneut senden"),
         ("The picture could not be opened: {0}", "Das Bild konnte nicht geöffnet werden: {0}"),
         ("The picture could not be saved.", "Das Bild konnte nicht gespeichert werden."),
         ("Open link in a new tab", "Link in neuem Tab öffnen"),

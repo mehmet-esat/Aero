@@ -62,6 +62,12 @@ pub struct View {
     committed: Cell<bool>,
     /// Where the page is going or is, redirects included.
     pub from: RefCell<String>,
+    /// How far down the first page begins, after a sleep.
+    pub scroll: Cell<i32>,
+    /// The page going to be shown is the answer to a form.
+    sending: Cell<bool>,
+    /// The page shown is.
+    pub sent: Cell<bool>,
     /// Counts the documents, for answers that come after the next one.
     pub document: Cell<u32>,
     /// Where our scripts run in this document, see `world.rs`.
@@ -164,6 +170,9 @@ pub fn create(shared: &Arc<Shared>, tab: TabId, parent: isize, rect: PhysRect, u
         loading: Cell::new(false),
         committed: Cell::new(false),
         from: RefCell::default(),
+        scroll: Cell::default(),
+        sending: Cell::default(),
+        sent: Cell::default(),
         document: Cell::new(0),
         world: Cell::new(None),
         translator: RefCell::default(),
@@ -394,6 +403,7 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
             let mut course = 0;
             args.NavigationId(&mut course)?;
             v.course.set(course);
+            v.sending.set(sends_form);
             rules::prepare(&s, &v, &url, false, Box::new(|| {}));
             *v.from.borrow_mut() = url;
             v.set_loading(&s, true);
@@ -430,6 +440,7 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
                 return Ok(());
             }
             v.committed.set(true);
+            v.sent.set(v.sending.get());
             v.trouble.take();
             s.send(EngineEvent::LoadStart { tab });
             s.send(EngineEvent::Progress { tab, done: 0.4 });
@@ -467,7 +478,12 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
             v.set_loading(&s, false);
             s.send(EngineEvent::Blocked { tab, count: v.blocked.get() });
             if fine {
+                // Also for a page taken out of memory as it was, which loads no content.
+                v.sent.set(v.sending.get());
                 s.send(EngineEvent::LoadEnd { tab, http_status: status });
+                if let y @ 1.. = v.scroll.take() {
+                    v.run(&format!("({SCROLL})({y})"));
+                }
                 if v.popup.is_none() {
                     world::look(&s, &v);
                 }
@@ -1115,6 +1131,25 @@ pub fn download_ended(shared: &Arc<Shared>, tab: TabId) {
     }
 }
 
+/// Goes down to where the user was. What comes in late makes the page longer, so it tries
+/// for a while, unless the user moves.
+const SCROLL: &str = "y => { let moved = false; const end = Date.now() + 4000; \
+    for (const t of ['wheel', 'keydown', 'pointerdown']) addEventListener(t, () => moved = true, { once: true, capture: true, passive: true }); \
+    (function go() { if (moved) return; scrollTo({ top: y, behavior: 'instant' }); if (scrollY < y - 2 && Date.now() < end) setTimeout(go, 200) })() }";
+
+/// Lets the tab sleep once it is known what lies behind its page.
+fn rest(shared: &Arc<Shared>, tab: TabId, scroll: i32) {
+    let Some(page) = get(tab).and_then(|v| v.page()) else { return close(shared, tab, true) };
+    let s = shared.clone();
+    cdp::call(&page, "Page.getNavigationHistory", &serde_json::json!({}), move |said| {
+        let now = said["currentIndex"].as_u64().unwrap_or(0) as usize;
+        let past = said["entries"].as_array().into_iter().flatten().take(now);
+        let past = past.filter_map(|e| e["url"].as_str()).filter(|u| u.starts_with("http")).map(String::from).collect();
+        s.send(EngineEvent::Rests { tab, past, scroll });
+        s.jobs.post(move |s| close(s, tab, true));
+    });
+}
+
 /// Text the user has begun to write.
 const WRITTEN: &str = "(() => { try { return [...document.querySelectorAll('textarea,input,[contenteditable=\"true\"],[contenteditable=\"\"]')].some(e => \
     e.isContentEditable ? e.textContent.trim() !== '' : /^(textarea|text|search|email|url|tel|number)$/.test(e.type) && e.value !== e.defaultValue) } catch { return false } })()";
@@ -1144,12 +1179,13 @@ pub fn sleep(shared: &Arc<Shared>, tab: TabId, asked: bool) {
                 s.send(EngineEvent::StaysAwake { tab, why: Busy::Text });
             }
         } else if asked || get(tab).is_some_and(|v| !v.visible.get()) {
-            s.jobs.post(move |s| close(s, tab, true));
+            let scroll = said.parse().unwrap_or(0);
+            s.jobs.post(move |s| rest(s, tab, scroll));
         }
         Ok(())
     }));
     // SAFETY: the text outlives the call.
-    let _ = unsafe { page.ExecuteScript(&HSTRING::from(WRITTEN), &done) };
+    let _ = unsafe { page.ExecuteScript(&HSTRING::from(format!("{WRITTEN} || Math.round(scrollY)")), &done) };
 }
 
 pub fn find(shared: &Arc<Shared>, tab: TabId, what: &str, forward: bool, next: bool) {

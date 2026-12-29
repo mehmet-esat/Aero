@@ -234,6 +234,21 @@ impl Engine for WebViewEngine {
     }
 
     fn reload(&self, tab: TabId, fresh: bool) {
+        self.post(move |s| {
+            let Some(v) = view::get(tab) else { return };
+            if v.sent.get() {
+                s.send(EngineEvent::AsksResend { tab, fresh });
+            } else {
+                v.reload(fresh);
+            }
+        });
+    }
+
+    fn scroll_to(&self, tab: TabId, y: i32) {
+        self.with(tab, move |v| v.scroll.set(y));
+    }
+
+    fn resend(&self, tab: TabId, fresh: bool) {
         self.with(tab, move |v| v.reload(fresh));
     }
 

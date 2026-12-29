@@ -47,8 +47,16 @@ fn fill(shared: &Arc<Shared>, tab: TabId, args: &ICoreWebView2ContextMenuRequest
         let mut count = 0;
         items.Count(&mut count)?;
         for i in (0..count).rev() {
-            if text(|p| items.GetValueAtIndex(i)?.Name(p)) == "openLinkInNewWindow" {
-                items.RemoveValueAtIndex(i)?;
+            let theirs = items.GetValueAtIndex(i)?;
+            match text(|p| theirs.Name(p)).as_str() {
+                "openLinkInNewWindow" => items.RemoveValueAtIndex(i)?,
+                // It would send the form of the page again without asking.
+                "reload" if view::get(tab).is_some_and(|v| v.sent.get()) => {
+                    let asks = item(&env, shared, &text(|p| theirs.Label(p)), EngineEvent::AsksResend { tab, fresh: false })?;
+                    items.RemoveValueAtIndex(i)?;
+                    items.InsertValueAtIndex(i, &asks)?;
+                }
+                _ => {}
             }
         }
         if ours.is_empty() {
@@ -56,16 +64,24 @@ fn fill(shared: &Arc<Shared>, tab: TabId, args: &ICoreWebView2ContextMenuRequest
         }
         items.InsertValueAtIndex(0, &env.CreateContextMenuItem(&HSTRING::new(), None, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR)?)?;
         for (label, event) in ours.into_iter().rev() {
-            let item = env.CreateContextMenuItem(&HSTRING::from(label), None, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND)?;
-            let s = shared.clone();
-            let mut token = 0;
-            let chosen = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
-                s.send(event.clone());
-                Ok(())
-            }));
-            item.add_CustomItemSelected(&chosen, &mut token)?;
-            items.InsertValueAtIndex(0, &item)?;
+            items.InsertValueAtIndex(0, &item(&env, shared, &label, event)?)?;
         }
     }
     Ok(())
+}
+
+/// An item of ours that says `event` when it is chosen.
+fn item(env: &ICoreWebView2Environment9, shared: &Arc<Shared>, label: &str, event: EngineEvent) -> Result<ICoreWebView2ContextMenuItem> {
+    // SAFETY: valid pointers; the handler runs on this thread.
+    unsafe {
+        let item = env.CreateContextMenuItem(&HSTRING::from(label), None, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND)?;
+        let s = shared.clone();
+        let mut token = 0;
+        let chosen = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+            s.send(event.clone());
+            Ok(())
+        }));
+        item.add_CustomItemSelected(&chosen, &mut token)?;
+        Ok(item)
+    }
 }

@@ -22,7 +22,10 @@ fn the_list_survives_being_saved() {
     assert!(!l.add("example.com"));
     assert!(!l.add("no host"));
     assert!(!l.add(""));
-    assert!(!l.add("localhost"));
+    assert!(!l.add("host"));
+    assert!(l.add("localhost:8080"));
+    assert!(l.has("http://localhost:3000/a"));
+    l.remove("http://localhost");
     assert_eq!(l.to_text(), "example.com,instagram.com,netflix.com,spotify.com");
     assert_eq!(list(&l.to_text()), l);
     assert_eq!(list("").iter().count(), 0);
