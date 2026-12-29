@@ -29,7 +29,7 @@ Kod: `aero-webview` (motor), `aero-app/src/engines.rs` (hangi sekme hangi motord
 **Ana motor olarak** (0.5.0, 28 Aralık 2026)
 
 - `engine.windows` ayarı (varsayılan açık, yeniden başlatınca geçerli). Açıkken `engine.own_sites` listesindekiler ve `chrome://` sayfaları dışında her şey WebView2'de; CEF yerinde duruyor, kullanıcı onaylamadan kaldırılmayacak.
-- Kurallar (`rules.rs`): betik `NavigationStarting` içinde eklenirse çabuk açılan sayfaya yetişmez (example.org'da ilk açılışta hiç, YouTube'da hep yetişti). Bu yüzden `view::navigate` kayıt bitmeden yola çıkmaz. Bağlantıya tıklanan geçişte yol hâlâ eski.
+- Kurallar (`rules.rs`): betik `NavigationStarting` içinde eklenirse çabuk açılan sayfaya yetişmez (example.org'da ilk açılışta hiç, YouTube'da hep yetişti). Bu yüzden `view::navigate` kayıt bitmeden yola çıkmaz. En çok 150 ms bekler (`PATIENCE`): WebView2 kaydın bittiğini ancak o an açık olan sayfa cevap verince söyler. 0.5.0 sınırsız bekliyordu, meşgul sayfadan başka adrese geçiş 7,4 sn sürdü (sınırla 0,2 sn), kilitlenmiş sayfadan hiç çıkılamıyordu. Geç kalan kural, denemede sayfaya yine yetişti (`tests/busy_page.rs`). Bağlantıya tıklanan geçişte yol hâlâ eski.
 - Engellenen istek 403 alır: `fetch(no-cors)` başarılı görünür, denemede `<script>` kullan.
 - Çeviri, okuma ve dil (`world.rs`): CDP ile ayrı dünya. `Runtime.addBinding`'e dünyanın adı verilirse `Runtime.enable` olmadan çalışmaz, numarası verilmeli.
 - Eklenti açılır penceresi: betik kaydedilmeden sayfa istenirse betik hiç çalışmaz. Dark Reader arka planda `windowType: "normal"` sorar, WebView2'de her pencere "popup"; `background.js` bunu düzeltir. Servis betiği uyuyorsa düzeltilemez.

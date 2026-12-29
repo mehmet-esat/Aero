@@ -38,6 +38,8 @@ pub struct View {
     /// `None` until WebView2 has made it. What is asked for before is kept below.
     page: RefCell<Option<(ICoreWebView2Controller, ICoreWebView2)>>,
     url: RefCell<String>,
+    /// Counts where it was sent, and once more when it leaves for there.
+    way: Cell<u32>,
     bounds: Cell<PhysRect>,
     visible: Cell<bool>,
     zoom: Cell<f64>,
@@ -135,6 +137,7 @@ pub fn create(shared: &Arc<Shared>, tab: TabId, parent: isize, rect: PhysRect, u
         host,
         page: RefCell::default(),
         url: RefCell::new(url),
+        way: Cell::new(0),
         bounds: Cell::new(rect),
         visible: Cell::new(false),
         zoom: Cell::new(1.0),
@@ -875,24 +878,40 @@ impl View {
     }
 }
 
+/// So long a page waits for its rules. WebView2 only says that it has them once the page
+/// there now answers: a busy one takes seconds, one that hangs never does.
+const PATIENCE: Duration = Duration::from_millis(150);
+
+/// Off to where `navigate` sent it, unless it has left, was sent elsewhere or closed.
+fn leave(shared: &Arc<Shared>, tab: TabId, way: u32) {
+    let Some(v) = get(tab).filter(|v| v.way.get() == way) else { return };
+    v.way.set(way + 1);
+    // Its processes died meanwhile: the new page goes there by itself.
+    let Some(page) = v.page() else { return fill(shared, tab) };
+    let url = v.url.borrow().clone();
+    // SAFETY: the text outlives the call.
+    if let Err(e) = unsafe { page.Navigate(&HSTRING::from(url)) } {
+        failed(shared, tab, &e);
+    }
+}
+
 /// Also brings back a page whose processes have died.
 pub fn navigate(shared: &Arc<Shared>, tab: TabId, url: String) {
     let Some(v) = get(tab) else { return };
     *v.url.borrow_mut() = url.clone();
+    let way = v.way.get() + 1;
+    v.way.set(way);
     match v.page() {
-        Some(p) => {
-            let (s, to) = (shared.clone(), url.clone());
-            let go = move || {
-                // Sent somewhere else, or closed, in the meantime.
-                if get(tab).is_none_or(|v| *v.url.borrow() != to) {
-                    return;
-                }
-                // SAFETY: the text outlives the call.
-                if let Err(e) = unsafe { p.Navigate(&HSTRING::from(to.as_str())) } {
-                    failed(&s, tab, &e);
-                }
-            };
-            rules::prepare(shared, &v, &url, false, Box::new(go));
+        Some(_) => {
+            let s = shared.clone();
+            rules::prepare(shared, &v, &url, false, Box::new(move || leave(&s, tab, way)));
+            if v.way.get() == way {
+                let s = shared.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(PATIENCE);
+                    s.jobs.post(move |s| leave(s, tab, way));
+                });
+            }
         }
         None => fill(shared, tab),
     }
