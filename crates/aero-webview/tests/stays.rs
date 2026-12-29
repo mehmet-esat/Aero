@@ -79,7 +79,7 @@ fn a_failure_is_heard_before_the_end_of_loading() {
     let Some(b) = Browser::new(answer) else { return };
     b.open("first");
     titled(&b, "first");
-    for (url, why) in [(b.at("empty"), "HTTP 500"), ("http://localhost:65432/".into(), "ERR_CONNECTION_REFUSED")] {
+    for (url, why) in [(b.at("empty"), "HTTP 500"), ("http://localhost:65432/".into(), "ERR_")] {
         b.engine.navigate(TAB, &url);
         let mut began = false;
         let first = b.hear(Duration::from_secs(10), |ev| match ev {
@@ -91,8 +91,11 @@ fn a_failure_is_heard_before_the_end_of_loading() {
             }
             _ => None,
         });
-        assert_eq!(first, Some((url, why.into())));
+        assert!(first.as_ref().is_some_and(|(at, text)| *at == url && text.starts_with(why)), "{first:?}");
     }
+    // WebView2 leaves this reason out; it is told as soon as it is found.
+    let named = b.hear(Duration::from_secs(5), |ev| matches!(ev, EngineEvent::LoadError { text, .. } if text == "ERR_CONNECTION_REFUSED").then_some(()));
+    assert!(named.is_some());
 }
 
 /// The page the user has clicked on may ask before it is left.

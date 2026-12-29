@@ -427,6 +427,8 @@ pub const DE: Language = Language {
         ("Finished, {0}", "Fertig, {0}"),
         ("Cancelled", "Abgebrochen"),
         ("Could not be downloaded", "Herunterladen fehlgeschlagen"),
+        ("Windows does not know this file and waits for your answer.", "Windows kennt diese Datei nicht und wartet auf deine Antwort."),
+        ("Decide", "Entscheiden"),
         ("The picture could not be opened: {0}", "Das Bild konnte nicht geöffnet werden: {0}"),
         ("The picture could not be saved.", "Das Bild konnte nicht gespeichert werden."),
         ("Open link in a new tab", "Link in neuem Tab öffnen"),

@@ -427,6 +427,8 @@ pub const RU: Language = Language {
         ("Finished, {0}", "Готово, {0}"),
         ("Cancelled", "Отменено"),
         ("Could not be downloaded", "Не удалось скачать"),
+        ("Windows does not know this file and waits for your answer.", "Windows не знает этот файл и ждёт вашего решения."),
+        ("Decide", "Решить"),
         ("The picture could not be opened: {0}", "Не удалось открыть картинку: {0}"),
         ("The picture could not be saved.", "Не удалось сохранить картинку."),
         ("Open link in a new tab", "Открыть ссылку в новой вкладке"),

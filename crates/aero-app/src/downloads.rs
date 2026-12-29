@@ -30,13 +30,18 @@ impl Downloads {
         }
     }
 
+    /// Those that have not ended.
     pub fn running(&self) -> usize {
-        self.list.iter().filter(|d| d.state == DownloadState::Running).count()
+        self.list.iter().filter(|d| open(d)).count()
     }
 
     pub fn clear_finished(&mut self) {
-        self.list.retain(|d| d.state == DownloadState::Running);
+        self.list.retain(open);
     }
+}
+
+fn open(d: &Download) -> bool {
+    matches!(d.state, DownloadState::Running | DownloadState::Held)
 }
 
 pub fn file_name(d: &Download) -> String {
@@ -47,6 +52,7 @@ pub fn status_text(d: &Download) -> String {
     match (d.state, d.total) {
         (DownloadState::Running, Some(t)) => format!("{} / {}", size_text(d.received), size_text(t)),
         (DownloadState::Running, None) => size_text(d.received),
+        (DownloadState::Held, _) => tr("Windows does not know this file and waits for your answer.").into(),
         (DownloadState::Done, _) => tr_with("Finished, {0}", &[&size_text(d.received)]),
         (DownloadState::Canceled, _) => tr("Cancelled").into(),
         (DownloadState::Failed, _) => tr("Could not be downloaded").into(),

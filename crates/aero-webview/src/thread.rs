@@ -114,6 +114,7 @@ unsafe extern "system" fn on_job(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_TIMER => {
             view::followed();
+            crate::download::look();
             LRESULT(0)
         }
         // SAFETY: passed on as it came.

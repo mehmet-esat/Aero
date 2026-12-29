@@ -321,6 +321,10 @@ impl Engine for WebViewEngine {
         self.post(move |_| download::cancel(id));
     }
 
+    fn review_downloads(&self, tab: TabId) {
+        self.post(move |_| download::review(tab));
+    }
+
     fn answer_permission(&self, id: u64, answer: PermissionAnswer) {
         self.post(move |_| permission::answer(id, answer));
     }

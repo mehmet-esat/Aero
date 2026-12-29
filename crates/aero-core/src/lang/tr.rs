@@ -427,6 +427,8 @@ pub const TR: Language = Language {
         ("Finished, {0}", "Tamamlandı, {0}"),
         ("Cancelled", "İptal edildi"),
         ("Could not be downloaded", "İndirilemedi"),
+        ("Windows does not know this file and waits for your answer.", "Windows bu dosyayı tanımıyor, kararını bekliyor."),
+        ("Decide", "Karar ver"),
         ("The picture could not be opened: {0}", "Resim açılamadı: {0}"),
         ("The picture could not be saved.", "Resim kaydedilemedi."),
         ("Open link in a new tab", "Bağlantıyı yeni sekmede aç"),

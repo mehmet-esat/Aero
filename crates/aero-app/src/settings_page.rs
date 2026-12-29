@@ -18,6 +18,11 @@ pub const PASSWORDS_URL: &str = "chrome://password-manager/passwords";
 /// Chromium's own: with a time range, and it knows all that sites can store.
 pub const CLEAR_URL: &str = "chrome://settings/clearBrowserData";
 
+/// Names of the page and of parts of it, see `Aero::field`.
+pub const LIST: &str = "settings";
+pub const PRIVACY: &str = "privacy";
+pub const EXTENSIONS: &str = "extensions";
+
 pub fn view(s: &Aero) -> El<'_> {
     let st = &s.settings;
     let on_off = |on: bool, msg: fn(bool) -> Message| chips([(tr("On"), on, msg(true)), (tr("Off"), !on, msg(false))]);
@@ -99,10 +104,10 @@ pub fn view(s: &Aero) -> El<'_> {
         section(tr("Blocking"), column![blocking, guard].spacing(12)),
         s.engine.has_second().then(|| section(tr("Engine"), compat(s))),
         // A private window runs without them, and without the profile's passwords.
-        (!s.private).then(|| section(tr("Extensions"), extensions(s))),
+        (!s.private).then(|| container(section(tr("Extensions"), extensions(s))).id(s.field(EXTENSIONS))),
         section(tr("Site permissions"), asked),
         (!s.private).then(|| section(tr("Sync"), syncing(s))),
-        (!s.private).then(|| section(tr("Privacy"), column![
+        (!s.private).then(|| container(section(tr("Privacy"), column![
             if web_main(s) {
                 let wipe = if s.passwords_asked { tr("Are you sure? Delete") } else { tr("Delete all") };
                 item(
@@ -138,7 +143,7 @@ pub fn view(s: &Aero) -> El<'_> {
                 tr("Address suggestions are reset as well. Cookies and bookmarks stay."),
                 chips([(clear, s.clear_asked, Message::ClearHistory)]),
             ),
-        ].spacing(18))),
+        ].spacing(18))).id(s.field(PRIVACY))),
         (!s.private && update::possible()).then(|| section(tr("Updates"), updates(s))),
         section(tr("About"), about()),
     ]
@@ -147,6 +152,7 @@ pub fn view(s: &Aero) -> El<'_> {
 
     smooth(
         scrollable(container(page).center_x(Length::Fill).padding(Padding { top: 34.0, right: 30.0, bottom: 40.0, left: 30.0 }))
+            .id(s.field(LIST))
             .width(Length::Fill)
             .height(Length::Fill),
     )

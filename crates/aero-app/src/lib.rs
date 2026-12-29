@@ -15,6 +15,7 @@ mod home;
 mod icons;
 mod permissions;
 mod report;
+mod reveal;
 mod secret;
 mod settings;
 mod setup;

@@ -464,6 +464,8 @@ pub enum Message {
     WipeCompat,
     WipePasswords,
     OpenSettings,
+    /// At this part of them.
+    OpenSettingsAt(&'static str),
     FindInput(String),
     FindSubmit,
     FindStep(bool),
@@ -480,6 +482,8 @@ pub enum Message {
     Minimize,
     Maximize,
     CancelDownload(u32),
+    /// The engine's own list, where a file it does not know is kept or deleted.
+    ReviewDownloads,
     ShowDownload(PathBuf),
     ClearDownloads,
     Answer(u64, Choice),
@@ -2496,6 +2500,10 @@ impl Aero {
                 self.passwords_asked = !self.passwords_asked;
             }
             Message::OpenSettings => return self.open_settings(),
+            Message::OpenSettingsAt(part) => {
+                let (list, part) = (self.field(crate::settings_page::LIST), self.field(part));
+                return self.open_settings().chain(crate::reveal::reveal(list, part));
+            }
             Message::FindInput(text) => {
                 let Some(id) = self.active_id() else { return Task::none() };
                 if text.is_empty() {
@@ -2531,6 +2539,25 @@ impl Aero {
             Message::Minimize => return self.window.map_or_else(Task::none, |id| window::minimize(id, true)),
             Message::Maximize => return self.window.map_or_else(Task::none, window::toggle_maximize),
             Message::CancelDownload(id) => self.engine.cancel_download(id),
+            Message::ReviewDownloads => {
+                self.drop_panel();
+                // It lies over a page of WebView2.
+                let fits = |a: &Self, id: TabId| a.created.contains(&id) && a.engine.is_second(id) && a.views.get(&id).is_some_and(|v| v.error.is_none());
+                let here = self.active_id().filter(|id| fits(self, *id));
+                let near = || self.tabs.iter().map(|t| t.id).find(|id| fits(self, *id));
+                let (id, task) = match here.or_else(near) {
+                    Some(id) => {
+                        self.tabs.activate(id);
+                        (id, self.show_active())
+                    }
+                    None => {
+                        let id = self.tabs.open(Some("about:blank".into()), true);
+                        (id, self.opened(id, true))
+                    }
+                };
+                self.engine.review_downloads(id);
+                return task;
+            }
             Message::ShowDownload(path) => downloads::show_in_folder(&path),
             Message::ClearDownloads => self.downloads.clear_finished(),
             Message::Answer(id, choice) => {

@@ -1133,6 +1133,7 @@ fn download_row(d: &Download) -> El<'_> {
     let running = d.state == DownloadState::Running;
     let act = match d.state {
         DownloadState::Running => Some(action(tr("Stop"), false, Message::CancelDownload(d.id))),
+        DownloadState::Held => Some(action(tr("Decide"), true, Message::ReviewDownloads)),
         DownloadState::Done => Some(action(tr("Show in folder"), false, Message::ShowDownload(d.path.clone()))),
         _ => None,
     };
@@ -1214,7 +1215,7 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             if !s.private {
                 // For WebView2 the settings do it.
                 let open = match settings_page::web_main(s) {
-                    true => Message::OpenSettings,
+                    true => Message::OpenSettingsAt(settings_page::PRIVACY),
                     false => Message::OpenOwn(settings_page::PASSWORDS_URL.into()),
                 };
                 items.push(option(tr("Passwords").into(), open));
@@ -1222,7 +1223,7 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
             items.push(option(tr("Bookmarks").into(), Message::TogglePanel(Panel::Bookmarks)));
             items.push(option(with_keys(tr("History"), "Ctrl+H"), Message::TogglePanel(Panel::History)));
             let clear = if settings_page::web_main(s) && !s.private {
-                Message::OpenSettings
+                Message::OpenSettingsAt(settings_page::PRIVACY)
             } else {
                 Message::OpenOwn(settings_page::CLEAR_URL.into())
             };
@@ -1294,7 +1295,7 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                 items.push(note(tr("The changes take effect when Aero restarts. Your tabs open again.")));
                 items.push(option(tr("Restart Aero").into(), Message::Restart));
             }
-            items.push(option(tr("Manage extensions").into(), Message::OpenSettings));
+            items.push(option(tr("Manage extensions").into(), Message::OpenSettingsAt(settings_page::EXTENSIONS)));
             tr("Extensions")
         }
         Panel::Memory => {

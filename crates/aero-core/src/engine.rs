@@ -73,6 +73,8 @@ pub struct ViewShape {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DownloadState {
     Running,
+    /// All here, but the engine asks whether to keep a file it does not know.
+    Held,
     Done,
     Canceled,
     Failed,
@@ -322,6 +324,8 @@ pub trait Engine: Send + Sync {
     fn open_dev_tools(&self, tab: TabId);
     fn set_download_dir(&self, dir: PathBuf);
     fn cancel_download(&self, id: u32);
+    /// Shows the engine's own list over a page, for files that are [`DownloadState::Held`].
+    fn review_downloads(&self, _tab: TabId) {}
     fn answer_permission(&self, id: u64, answer: PermissionAnswer);
     /// Drops an answer the engine itself remembers for `origin`.
     fn forget_permission(&self, origin: &str, kind: Permission);

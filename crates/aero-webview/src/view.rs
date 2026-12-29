@@ -46,6 +46,8 @@ pub struct View {
     course: Cell<u64>,
     /// WebView2 shows a page of its own: there was no answer, or an empty one that failed.
     blank: Cell<bool>,
+    /// What was said of the page that failed, as long as nothing else is shown.
+    trouble: RefCell<Option<EngineEvent>>,
     /// The page asks whether it may be left.
     asks: Cell<bool>,
     /// Counts the attempts to close the tab, see `ask_to_close`.
@@ -151,6 +153,7 @@ pub fn create(shared: &Arc<Shared>, tab: TabId, parent: isize, rect: PhysRect, u
         bound: Cell::new(false),
         course: Cell::new(0),
         blank: Cell::new(false),
+        trouble: RefCell::default(),
         asks: Cell::new(false),
         closing: Cell::new(0),
         bounds: Cell::new(rect),
@@ -427,6 +430,7 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
                 return Ok(());
             }
             v.committed.set(true);
+            v.trouble.take();
             s.send(EngineEvent::LoadStart { tab });
             s.send(EngineEvent::Progress { tab, done: 0.4 });
         });
@@ -453,7 +457,11 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
             if !fine && !broken_off {
                 // Before the end of loading, with which the shell writes a visit down.
                 let (url, text) = (v.from.borrow().clone(), if status >= 400 { format!("HTTP {status}") } else { reason(why).into() });
-                s.send(EngineEvent::LoadError { tab, url, code: why.0, text });
+                let vague = text == VAGUE;
+                v.failed(&s, EngineEvent::LoadError { tab, url, code: why.0, text });
+                if vague {
+                    name_trouble(&s, &v);
+                }
             }
             v.set_loading(&s, false);
             s.send(EngineEvent::Blocked { tab, count: v.blocked.get() });
@@ -612,9 +620,15 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
         on!(shared, tab, page4, add_DownloadStarting, DownloadStartingEventHandler, |s, v, args| {
             let Some(args) = args else { return Ok(()) };
             download::starting(&s, tab, &args)?;
-            if !v.committed.get() {
+            if !v.committed.get() && v.trouble.borrow().is_none() {
                 // The tab was opened by a link that turned out to be a file.
                 s.jobs.post(move |s| close(s, tab, false));
+            }
+        });
+        let page9: ICoreWebView2_9 = page.cast()?;
+        on!(shared, tab, page9, add_IsDefaultDownloadDialogOpenChanged, IsDefaultDownloadDialogOpenChangedEventHandler, |_s, v, _args| {
+            if let Some(p) = v.page() {
+                download::dialog_changed(tab, &p.cast()?);
             }
         });
         let page8: ICoreWebView2_8 = page.cast()?;
@@ -685,8 +699,29 @@ fn reason(why: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => "ERR_CERT_INVALID",
         COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE => "ERR_CONNECTION_REFUSED",
         COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE => "ERR_EMPTY_RESPONSE",
-        _ => "ERR_FAILED",
+        _ => VAGUE,
     }
+}
+
+/// Said where WebView2 knows no reason.
+const VAGUE: &str = "ERR_FAILED";
+
+/// WebView2 often leaves the reason out, though its own page, which lies
+/// hidden under Aero's, names it.
+fn name_trouble(shared: &Arc<Shared>, v: &View) {
+    let (Some(page), s, tab, course) = (v.page(), shared.clone(), v.tab, v.course.get()) else { return };
+    let done = ExecuteScriptCompletedHandler::create(Box::new(move |_, said| {
+        let name = said.trim_matches('"');
+        let Some(v) = get(tab).filter(|v| v.blank.get() && v.course.get() == course && name.starts_with("ERR_")) else { return Ok(()) };
+        let old = v.trouble.borrow().clone();
+        if let Some(EngineEvent::LoadError { url, code, .. }) = old {
+            v.failed(&s, EngineEvent::LoadError { tab, url, code, text: name.into() });
+        }
+        Ok(())
+    }));
+    let look = w!("(document.body?.innerText.match(/ERR_[A-Z_]+/) ?? [''])[0]");
+    // SAFETY: valid pointers.
+    let _ = unsafe { page.ExecuteScript(look, &done) };
 }
 
 impl View {
@@ -715,7 +750,21 @@ impl View {
     }
 
     /// The shell shows an address as soon as the user goes there. The page did not.
+    fn failed(&self, shared: &Shared, what: EngineEvent) {
+        *self.trouble.borrow_mut() = Some(what.clone());
+        shared.send(what);
+    }
+
     fn still_here(&self, shared: &Shared) {
+        if let Some(e) = self.trouble.borrow().clone().filter(|_| self.blank.get() && !self.retired.get()) {
+            // What is still here is a page that could not be opened.
+            if let EngineEvent::LoadError { url, .. } = &e {
+                *self.from.borrow_mut() = url.clone();
+                shared.send(EngineEvent::AddressChanged { tab: self.tab, url: url.clone() });
+            }
+            shared.send(e);
+            return;
+        }
         let url = self.source();
         if self.committed.get() && !self.retired.get() && !url.is_empty() {
             *self.from.borrow_mut() = url.clone();

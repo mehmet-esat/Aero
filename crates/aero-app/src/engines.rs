@@ -647,6 +647,10 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
         self.engine(id >= aero_webview::FIRST_DOWNLOAD).cancel_download(id);
     }
 
+    fn review_downloads(&self, tab: TabId) {
+        self.on(tab, |e, v| e.review_downloads(v));
+    }
+
     fn answer_permission(&self, id: u64, answer: PermissionAnswer) {
         self.engine(id >= aero_webview::FIRST_ASK).answer_permission(id, answer);
     }

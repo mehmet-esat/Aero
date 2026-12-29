@@ -43,6 +43,11 @@ impl Browser {
                         let asked = String::from_utf8_lossy(&asked[..n]);
                         let Some(said) = answer(asked.split(' ').nth(1).unwrap_or_default()) else { continue };
                         let _ = s.write_all(said.as_bytes());
+                        if said.contains("Connection: close") {
+                            // Long enough for the browser to have seen what there is.
+                            std::thread::sleep(Duration::from_millis(800));
+                            return;
+                        }
                     }
                 });
             }
