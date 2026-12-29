@@ -40,6 +40,16 @@ pub struct View {
     url: RefCell<String>,
     /// Counts where it was sent, and once more when it leaves for there.
     way: Cell<u32>,
+    /// `leave` has sent the page off, and it has not started yet.
+    bound: Cell<bool>,
+    /// The navigation under way or the last one; 0 if Aero itself has refused it.
+    course: Cell<u64>,
+    /// WebView2 shows a page of its own: there was no answer, or an empty one that failed.
+    blank: Cell<bool>,
+    /// The page asks whether it may be left.
+    asks: Cell<bool>,
+    /// Counts the attempts to close the tab, see `ask_to_close`.
+    closing: Cell<u32>,
     bounds: Cell<PhysRect>,
     visible: Cell<bool>,
     zoom: Cell<f64>,
@@ -138,6 +148,11 @@ pub fn create(shared: &Arc<Shared>, tab: TabId, parent: isize, rect: PhysRect, u
         page: RefCell::default(),
         url: RefCell::new(url),
         way: Cell::new(0),
+        bound: Cell::new(false),
+        course: Cell::new(0),
+        blank: Cell::new(false),
+        asks: Cell::new(false),
+        closing: Cell::new(0),
         bounds: Cell::new(rect),
         visible: Cell::new(false),
         zoom: Cell::new(1.0),
@@ -355,6 +370,8 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
         on!(shared, tab, page, add_NavigationStarting, NavigationStartingEventHandler, |s, v, args| {
             let Some(args) = args else { return Ok(()) };
             let url = text(|p| args.Uri(p));
+            v.bound.set(false);
+            v.course.set(0);
             if v.retired.get() {
                 return Ok(());
             }
@@ -371,6 +388,9 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
                 s.send(EngineEvent::ChangesEngine { tab, url });
                 return Ok(());
             }
+            let mut course = 0;
+            args.NavigationId(&mut course)?;
+            v.course.set(course);
             rules::prepare(&s, &v, &url, false, Box::new(|| {}));
             *v.from.borrow_mut() = url;
             v.set_loading(&s, true);
@@ -402,7 +422,8 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
             v.capturing.set(false);
             v.find.take();
             permission::drop_asks(&s, tab);
-            if v.retired.get() || args.is_some_and(|a| flag(|b| a.IsErrorPage(b))) {
+            v.blank.set(args.is_some_and(|a| flag(|b| a.IsErrorPage(b))));
+            if v.retired.get() || v.blank.get() {
                 return Ok(());
             }
             v.committed.set(true);
@@ -415,22 +436,34 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
         });
         on!(shared, tab, page, add_NavigationCompleted, NavigationCompletedEventHandler, |s, v, args| {
             let Some(args) = args else { return Ok(()) };
-            v.set_loading(&s, false);
+            let (mut why, mut status, mut course) = (COREWEBVIEW2_WEB_ERROR_STATUS::default(), 0, 0);
+            args.WebErrorStatus(&mut why)?;
+            args.NavigationId(&mut course)?;
+            let broken_off = why == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED || why == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED;
+            let now = v.course.get();
+            if broken_off && (v.bound.get() || (now != 0 && now != course)) {
+                // Another one has taken its place.
+                return Ok(());
+            }
             if v.retired.get() {
                 return Ok(());
             }
-            let (mut why, mut status) = (COREWEBVIEW2_WEB_ERROR_STATUS::default(), 0);
-            args.WebErrorStatus(&mut why)?;
             args.cast::<ICoreWebView2NavigationCompletedEventArgs2>()?.HttpStatusCode(&mut status)?;
+            let fine = flag(|b| args.IsSuccess(b)) || (status >= 400 && !v.blank.get());
+            if !fine && !broken_off {
+                // Before the end of loading, with which the shell writes a visit down.
+                let (url, text) = (v.from.borrow().clone(), if status >= 400 { format!("HTTP {status}") } else { reason(why).into() });
+                s.send(EngineEvent::LoadError { tab, url, code: why.0, text });
+            }
+            v.set_loading(&s, false);
             s.send(EngineEvent::Blocked { tab, count: v.blocked.get() });
-            if flag(|b| args.IsSuccess(b)) || status >= 400 {
+            if fine {
                 s.send(EngineEvent::LoadEnd { tab, http_status: status });
                 if v.popup.is_none() {
                     world::look(&s, &v);
                 }
-            } else if why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED && why != COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED {
-                let url = v.from.borrow().clone();
-                s.send(EngineEvent::LoadError { tab, url, code: why.0, text: reason(why).into() });
+            } else if broken_off && now != 0 {
+                v.still_here(&s);
             }
         });
         on!(shared, tab, page, add_HistoryChanged, HistoryChangedEventHandler, |s, v, _args| {
@@ -465,6 +498,23 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
             let kind = if dangerous { PopupKind::Tab { foreground: true } } else { kind };
             s.send(EngineEvent::OpenRequested { opener: tab, url, kind });
         });
+        cdp::on(page, "Page.javascriptDialogOpening", move |said| {
+            if let Some(v) = get(tab).filter(|_| said["type"] == "beforeunload") {
+                v.asks.set(true);
+            }
+        })?;
+        let s = shared.clone();
+        cdp::on(page, "Page.javascriptDialogClosed", move |said| {
+            let Some(v) = get(tab).filter(|v| v.asks.replace(false)) else { return };
+            if said["result"] == false {
+                // The user stays; WebView2 says nothing of it.
+                v.bound.set(false);
+                v.closing.set(v.closing.get() + 1);
+                v.set_loading(&s, false);
+                v.still_here(&s);
+            }
+        })?;
+        cdp::call(page, "Page.enable", &json!({}), |_| {});
         on!(shared, tab, page, add_WindowCloseRequested, WindowCloseRequestedEventHandler, |s, _v, _args| {
             // Not from within its own report.
             s.jobs.post(move |s| close(s, tab, false));
@@ -633,6 +683,8 @@ fn reason(why: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED => "ERR_CERT_DATE_INVALID",
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED => "ERR_CERT_REVOKED",
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => "ERR_CERT_INVALID",
+        COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE => "ERR_CONNECTION_REFUSED",
+        COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE => "ERR_EMPTY_RESPONSE",
         _ => "ERR_FAILED",
     }
 }
@@ -660,6 +712,15 @@ impl View {
     fn set_loading(&self, shared: &Shared, on: bool) {
         self.loading.set(on);
         self.report_loading(shared);
+    }
+
+    /// The shell shows an address as soon as the user goes there. The page did not.
+    fn still_here(&self, shared: &Shared) {
+        let url = self.source();
+        if self.committed.get() && !self.retired.get() && !url.is_empty() {
+            *self.from.borrow_mut() = url.clone();
+            shared.send(EngineEvent::AddressChanged { tab: self.tab, url });
+        }
     }
 
     fn report_loading(&self, shared: &Shared) {
@@ -889,6 +950,7 @@ fn leave(shared: &Arc<Shared>, tab: TabId, way: u32) {
     // Its processes died meanwhile: the new page goes there by itself.
     let Some(page) = v.page() else { return fill(shared, tab) };
     let url = v.url.borrow().clone();
+    v.bound.set(true);
     // SAFETY: the text outlives the call.
     if let Err(e) = unsafe { page.Navigate(&HSTRING::from(url)) } {
         failed(shared, tab, &e);
@@ -915,6 +977,31 @@ pub fn navigate(shared: &Arc<Shared>, tab: TabId, url: String) {
         }
         None => fill(shared, tab),
     }
+}
+
+/// So long a page has to say whether it wants to ask before it is closed.
+const LAST_WORD: Duration = Duration::from_millis(700);
+
+/// Closes a tab for the user, unless its page asks and the user stays.
+pub fn ask_to_close(shared: &Arc<Shared>, tab: TabId) {
+    let Some(v) = get(tab) else { return };
+    // A page out of sight could not show its question.
+    if v.page().is_none() || !v.committed.get() || !v.visible.get() || v.popup.is_some() || v.asks.get() {
+        return close(shared, tab, false);
+    }
+    let turn = v.closing.get() + 1;
+    v.closing.set(turn);
+    // Ends in `WindowCloseRequested`.
+    v.call("Page.close", "{}");
+    let s = shared.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(LAST_WORD);
+        s.jobs.post(move |s| {
+            if get(tab).is_some_and(|v| v.closing.get() == turn && !v.asks.get()) {
+                close(s, tab, false);
+            }
+        });
+    });
 }
 
 pub fn close(shared: &Arc<Shared>, tab: TabId, slept: bool) {

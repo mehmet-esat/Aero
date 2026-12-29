@@ -250,7 +250,7 @@ impl Engine for WebViewEngine {
     }
 
     fn close_tab(&self, tab: TabId) {
-        self.post(move |s| view::close(s, tab, false));
+        self.post(move |s| view::ask_to_close(s, tab));
     }
 
     fn sleep_tab(&self, tab: TabId, asked: bool) {
