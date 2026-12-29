@@ -2,7 +2,7 @@
 
 A web browser for Windows 11 that aims to use little memory. Pages open in the WebView2 that comes with Windows; a second Chromium, through CEF, is included and can be chosen in the settings. The interface is written in Rust with iced and drawn without a web page of its own. It speaks English, Turkish, German, French, Spanish and Russian.
 
-**Status:** version 0.5.0.
+**Status:** version 0.5.1.
 
 ![The home page of Aero: a large clock, a search field and a bar of sites over a photo of a glacier, with two tab groups in the title bar](docs/images/home.webp)
 
