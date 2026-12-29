@@ -224,7 +224,7 @@ pub const FR: Language = Language {
         ("Translation", "Traduction"),
         ("Put unused tabs to sleep", "Mettre en veille les onglets inutilisés"),
         ("Memory limit", "Limite de mémoire"),
-        ("Above it, the tab you have not looked at for the longest time sleeps earlier.", "Au-delà, l’onglet délaissé depuis le plus longtemps s’endort plus tôt."),
+        ("Above it, the tab you have not looked at for the longest time sleeps earlier, but not within 5 minutes.", "Au-delà, l’onglet délaissé depuis le plus longtemps s’endort plus tôt, mais pas avant 5 minutes."),
         ("Site permissions", "Autorisations des sites"),
         ("Sync", "Synchronisation"),
         ("Saved passwords", "Mots de passe enregistrés"),

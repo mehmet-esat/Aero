@@ -224,7 +224,7 @@ pub const ES: Language = Language {
         ("Translation", "Traducción"),
         ("Put unused tabs to sleep", "Suspender las pestañas sin usar"),
         ("Memory limit", "Límite de memoria"),
-        ("Above it, the tab you have not looked at for the longest time sleeps earlier.", "Al superarlo, la pestaña que llevas más tiempo sin mirar se suspende antes."),
+        ("Above it, the tab you have not looked at for the longest time sleeps earlier, but not within 5 minutes.", "Al superarlo, la pestaña que llevas más tiempo sin mirar se suspende antes, pero no antes de 5 minutos."),
         ("Site permissions", "Permisos de los sitios"),
         ("Sync", "Sincronización"),
         ("Saved passwords", "Contraseñas guardadas"),

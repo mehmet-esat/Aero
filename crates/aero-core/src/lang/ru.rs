@@ -224,7 +224,7 @@ pub const RU: Language = Language {
         ("Translation", "Перевод"),
         ("Put unused tabs to sleep", "Усыплять неиспользуемые вкладки"),
         ("Memory limit", "Предел памяти"),
-        ("Above it, the tab you have not looked at for the longest time sleeps earlier.", "При превышении раньше засыпает вкладка, которую дольше всего не открывали."),
+        ("Above it, the tab you have not looked at for the longest time sleeps earlier, but not within 5 minutes.", "При превышении раньше засыпает вкладка, которую дольше всего не открывали, но не ранее чем через 5 минут."),
         ("Site permissions", "Разрешения сайтов"),
         ("Sync", "Синхронизация"),
         ("Saved passwords", "Сохранённые пароли"),

@@ -4,9 +4,9 @@ use crate::ids::TabId;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// Over budget, a tab left more recently than this still stays loaded, so
-/// switching back and forth does not reload pages.
-const MIN_IDLE: Duration = Duration::from_secs(60);
+/// Over budget, a tab left more recently than this still stays loaded. One video page
+/// alone can be over it: videos opened to be watched next must not sleep before that.
+const MIN_IDLE: Duration = Duration::from_secs(5 * 60);
 
 /// A process that hardly works gives back what it holds beyond this.
 const RESTING_GROWN: u64 = 10 << 20;

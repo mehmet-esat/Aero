@@ -36,28 +36,28 @@ fn sleeps_all_idle_beyond_threshold() {
 #[test]
 fn over_budget_adds_one_lru() {
     let n = now();
-    let tabs = [tab(1, 700, n), tab(2, 120, n), tab(3, 300, n)];
+    let tabs = [tab(1, 700, n), tab(2, 320, n), tab(3, 400, n)];
     assert_eq!(tabs_to_sleep(&tabs, n, 301 * MIB, &policy()), [TabId(1), TabId(3)]);
 }
 
 #[test]
 fn under_budget_and_fresh_returns_empty() {
     let n = now();
-    assert!(tabs_to_sleep(&[tab(1, 120, n), tab(2, 300, n)], n, 300 * MIB, &policy()).is_empty());
+    assert!(tabs_to_sleep(&[tab(1, 320, n), tab(2, 400, n)], n, 300 * MIB, &policy()).is_empty());
 }
 
 #[test]
 fn over_budget_spares_tabs_left_a_moment_ago() {
     let n = now();
-    assert!(tabs_to_sleep(&[tab(1, 5, n), tab(2, 59, n)], n, 900 * MIB, &policy()).is_empty());
-    assert_eq!(tabs_to_sleep(&[tab(1, 5, n), tab(2, 60, n)], n, 900 * MIB, &policy()), [TabId(2)]);
+    assert!(tabs_to_sleep(&[tab(1, 5, n), tab(2, 299, n)], n, 900 * MIB, &policy()).is_empty());
+    assert_eq!(tabs_to_sleep(&[tab(1, 5, n), tab(2, 300, n)], n, 900 * MIB, &policy()), [TabId(2)]);
 }
 
 #[test]
 fn already_sleeping_ignored() {
     let n = now();
     let asleep = TabActivity { sleeping: true, ..tab(1, 5000, n) };
-    assert_eq!(tabs_to_sleep(&[asleep, tab(2, 90, n)], n, 900 * MIB, &policy()), [TabId(2)]);
+    assert_eq!(tabs_to_sleep(&[asleep, tab(2, 320, n)], n, 900 * MIB, &policy()), [TabId(2)]);
 }
 
 #[test]

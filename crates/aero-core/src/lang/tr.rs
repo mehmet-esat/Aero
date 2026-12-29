@@ -224,7 +224,7 @@ pub const TR: Language = Language {
         ("Translation", "Çeviri"),
         ("Put unused tabs to sleep", "Kullanılmayan sekmeyi uyut"),
         ("Memory limit", "Bellek sınırı"),
-        ("Above it, the tab you have not looked at for the longest time sleeps earlier.", "Aşılınca en uzun süredir bakılmayan sekme daha erken uyur."),
+        ("Above it, the tab you have not looked at for the longest time sleeps earlier, but not within 5 minutes.", "Aşılınca en uzun süredir bakılmayan sekme daha erken uyur, ama 5 dakika dolmadan uyumaz."),
         ("Site permissions", "Site izinleri"),
         ("Sync", "Eşitleme"),
         ("Saved passwords", "Kayıtlı parolalar"),

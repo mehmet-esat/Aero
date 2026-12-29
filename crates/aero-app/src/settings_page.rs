@@ -94,7 +94,7 @@ pub fn view(s: &Aero) -> El<'_> {
         section(tr("Translation"), translation(s)),
         section(tr("Memory"), column![
             item(tr("Put unused tabs to sleep"), tr("A sleeping tab uses no memory and loads again when you click it."), chips(sleep)),
-            item(tr("Memory limit"), tr("Above it, the tab you have not looked at for the longest time sleeps earlier."), chips(memory)),
+            item(tr("Memory limit"), tr("Above it, the tab you have not looked at for the longest time sleeps earlier, but not within 5 minutes."), chips(memory)),
         ].spacing(18)),
         section(tr("Blocking"), column![blocking, guard].spacing(12)),
         s.engine.has_second().then(|| section(tr("Engine"), compat(s))),

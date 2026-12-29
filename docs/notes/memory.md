@@ -57,7 +57,7 @@ Hepsi release, reklam engelleyici açık. "Önce" = 0.1.1 ve aynı bayraklarla d
 |---|---|---|---|---|
 | 398,0 | 351,9 | 303,0 | 215,2 | 215,0 MB |
 
-- Hedef uyutma sayesinde tutuyor. İlk 75 saniyede toplam 300 MB'nin üstünde: bir sekme en az 60 sn kullanılmadan uyutulmaz (`MIN_IDLE`) ve sınır aşılınca her 30 sn'de bir tek sekme uyutulur.
+- Hedef uyutma sayesinde tutuyor. İlk 75 saniyede toplam 300 MB'nin üstünde: bir sekme en az 60 sn kullanılmadan uyutulmaz (`MIN_IDLE`; 29 Aralık 2026'dan beri 5 dakika, çünkü tek bir YouTube sayfası sınırı aşıyor ve sıraya açılan videolar izlenmeden uyuyordu) ve sınır aşılınca her 30 sn'de bir tek sekme uyutulur.
 - Uyutma kapalıyken hedef **aşılıyor** (345 MB). En büyük süreçler sayfaların renderer'ları (80,6 ve 66,9 MB), sonra ana süreç (53 MB) ve GPU süreci (39,6 MB).
 
 v0.1.0 (sandbox açık): 26. sn 425,6 · 52. sn 366,9 · 78. sn 315,8 · 104. sn 227,9 · 130. sn 226,1 MB.
