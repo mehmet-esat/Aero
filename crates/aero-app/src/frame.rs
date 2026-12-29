@@ -147,6 +147,10 @@ unsafe extern "system" fn frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
     // same window follow, and the pointer of WM_NCCALCSIZE is valid by contract.
     unsafe {
         let pass = |msg, w, l| DefSubclassProc(h, msg, w, l);
+        // Without an area it is only the shell that wants another frame.
+        if msg == WM_PAINT && GetUpdateRect(h, std::ptr::null_mut(), 0) != 0 {
+            iced_tiny_skia::window::compositor::expose(h as isize);
+        }
         // In full screen there is no frame to take care of.
         let framed = GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME != 0;
         if !framed {
@@ -171,13 +175,6 @@ unsafe extern "system" fn frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
                     (*area).top = top + if IsZoomed(h) != 0 { beyond } else { 0 };
                 }
                 result
-            }
-            WM_PAINT => {
-                // Without an area it is only the shell that wants another frame.
-                if GetUpdateRect(h, std::ptr::null_mut(), 0) != 0 {
-                    iced_tiny_skia::window::compositor::expose(h as isize);
-                }
-                pass(msg, w, l)
             }
             WM_NCHITTEST => {
                 let known = pass(msg, w, l);

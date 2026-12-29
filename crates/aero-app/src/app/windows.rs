@@ -70,7 +70,7 @@ pub const PULL: f32 = 34.0;
 fn open_window(size: Size) -> (window::Id, Task<window::Id>) {
     window::open(window::Settings {
         size,
-        min_size: Some(Size::new(560.0, 400.0)),
+        min_size: Some(Size::new(640.0, 400.0)),
         exit_on_close_request: false,
         icon: window_icon(),
         // Shown once it has its frame, see `GotHwnd`.

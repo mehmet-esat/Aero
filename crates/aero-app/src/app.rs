@@ -311,7 +311,7 @@ pub struct Aero {
     /// Where the window was before full screen: left, top, width, height.
     before_fullscreen: Option<[i32; 4]>,
     /// Shows how to leave full screen, for the first seconds.
-    fullscreen_hint: bool,
+    fullscreen_hint: Option<Instant>,
     /// "Clear history" was pressed once and waits for the second press.
     pub clear_asked: bool,
     /// The same for what the second engine has stored.
@@ -388,6 +388,9 @@ pub enum Message {
     NewTabInGroup(GroupId),
     DissolveGroup(GroupId),
     CloseGroup(GroupId),
+    Duplicate(TabId),
+    /// All but this one and the pinned ones.
+    CloseOthers(TabId),
     ShellPressed,
     AddressFocused(bool),
     WindowFocused,
@@ -490,7 +493,8 @@ pub enum Message {
     KeySave,
     KeyForget,
     CloseNotice,
-    HideFullscreenHint,
+    /// Of the full screen that began then; a later one keeps its own.
+    HideFullscreenHint(Instant),
     QuitAnyway,
     /// Gets an extension from the store, by its id.
     FetchExtension(String),
@@ -582,11 +586,13 @@ impl Aero {
         open: Vec<String>,
     ) -> (Self, Task<Message>) {
         let first = !profile.join("aero.db").exists();
-        let store = Store::open(&profile.join("aero.db")).or_else(|e| {
-            eprintln!("aero.db: {e}; this run keeps no history");
-            Store::open_in_memory()
-        });
-        let mut store = store.expect("SQLite works in memory");
+        let (mut store, trouble) = match Store::open_or_renew(&profile.join("aero.db")) {
+            Ok((store, aside)) => (store, aside.map(Ok)),
+            Err(e) => {
+                eprintln!("aero.db: {e}; this run keeps no history");
+                (Store::open_in_memory().expect("SQLite works in memory"), Some(Err(e)))
+            }
+        };
         let mut shared = None;
         if private {
             let copy = store.private_copy(permissions::PREFIX).expect("SQLite works in memory");
@@ -681,6 +687,10 @@ impl Aero {
             keep_session,
             ..Aero::empty(0, tabs, Rc::new(common), engine, Rc::new(store), filter, profile)
         };
+        me.notice = trouble.map(|t| match t {
+            Ok(aside) => tr_with("Aero's own data was damaged, so it begins anew. The old file is still there: {0}", &[&aside.display()]),
+            Err(e) => tr_with("Aero cannot save anything until it is started again: {0}", &[&e]),
+        });
         me.has_key = me.translate_key().is_some();
         me.reader_look = me.store.get_setting(READER_LOOK).ok().flatten().unwrap_or_default();
         me.apply_theme();
@@ -749,7 +759,7 @@ impl Aero {
             maximized: false,
             fullscreen: None,
             before_fullscreen: None,
-            fullscreen_hint: false,
+            fullscreen_hint: None,
             clear_asked: false,
             wipe_asked: false,
             passwords_asked: false,
@@ -1077,7 +1087,7 @@ impl Aero {
     /// Where the "press Esc" note goes over a full-screen page.
     pub fn hint_rect(&self) -> Option<(f32, f32, f32, f32)> {
         let x = (self.size.width - theme::HINT_W) / 2.0;
-        (self.fullscreen.is_some() && self.fullscreen_hint).then_some((x, theme::HINT_TOP, theme::HINT_W, theme::HINT_H))
+        (self.fullscreen.is_some() && self.fullscreen_hint.is_some()).then_some((x, theme::HINT_TOP, theme::HINT_W, theme::HINT_H))
     }
 
     /// The page's rounded corners, and the gap a panel or the suggestion list shows through.
@@ -1372,7 +1382,7 @@ impl Aero {
         (site_of(url).as_deref() == Some(&c.site)).then_some(c)
     }
 
-    fn active_page(&self) -> Option<TabId> {
+    pub fn active_page(&self) -> Option<TabId> {
         self.active_id().filter(|id| self.created.contains(id) && self.active_view().error.is_none())
     }
 
@@ -1382,10 +1392,11 @@ impl Aero {
         self.close_find(tab);
         self.drop_panel();
         self.fullscreen = Some(tab);
-        self.fullscreen_hint = true;
+        let now = Instant::now();
+        self.fullscreen_hint = Some(now);
         self.before_fullscreen = self.hwnd.and_then(normal_rect);
         self.sync_views();
-        let hide = Task::perform(tokio::time::sleep(Duration::from_secs(3)), |()| Message::HideFullscreenHint);
+        let hide = Task::perform(tokio::time::sleep(Duration::from_secs(3)), move |()| Message::HideFullscreenHint(now));
         Task::batch([window::set_mode(id, window::Mode::Fullscreen), hide])
     }
 
@@ -1839,6 +1850,8 @@ impl Aero {
                     return self.update(Message::FindClose);
                 } else if let Some(id) = self.active_id().filter(|_| self.active_view().loading) {
                     self.engine.stop(id);
+                } else if !self.newtab_query.is_empty() && self.tabs.active().is_some_and(|t| t.state == TabState::NewTab) {
+                    return self.handle(Message::NewTabInput(String::new()));
                 }
             }
         }
@@ -2142,6 +2155,18 @@ impl Aero {
                 // Another tab comes to the front first, so that not each of these does.
                 let mut all = vec![self.handle(Message::CollapseGroup(id, true))];
                 all.extend(tabs.into_iter().map(|id| self.close_tab(id)));
+                return Task::batch(all);
+            }
+            Message::Duplicate(id) => {
+                let Some(url) = self.tabs.get(id).map(|t| t.url.clone()) else { return Task::none() };
+                let new = self.tabs.open_from(id, url, true);
+                return self.opened(new, true);
+            }
+            Message::CloseOthers(id) => {
+                let others: Vec<TabId> = self.tabs.iter().filter(|t| t.id != id && !t.pinned).map(|t| t.id).collect();
+                self.tabs.activate(id);
+                let mut all = vec![self.show_active(), self.handle(Message::ClosePanel)];
+                all.extend(others.into_iter().map(|id| self.close_tab(id)));
                 return Task::batch(all);
             }
             // Clicking one of our text fields does not by itself take the
@@ -2555,8 +2580,9 @@ impl Aero {
                 self.notice = None;
                 self.sync_views();
             }
-            Message::HideFullscreenHint => {
-                self.fullscreen_hint = false;
+            Message::HideFullscreenHint(of) if self.fullscreen_hint != Some(of) => {}
+            Message::HideFullscreenHint(_) => {
+                self.fullscreen_hint = None;
                 self.sync_views();
             }
             Message::QuitAnyway => {
@@ -3252,11 +3278,15 @@ fn shell_key(key: &keyboard::Key, m: keyboard::Modifiers) -> Option<Message> {
         keyboard::Key::Named(Named::ArrowLeft) => vk::LEFT,
         keyboard::Key::Named(Named::ArrowRight) => vk::RIGHT,
         keyboard::Key::Named(Named::F3) => vk::F3,
+        keyboard::Key::Named(Named::F4) => vk::F4,
         keyboard::Key::Named(Named::F5) => vk::F5,
+        keyboard::Key::Named(Named::F9) => vk::F9,
         keyboard::Key::Named(Named::F11) => vk::F11,
         keyboard::Key::Named(Named::F12) => vk::F12,
         keyboard::Key::Character("+" | "=") => vk::PLUS,
         keyboard::Key::Character("-") => vk::MINUS,
+        // The I key of a Turkish keyboard.
+        keyboard::Key::Character("ı") => 'I' as u32,
         // Letters and digits: the virtual-key code is the upper-case character.
         keyboard::Key::Character(c) => c.chars().next().filter(char::is_ascii_alphanumeric)?.to_ascii_uppercase() as u32,
         _ => return None,
@@ -3386,4 +3416,27 @@ fn clock_text() -> String {
     let mut t = unsafe { std::mem::zeroed() };
     unsafe { GetLocalTime(&mut t) };
     format!("{:02}:{:02}", t.wHour, t.wMinute)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keyboard::key::Named;
+    use keyboard::{Key, Modifiers};
+
+    #[test]
+    fn the_shell_knows_the_shortcuts_pages_know() {
+        let (none, ctrl, shift) = (Modifiers::empty(), Modifiers::CTRL, Modifiers::SHIFT);
+        for (key, mods, wanted) in [
+            (Key::Named(Named::F9), none, Shortcut::Reader),
+            (Key::Named(Named::F4), ctrl, Shortcut::CloseTab),
+            (Key::Named(Named::F5), ctrl, Shortcut::ReloadFresh),
+            (Key::Character("ı".into()), ctrl | shift, Shortcut::DevTools),
+            (Key::Character("i".into()), ctrl | shift, Shortcut::DevTools),
+        ] {
+            let found = shell_key(&key, mods);
+            assert!(matches!(&found, Some(Message::Shortcut(s)) if *s == wanted), "{key:?}: {found:?}");
+        }
+        assert!(shell_key(&Key::Named(Named::F4), Modifiers::ALT).is_none());
+    }
 }

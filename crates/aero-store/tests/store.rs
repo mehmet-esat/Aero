@@ -267,3 +267,22 @@ fn reads_the_icons_of_another_browser() {
     assert_eq!(aero_store::chromium_icons(&file, &wanted, site).unwrap(), [("a".to_string(), vec![0x20])]);
     std::fs::remove_file(&file).unwrap();
 }
+
+#[test]
+fn a_damaged_file_is_put_aside_and_kept() {
+    let folder = std::env::temp_dir().join(format!("aero-damaged-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("aero.db");
+    for n in 1..=2 {
+        let rubbish = [n; 5000];
+        std::fs::write(&file, rubbish).unwrap();
+        let (s, aside) = Store::open_or_renew(&file).unwrap();
+        assert_eq!(std::fs::read(aside.expect("not put aside")).unwrap(), rubbish);
+        s.add_visit("https://a.test/", "A", 1).unwrap();
+        drop(s);
+        // The new one lasts.
+        let (s, aside) = Store::open_or_renew(&file).unwrap();
+        assert_eq!((urls(&s, "a.test").len(), aside), (1, None));
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}

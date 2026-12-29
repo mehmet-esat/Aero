@@ -869,11 +869,26 @@ fn frame_around<'a>(inner: El<'a>, width: f32, color: Color) -> El<'a> {
         .into()
 }
 
+/// Chromium's word for what went wrong, for people.
+fn explain(why: &str) -> Option<&'static str> {
+    Some(match why {
+        "ERR_INTERNET_DISCONNECTED" => tr("This computer is not connected to the internet."),
+        "ERR_NAME_NOT_RESOLVED" => tr("There is no site with this address. Check it for typing errors."),
+        "ERR_TIMED_OUT" | "ERR_CONNECTION_TIMED_OUT" => tr("The site took too long to answer."),
+        "ERR_CONNECTION_REFUSED" | "ERR_CONNECTION_RESET" | "ERR_EMPTY_RESPONSE" => tr("The site does not answer at the moment."),
+        "ERR_TOO_MANY_REDIRECTS" => tr("The site keeps sending the browser in circles. Clearing its data may help."),
+        w if w.starts_with("ERR_CERT") => tr("The site could not prove who it is. Someone may be listening in."),
+        w if w.starts_with("HTTP 5") => tr("The site has a problem of its own. Try again later."),
+        _ => return None,
+    })
+}
+
 fn error_page<'a>(url: String, why: String) -> El<'a> {
     container(
         column![
             icon(icons::globe(), 40.0, theme::NAV_TEXT),
             text(tr("The page could not be opened")).size(24).font(SEMIBOLD),
+            explain(&why).map(|t| text(t).size(14).align_x(Alignment::Center)),
             text(url).size(13).color(theme::MUTED_TEXT),
             text(why).size(13).color(theme::PLACEHOLDER),
             Space::new().height(8),
@@ -1148,7 +1163,10 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                 items.push(option(with_keys(tr("Private window"), "Ctrl+Shift+N"), Message::Shortcut(Shortcut::NewPrivate)));
             }
             items.push(option(with_keys(tr("Reopen a closed tab"), "Ctrl+Shift+T"), Message::ReopenTab));
-            items.push(option(with_keys(tr("Find in page"), "Ctrl+F"), Message::Shortcut(Shortcut::Find)));
+            let page = s.active_page().is_some();
+            if page {
+                items.push(option(with_keys(tr("Find in page"), "Ctrl+F"), Message::Shortcut(Shortcut::Find)));
+            }
             if s.tabs.active().is_some_and(|t| t.state.is_web()) {
                 let label = if s.is_translated() { tr("Undo the translation") } else { tr("Translate the page") };
                 items.push(option(label.into(), Message::Translate));
@@ -1165,8 +1183,10 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                     items.push(option(tr("Split the screen").into(), Message::ShowBeside(t.id)));
                 }
             }
-            items.push(option(with_keys(tr("Full screen"), "F11"), Message::Shortcut(Shortcut::FullScreen)));
-            items.push(option(with_keys(tr("Print"), "Ctrl+P"), Message::Shortcut(Shortcut::Print)));
+            if page {
+                items.push(option(with_keys(tr("Full screen"), "F11"), Message::Shortcut(Shortcut::FullScreen)));
+                items.push(option(with_keys(tr("Print"), "Ctrl+P"), Message::Shortcut(Shortcut::Print)));
+            }
             items.push(option(tr("Settings").into(), Message::OpenSettings));
             let asleep = s.tabs.iter().filter(|t| t.state == TabState::Sleeping).count();
             let memory = if s.memory > 0 { mb(s.memory) } else { "...".into() };
@@ -1355,6 +1375,12 @@ fn panel(s: &Aero, p: Panel) -> El<'_> {
                 let dot = container(fill(10.0, 10.0, group_color(g))).padding(Padding { right: 2.0, ..Padding::ZERO });
                 let label = row![dot, text(tr_with("Add to group: {0}", &[&name])).size(14).color(Color::WHITE)].spacing(10).align_y(Alignment::Center);
                 items.push(button(label).width(Length::Fill).padding(12).on_press(Message::JoinGroup(id, g.id)).style(btn_style(None)).into());
+            }
+            if tab.is_some_and(|t| t.state.is_web()) {
+                items.push(option(tr("Duplicate the tab").into(), Message::Duplicate(id)));
+            }
+            if s.tabs.iter().any(|t| t.id != id && !t.pinned) {
+                items.push(option(tr("Close the other tabs").into(), Message::CloseOthers(id)));
             }
             items.push(option(with_keys(tr("Close the tab"), "Ctrl+W"), Message::CloseTab(id)));
             tr("Tab")

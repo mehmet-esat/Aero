@@ -2,7 +2,7 @@
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub type Result<T> = rusqlite::Result<T>;
 
@@ -136,6 +136,29 @@ impl Store {
         db.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         db.execute_batch("PRAGMA synchronous = NORMAL;")?;
         Self::with(db)
+    }
+
+    /// As `open`, but a file that is damaged is put aside for a new one; says where it is
+    /// then. Without that, nothing would ever be kept again.
+    pub fn open_or_renew(path: &Path) -> Result<(Store, Option<PathBuf>)> {
+        use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+        let e = match Self::open(path) {
+            Ok(store) => return Ok((store, None)),
+            Err(e) => e,
+        };
+        if !matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase)) {
+            return Err(e);
+        }
+        let named = |end: &str| PathBuf::from(format!("{}{end}", path.display()));
+        let Some(aside) = (1..100).map(|n| named(&format!(".damaged-{n}"))).find(|p| !p.exists()) else { return Err(e) };
+        if std::fs::rename(path, &aside).is_err() {
+            return Err(e);
+        }
+        // What belongs to the old file would damage the new one.
+        for end in ["-wal", "-shm"] {
+            let _ = std::fs::rename(named(end), format!("{}{end}", aside.display()));
+        }
+        Ok((Self::open(path)?, Some(aside)))
     }
 
     /// A store in memory that starts with this one's settings, except those that
