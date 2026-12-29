@@ -37,6 +37,8 @@ pub struct View {
     host: HWND,
     /// `None` until WebView2 has made it. What is asked for before is kept below.
     page: RefCell<Option<(ICoreWebView2Controller, ICoreWebView2)>>,
+    /// A page was asked for and is not there yet.
+    making: Cell<bool>,
     url: RefCell<String>,
     /// Counts where it was sent, and once more when it leaves for there.
     way: Cell<u32>,
@@ -157,6 +159,7 @@ pub fn create(shared: &Arc<Shared>, tab: TabId, parent: isize, rect: PhysRect, u
         tab,
         host,
         page: RefCell::default(),
+        making: Cell::new(false),
         url: RefCell::new(url),
         way: Cell::new(0),
         bound: Cell::new(false),
@@ -278,7 +281,8 @@ fn forget_env(shared: &Shared) {
 }
 
 fn make_page(shared: &Arc<Shared>, tab: TabId, env: &ICoreWebView2Environment) -> Result<()> {
-    let Some(v) = get(tab) else { return Ok(()) };
+    // One on its way goes to the newest address by itself.
+    let Some(v) = get(tab).filter(|v| !v.making.replace(true)) else { return Ok(()) };
     let s = shared.clone();
     let done = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, controller| {
         let made = result.and_then(|()| controller.ok_or_else(|| E_FAIL.into()));
@@ -291,18 +295,24 @@ fn make_page(shared: &Arc<Shared>, tab: TabId, env: &ICoreWebView2Environment) -
             forget_env(&s);
             return Ok(());
         };
+        v.making.set(false);
         if let Err(e) = made.and_then(|c| dress(&s, &v, c)) {
             failed(&s, tab, &e);
         }
         Ok(())
     }));
     // SAFETY: valid pointers; the handler keeps itself alive.
-    unsafe {
-        let env: ICoreWebView2Environment10 = env.cast()?;
-        let options = env.CreateCoreWebView2ControllerOptions()?;
-        options.SetIsInPrivateModeEnabled(shared.options.private)?;
-        env.CreateCoreWebView2ControllerWithOptions(v.host, &options, &done)
+    let asked = unsafe {
+        env.cast::<ICoreWebView2Environment10>().and_then(|env| {
+            let options = env.CreateCoreWebView2ControllerOptions()?;
+            options.SetIsInPrivateModeEnabled(shared.options.private)?;
+            env.CreateCoreWebView2ControllerWithOptions(v.host, &options, &done)
+        })
+    };
+    if asked.is_err() {
+        v.making.set(false);
     }
+    asked
 }
 
 /// Catches up with what was asked of the page before it was there.
@@ -323,7 +333,7 @@ fn dress(shared: &Arc<Shared>, v: &Rc<View>, controller: ICoreWebView2Controller
         controller.SetZoomFactor(v.zoom.get())?;
         page.cast::<ICoreWebView2_8>()?.SetIsMuted(v.muted.get())?;
         controller.SetIsVisible(v.visible.get())?;
-        *v.page.borrow_mut() = Some((controller, page.clone()));
+        v.page.replace(Some((controller, page.clone())));
         v.fit();
         if v.focus.take() {
             v.focus();

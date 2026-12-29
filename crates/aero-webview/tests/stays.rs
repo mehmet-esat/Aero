@@ -230,3 +230,16 @@ fn a_tab_wakes_where_it_fell_asleep() {
     b.engine.scroll_to(TAB, 700);
     titled(&b, "at 700");
 }
+
+#[test]
+fn a_tab_sent_elsewhere_while_its_page_is_made_goes_there() {
+    let Some(b) = Browser::new(answer) else { return };
+    b.open("other");
+    // WebView2 takes a while for the first page; none of these may ask for one more.
+    for _ in 0..100 {
+        b.engine.navigate(TAB, &b.at("down"));
+        b.hear(Duration::from_millis(10), |_| None::<()>);
+    }
+    b.engine.navigate(TAB, &b.at("first"));
+    titled(&b, "first");
+}
