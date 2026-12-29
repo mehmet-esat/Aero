@@ -80,11 +80,14 @@ impl CompatSites {
         self.0.iter().map(String::as_str)
     }
 
+    /// Whether [`Self::add`] would understand it.
+    pub fn takes(typed: &str) -> bool {
+        typed_site(typed).is_some()
+    }
+
     /// Takes an address or a bare host. `false` if it is neither, or already there.
     pub fn add(&mut self, typed: &str) -> bool {
-        let typed = typed.trim();
-        let url = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
-        let Some(site) = site_of(&url).filter(|s| s.contains('.') && !s.contains(',')) else { return false };
+        let Some(site) = typed_site(typed) else { return false };
         if self.0.contains(&site) {
             return false;
         }
@@ -184,4 +187,10 @@ fn in_mpeg_ts(list: &str) -> bool {
     }
     let mut parts = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).peekable();
     parts.peek().is_some() && parts.all(|p| p.split(['?', '#']).next().is_some_and(|p| p.ends_with(".ts")))
+}
+
+fn typed_site(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let url = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
+    site_of(&url).filter(|s| s.contains('.') && !s.contains(','))
 }

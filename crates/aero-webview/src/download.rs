@@ -118,7 +118,8 @@ fn heard(id: u32, from: Option<ICoreWebView2DownloadOperation>) {
     let current = RUNNING.with_borrow_mut(|all| {
         let r = all.get_mut(&id).filter(|r| from.is_none_or(|f| f == r.file))?;
         r.heard = Instant::now();
-        r.held = false;
+        // It waited for the user, whose answer an end without the file is.
+        r.canceled |= std::mem::take(&mut r.held);
         Some(())
     });
     if current.is_some() {

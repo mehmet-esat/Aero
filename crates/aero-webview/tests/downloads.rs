@@ -97,11 +97,13 @@ fn a_file_does_not_uncover_a_page_that_failed() {
     b.engine.navigate(TAB, gone);
     listen(&b, 3000);
     b.engine.navigate(TAB, &b.at("whole"));
-    let mut last = None;
+    // The shell writes a visit down when loading ends, and must know by then.
+    let (mut last, mut at_end) = (None, None);
     b.hear(Duration::from_secs(4), |ev| {
         match ev {
             EngineEvent::LoadError { url, .. } => last = Some(url),
             EngineEvent::LoadingState { loading: true, .. } => last = None,
+            EngineEvent::LoadingState { loading: false, .. } if at_end.is_none() => at_end = Some(last.clone()),
             _ => {}
         }
         None::<()>
@@ -109,4 +111,5 @@ fn a_file_does_not_uncover_a_page_that_failed() {
     drop(b);
     let _ = std::fs::remove_dir_all(to);
     assert_eq!(last.as_deref(), Some(gone));
+    assert_eq!(at_end.flatten().as_deref(), Some(gone));
 }

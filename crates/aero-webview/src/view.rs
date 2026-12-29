@@ -463,6 +463,7 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
                     name_trouble(&s, &v);
                 }
             }
+            let failed = broken_off && now != 0 && v.still_failed(&s);
             v.set_loading(&s, false);
             s.send(EngineEvent::Blocked { tab, count: v.blocked.get() });
             if fine {
@@ -470,7 +471,7 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
                 if v.popup.is_none() {
                     world::look(&s, &v);
                 }
-            } else if broken_off && now != 0 {
+            } else if broken_off && now != 0 && !failed {
                 v.still_here(&s);
             }
         });
@@ -755,14 +756,20 @@ impl View {
         shared.send(what);
     }
 
+    /// What is still here is a page that could not be opened.
+    fn still_failed(&self, shared: &Shared) -> bool {
+        let old = self.trouble.borrow().clone().filter(|_| self.blank.get() && !self.retired.get());
+        let Some(e) = old else { return false };
+        if let EngineEvent::LoadError { url, .. } = &e {
+            *self.from.borrow_mut() = url.clone();
+            shared.send(EngineEvent::AddressChanged { tab: self.tab, url: url.clone() });
+        }
+        shared.send(e);
+        true
+    }
+
     fn still_here(&self, shared: &Shared) {
-        if let Some(e) = self.trouble.borrow().clone().filter(|_| self.blank.get() && !self.retired.get()) {
-            // What is still here is a page that could not be opened.
-            if let EngineEvent::LoadError { url, .. } = &e {
-                *self.from.borrow_mut() = url.clone();
-                shared.send(EngineEvent::AddressChanged { tab: self.tab, url: url.clone() });
-            }
-            shared.send(e);
+        if self.still_failed(shared) {
             return;
         }
         let url = self.source();

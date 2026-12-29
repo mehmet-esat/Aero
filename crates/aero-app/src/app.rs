@@ -76,6 +76,8 @@ pub struct TabView {
     /// How much of the page has loaded, from 0 to 1.
     pub progress: f32,
     pub icon: Option<iced::widget::image::Handle>,
+    /// The site it was given by.
+    pub icon_of: Option<String>,
     /// Requests blocked on the current page.
     pub blocked: u32,
     /// The page makes a sound right now.
@@ -2226,6 +2228,10 @@ impl Aero {
             }
             Message::CompatInput(t) => self.compat_input = t,
             Message::CompatAdd => {
+                if !aero_core::compat::CompatSites::takes(&self.compat_input) {
+                    // Left there: it is no address of a site.
+                    return Task::none();
+                }
                 let typed = std::mem::take(&mut self.compat_input);
                 return self.handle(Message::SetCompat(typed, !self.settings.windows_engine, None));
             }
@@ -2985,16 +2991,15 @@ impl Aero {
             EngineEvent::AddressChanged { tab, url } => {
                 self.session_dirty = true;
                 if let Some(t) = self.tabs.get_mut(tab) {
-                    if site_of(&t.url) != site_of(&url)
-                        && let Some(v) = self.views.get_mut(&tab)
-                    {
-                        v.icon = None;
-                    }
                     t.url = url.clone();
                 }
                 self.apply_zoom(tab, &url);
                 self.end_visits();
                 let v = self.views.entry(tab).or_default();
+                // Not the tab's old address: typed by the user, the new one is there already.
+                if v.icon_of != site_of(&url) {
+                    v.icon = None;
+                }
                 v.titled = false;
                 v.visit_due = v.visited != url;
                 if !v.loading {
@@ -3150,6 +3155,7 @@ impl Aero {
                 let Some(icon) = image::RgbaImage::from_raw(w, h, rgba) else { return Task::none() };
                 if let Some(v) = self.views.get_mut(&tab) {
                     v.icon = Some(site_icons::for_tab(&icon));
+                    v.icon_of = site_of(&page);
                 }
                 // Once per run is enough to follow a site that changes its icon.
                 if let Some(site) = site_of(&page).filter(|s| !self.private && !self.icons_saved.contains(s)) {
