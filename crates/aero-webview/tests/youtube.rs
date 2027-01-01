@@ -15,7 +15,7 @@ player.getVideoData = () => ({ video_id: 'one' });
 player.loadVideoById = (id, from) => calls.push(id + '@' + from);
 const request = (id, more) => ({ videoId: id, playbackContext: { contentPlaybackContext: {} }, ...more });
 const params = o => { const r = JSON.parse(JSON.stringify(o)); return String((r.playerRequest ?? r).params); };
-const answer = (id, status) => JSON.parse(JSON.stringify({ playabilityStatus: { status }, videoDetails: { videoId: id }, adSlots: [1] }));
+const answer = (id, status) => JSON.parse(JSON.stringify({ playabilityStatus: { status }, videoDetails: { videoId: id }, adSlots: [1], playerConfig: { audioConfig: { muteOnStart: true } } }));
 const say = (...all) => document.title = 'said ' + all.join(' ');
 </script>";
 
@@ -33,6 +33,8 @@ fn answer(path: &str) -> Option<String> {
             "const p = [params(request('one'))]; answer('one', 'UNPLAYABLE'); p.push(params(request('one'))); answer('one', 'UNPLAYABLE'); setTimeout(() => say(...p, ...calls), 300)",
         ),
         "/fine" => (String::new(), "params(request('one')); const r = answer('one', 'OK'); setTimeout(() => say(calls.length, 'adSlots' in r), 300)"),
+        // The second answer is to nothing that was asked without ads.
+        "/sound" => (String::new(), "params(request('one')); say(...[1, 2].map(() => 'muteOnStart' in answer('one', 'OK').playerConfig.audioConfig))"),
         "/watch" if path.ends_with("ads") => (first(", adSlots: [1]"), "setTimeout(() => say(...calls), 300)"),
         "/watch" => (first(""), "setTimeout(() => say(calls.length), 300)"),
         "/embed" => (first(", adSlots: [1]"), "setTimeout(() => say(calls.length), 300)"),
@@ -54,6 +56,7 @@ fn youtube_is_asked_for_videos_without_ads() {
         // Asked once more, the plain way, and then left alone.
         ("refused", "eAFgAQ%3D%3D undefined one@0"),
         ("fine", "0 false"),
+        ("sound", "false true"),
         // What came with the page had ads: from where it was to start.
         ("watch?ads", "one@42"),
         ("watch", "0"),

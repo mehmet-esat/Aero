@@ -38,7 +38,10 @@
   };
   const answered = p => {
     const status = p.playabilityStatus.status, id = p.videoDetails?.videoId ?? (asked.size === 1 ? [...asked][0] : null);
-    if (!asked.delete(id) || status === 'OK' || status === 'LIVE_STREAM_OFFLINE') return;
+    if (!asked.delete(id)) return;
+    // Asked for like this, a video is told to start without sound.
+    delete p.playerConfig?.audioConfig?.muteOnStart;
+    if (status === 'OK' || status === 'LIVE_STREAM_OFFLINE') return;
     refused.add(id);
     again(id, 0);
   };
