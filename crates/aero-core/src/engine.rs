@@ -120,6 +120,10 @@ pub enum EngineEvent {
     Progress { tab: TabId, done: f32 },
     /// The icon of the page at `page`, as straight RGBA.
     Favicon { tab: TabId, page: String, w: u32, h: u32, rgba: Vec<u8> },
+    /// The `<link>` tags of the page at `page` that name icons.
+    IconLinks { tab: TabId, page: String, links: String },
+    /// One of the files asked for with [`Engine::read_icons`].
+    IconFile { tab: TabId, page: String, file: Vec<u8> },
     OpenRequested { opener: TabId, url: String, kind: PopupKind },
     /// The user picked "search for this" on selected text.
     SearchRequested { opener: TabId, text: String },
@@ -204,6 +208,8 @@ impl EngineEvent {
             | LoadingState { tab, .. }
             | Progress { tab, .. }
             | Favicon { tab, .. }
+            | IconLinks { tab, .. }
+            | IconFile { tab, .. }
             | OpenRequested { opener: tab, .. }
             | SearchRequested { opener: tab, .. }
             | LoadError { tab, .. }
@@ -252,6 +258,8 @@ impl EngineEvent {
             | LoadingState { tab, .. }
             | Progress { tab, .. }
             | Favicon { tab, .. }
+            | IconLinks { tab, .. }
+            | IconFile { tab, .. }
             | OpenRequested { opener: tab, .. }
             | SearchRequested { opener: tab, .. }
             | LoadError { tab, .. }
@@ -332,6 +340,8 @@ pub trait Engine: Send + Sync {
     fn set_extensions(&self, want: Vec<WantedExtension>);
     fn exit_fullscreen(&self, tab: TabId);
     fn set_muted(&self, tab: TabId, muted: bool);
+    /// Reads the files at `urls`, icons the page at `page` names.
+    fn read_icons(&self, _tab: TabId, _page: String, _urls: Vec<String>) {}
     /// Deletes the cookies of `site` and what the tab's page has stored, then
     /// loads the page anew.
     fn clear_site(&self, tab: TabId, site: &str);

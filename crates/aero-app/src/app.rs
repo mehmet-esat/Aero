@@ -189,6 +189,8 @@ pub struct Common {
     pub windows_engine: bool,
     /// Sites whose icon was saved in this run.
     pub icons_saved: HashSet<String>,
+    /// Sites whose open page was asked for its large icon in this run.
+    pub icons_read: HashSet<String>,
     /// Sites that were asked for their icon in this run.
     pub icons_asked: HashSet<String>,
     pub own_picture: Option<Picture>,
@@ -661,6 +663,7 @@ impl Aero {
             settings,
             icons_saved: HashSet::new(),
             icons_asked: HashSet::new(),
+            icons_read: HashSet::new(),
             own_picture,
             extensions: Extensions::load(if private { Path::new("") } else { &profile }),
             others: if private { Vec::new() } else { import::sources() },
@@ -1034,14 +1037,14 @@ impl Aero {
         std::thread::spawn(move || iced_tiny_skia::prepare(&picture, size));
     }
 
-    /// Asks the sites on the new-tab page that have no icon yet for theirs.
+    /// Asks the sites on the new-tab page that have no icon yet, or a small one, for theirs.
     fn fetch_icons(&mut self) -> Task<Message> {
         if self.private || !self.settings.home_sites || self.setup.is_some() {
             return Task::none();
         }
         let missing = self.home.sites.iter().filter(|s| crate::icons::site_mark(&s.url).is_none() && site_icons::is_public(&s.url));
         let missing = missing.filter_map(|s| Some((site_of(&s.url)?, s.url.clone())));
-        let new = |(site, _): &(String, String)| !self.home.icons.contains_key(site) && !self.icons_asked.contains(site);
+        let new = |(site, _): &(String, String)| !self.home.icons.get(site).is_some_and(site_icons::is_sharp) && !self.icons_asked.contains(site);
         let missing: Vec<_> = missing.filter(new).collect();
         if missing.is_empty() {
             return Task::none();
@@ -1054,7 +1057,7 @@ impl Aero {
                     let profile = &profile;
                     all.spawn(move || {
                         if let Some(icon) = site_icons::fetch(url)
-                            && let Err(e) = site_icons::save(profile, site, &icon)
+                            && let Err(e) = site_icons::save_better(profile, site, &icon)
                         {
                             eprintln!("site icons: {e}");
                         }
@@ -1063,6 +1066,19 @@ impl Aero {
             });
         })
         .map(|_| Message::IconsFetched)
+    }
+
+    /// Whether it went well, also if the icon that is there stays.
+    fn save_icon(&mut self, site: &str, icon: &image::RgbaImage) -> bool {
+        match site_icons::save_better(&self.profile, site, icon) {
+            Ok(true) => _ = self.home.icons.remove(site),
+            Ok(false) => {}
+            Err(e) => {
+                eprintln!("site icons: {e}");
+                return false;
+            }
+        }
+        true
     }
 
     /// After a change to the list of extensions.
@@ -1542,6 +1558,7 @@ impl Aero {
             eprintln!("site icons: {e}");
         }
         self.icons_saved.retain(|site| keep.contains(site));
+        self.icons_read.retain(|site| keep.contains(site));
         self.load_home();
     }
 
@@ -3178,14 +3195,27 @@ impl Aero {
                     v.icon_of = site_of(&page);
                 }
                 // Once per run is enough to follow a site that changes its icon.
-                if let Some(site) = site_of(&page).filter(|s| !self.private && !self.icons_saved.contains(s)) {
-                    match site_icons::save(&self.profile, &site, &icon) {
-                        Ok(()) => {
-                            self.home.icons.remove(&site);
-                            self.icons_saved.insert(site);
-                        }
-                        Err(e) => eprintln!("site icons: {e}"),
-                    }
+                if let Some(site) = site_of(&page).filter(|s| !self.private && !self.icons_saved.contains(s))
+                    && self.save_icon(&site, &icon)
+                {
+                    self.icons_saved.insert(site);
+                }
+            }
+            EngineEvent::IconLinks { tab, page, links } => {
+                // Once per run, as above. Its own list: the small icon comes at another time.
+                let urls = site_icons::named(&links, &page);
+                if let Some(site) = site_of(&page).filter(|s| !self.private && !self.icons_read.contains(s))
+                    && !urls.is_empty()
+                {
+                    self.icons_read.insert(site);
+                    self.engine.read_icons(tab, page, urls);
+                }
+            }
+            EngineEvent::IconFile { page, file, .. } => {
+                if let (Some(site), false) = (site_of(&page), self.private)
+                    && let Some(icon) = site_icons::decode(&file)
+                {
+                    self.save_icon(&site, &icon);
                 }
             }
             EngineEvent::Closed { tab } => {

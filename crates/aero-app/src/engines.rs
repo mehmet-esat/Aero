@@ -652,6 +652,10 @@ impl<C: Engine + 'static, W: Engine + 'static> Engine for Engines<C, W> {
         self.on(tab, |e, v| e.set_muted(v, muted));
     }
 
+    fn read_icons(&self, tab: TabId, page: String, urls: Vec<String>) {
+        self.on(tab, |e, v| e.read_icons(v, page, urls));
+    }
+
     fn clear_site(&self, tab: TabId, site: &str) {
         self.on(tab, |e, v| e.clear_site(v, site));
     }

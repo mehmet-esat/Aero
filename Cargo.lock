@@ -106,6 +106,7 @@ name = "aero-webview"
 version = "0.5.4"
 dependencies = [
  "aero-core",
+ "base64 0.22.1",
  "image",
  "serde_json",
  "url",

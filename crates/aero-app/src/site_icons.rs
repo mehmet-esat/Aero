@@ -19,6 +19,8 @@ const DIR: &str = "site-icons";
 const TAB_PX: u32 = 32;
 /// The new-tab page shows them at 28; this is what pages are asked for, too.
 const HOME_PX: u32 = 64;
+/// From here on an icon is sharp on the new-tab page.
+const SHARP: u32 = HOME_PX - 8;
 
 /// `site` is a host; an IPv6 one has characters Windows does not allow in names.
 fn file_name(site: &str) -> String {
@@ -33,6 +35,20 @@ fn path(profile: &Path, site: &str) -> PathBuf {
 pub fn save(profile: &Path, site: &str, icon: &RgbaImage) -> image::ImageResult<()> {
     std::fs::create_dir_all(profile.join(DIR))?;
     icon.save(path(profile, site))
+}
+
+/// Like `save`, unless there is a larger one: pages also give small ones for the tab.
+/// Whether it was saved.
+pub fn save_better(profile: &Path, site: &str, icon: &RgbaImage) -> image::ImageResult<bool> {
+    let worth = |(w, h): (u32, u32)| w.max(h).min(SHARP);
+    if image::image_dimensions(path(profile, site)).is_ok_and(|old| worth(old) > worth(icon.dimensions())) {
+        return Ok(false);
+    }
+    save(profile, site, icon).map(|()| true)
+}
+
+pub fn is_sharp(icon: &Handle) -> bool {
+    matches!(icon, Handle::Rgba { width, height, .. } if *width.max(height) >= SHARP)
 }
 
 pub fn load(profile: &Path, site: &str) -> Option<Handle> {
@@ -79,7 +95,25 @@ pub fn fetch(url: &str) -> Option<RgbaImage> {
     };
     icons.truncate(3);
     icons.extend(["/favicon.ico", "/apple-touch-icon.png"].iter().filter_map(|p| page.join(p).ok()));
-    icons.iter().find_map(|i| decode(&get(i, 1 << 20)?.1))
+    let mut best: Option<RgbaImage> = None;
+    for icon in icons.iter().filter_map(|i| decode(&get(i, 1 << 20)?.1)) {
+        let size = |i: &RgbaImage| i.width().max(i.height());
+        if best.as_ref().is_none_or(|b| size(b) < size(&icon)) {
+            best = Some(icon);
+        }
+        if best.as_ref().is_some_and(|b| size(b) >= SHARP) {
+            break;
+        }
+    }
+    best
+}
+
+/// The icons worth reading of those an open page names. A page on the internet cannot
+/// have something in the house asked for.
+pub fn named(links_of_page: &str, page: &str) -> Vec<String> {
+    let Ok(page) = Url::parse(page) else { return Vec::new() };
+    let allowed = |u: &Url| u.host() == page.host() || is_public(u.as_str());
+    links(links_of_page, &page).into_iter().filter(allowed).take(3).map(String::from).collect()
 }
 
 /// The start of a file and where it was in the end.
@@ -109,14 +143,17 @@ fn links(html: &str, page: &Url) -> Vec<Url> {
             continue;
         }
         let Some(url) = attribute(tag, "href").and_then(|h| page.join(h.replace("&amp;", "&").trim()).ok()) else { continue };
-        if !matches!(url.scheme(), "http" | "https") || url.path().ends_with(".svg") {
+        if !matches!(url.scheme(), "http" | "https") {
             continue;
         }
+        let drawn = url.path().ends_with(".svg") || attribute(tag, "type").is_some_and(|t| t.contains("svg"));
         let sizes = attribute(tag, "sizes").unwrap_or_default();
         let size = sizes.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u32>().ok()).max();
         let size = size.unwrap_or(if touch { 180 } else { 32 });
         // Large enough, but no larger than that; else the largest.
-        all.push((if size >= HOME_PX - 8 { size } else { 100_000 - size }, url));
+        // A drawn one is often meant for a light background only: after the large ones.
+        let rank = if drawn { 50_000 } else if size >= SHARP { size } else { 100_000 - size };
+        all.push((rank, url));
     }
     all.sort_by_key(|(rank, _)| *rank);
     all.into_iter().map(|(_, url)| url).collect()
@@ -140,8 +177,27 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
+/// Draws an SVG; it gets no file of this computer to see.
+fn draw(file: &[u8]) -> Option<RgbaImage> {
+    use resvg::{tiny_skia, usvg};
+    if file.len() > 256 << 10 || !String::from_utf8_lossy(&file[..file.len().min(1024)]).contains("<svg") {
+        return None;
+    }
+    let nothing = usvg::ImageHrefResolver { resolve_data: Box::new(|_, _, _| None), resolve_string: Box::new(|_, _| None) };
+    let tree = usvg::Tree::from_data(file, &usvg::Options { image_href_resolver: nothing, ..Default::default() }).ok()?;
+    let part = HOME_PX as f32 / tree.size().width().max(tree.size().height());
+    let to = |n: f32| ((n * part).round() as u32).max(1);
+    let mut drawn = tiny_skia::Pixmap::new(to(tree.size().width()), to(tree.size().height()))?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(part, part), &mut drawn.as_mut());
+    let straight = drawn.pixels().iter().map(|p| p.demultiply()).flat_map(|c| [c.red(), c.green(), c.blue(), c.alpha()]);
+    RgbaImage::from_raw(drawn.width(), drawn.height(), straight.collect()).filter(|i| i.pixels().any(|p| p.0[3] > 0))
+}
+
 /// Reads an icon from the internet: only real pictures of a sensible size.
-fn decode(file: &[u8]) -> Option<RgbaImage> {
+pub fn decode(file: &[u8]) -> Option<RgbaImage> {
+    if let Some(icon) = draw(file) {
+        return Some(icon);
+    }
     let mut reader = image::ImageReader::new(Cursor::new(file)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(2048);
@@ -206,8 +262,36 @@ mod tests {
             <link rel="icon" type="image/svg+xml" href="/v.svg"><link rel="icon" sizes="96x96" href="i.png">
             <link rel="icon" href="data:image/png;base64,AA=="><link rel="mask-icon" href="m.png">"#;
         let found: Vec<String> = links(html, &page).iter().map(Url::to_string).collect();
-        assert_eq!(found, ["https://a.test/x/i.png", "https://b.test/t.png?a=1&b=2", "https://a.test/old.ico", "https://a.test/x/small.png"]);
+        assert_eq!(found, ["https://a.test/x/i.png", "https://b.test/t.png?a=1&b=2", "https://a.test/v.svg", "https://a.test/old.ico", "https://a.test/x/small.png"]);
         assert!(links("<link rel=icon", &page).is_empty() && links("<ş <linkş", &page).is_empty());
+    }
+
+    #[test]
+    fn a_small_icon_does_not_replace_a_large_one() {
+        let dir = std::env::temp_dir().join(format!("aero-icons-better-{}", std::process::id()));
+        let icon = |n: u32| RgbaImage::from_pixel(n, n, image::Rgba([1, 2, 3, 255]));
+        let steps = [16, 64, 16, 48, 128, 64].map(|n| save_better(&dir, "a.test", &icon(n)).unwrap());
+        assert_eq!(steps, [true, true, false, false, true, true]);
+        assert!(is_sharp(&load(&dir, "a.test").unwrap()) && !is_sharp(&handle(icon(48))));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn drawn_icons_are_read_and_see_no_files() {
+        let svg = |body: &str| decode(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 16">{body}</svg>"#).as_bytes());
+        let icon = svg(r##"<rect width="32" height="16" fill="#f00" opacity=".5"/>"##).unwrap();
+        assert_eq!((icon.dimensions(), icon.get_pixel(9, 9).0[0]), ((64, 32), 255));
+        let file = std::env::temp_dir().join(format!("aero-icon-{}.svg", std::process::id()));
+        std::fs::write(&file, r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="32" height="16"/></svg>"#).unwrap();
+        assert!(svg(&format!(r#"<image href="{}" width="32" height="16"/>"#, file.display())).is_none());
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_page_names_no_icon_in_the_house() {
+        let html = r#"<link rel="icon" sizes="64x64" href="http://192.168.1.1/a.png"><link rel="icon" sizes="96x96" href="/b.png">"#;
+        assert_eq!(named(html, "https://a.test/x"), ["https://a.test/b.png"]);
+        assert_eq!(named(html, "http://192.168.1.1/").len(), 2);
     }
 
     #[test]
@@ -236,7 +320,7 @@ mod tests {
     #[test]
     #[ignore = "asks sites on the internet"]
     fn icons_of_real_sites() {
-        for url in ["https://web.whatsapp.com/", "https://tr.wikipedia.org/", "https://www.rust-lang.org/", "https://www.instagram.com/"] {
+        for url in ["https://web.whatsapp.com/", "https://tr.wikipedia.org/", "https://www.rust-lang.org/", "https://www.instagram.com/", "https://chatgpt.com/", "https://claude.ai/", "https://kick.com/", "https://play.google.com/", "https://admin.shopify.com/", "https://www.twitch.tv/", "https://steamrip.com/", "https://dribbble.com/"] {
             println!("{url} {:?}", fetch(url).map(|i| i.dimensions()));
         }
     }

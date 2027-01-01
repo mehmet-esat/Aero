@@ -9,6 +9,7 @@
 mod cdp;
 mod download;
 mod extensions;
+mod icons;
 mod keys;
 mod menu;
 mod permission;
@@ -314,6 +315,10 @@ impl Engine for WebViewEngine {
 
     fn set_muted(&self, tab: TabId, muted: bool) {
         self.with(tab, move |v| v.set_muted(muted));
+    }
+
+    fn read_icons(&self, tab: TabId, page: String, urls: Vec<String>) {
+        self.post(move |s| icons::read(s, tab, page, urls));
     }
 
     fn clear_site(&self, tab: TabId, _site: &str) {

@@ -1,7 +1,7 @@
 //! One page: its window, its WebView2, and what that reports.
 
 use crate::thread::PAGE_CLASS;
-use crate::{Shared, cdp, download, extensions, keys, menu, permission, rules, world};
+use crate::{Shared, cdp, download, extensions, icons, keys, menu, permission, rules, world};
 use aero_core::compat::changes_engine;
 use aero_core::engine::{Busy, EngineEvent, PopupKind, ViewShape};
 use aero_core::filter::ResourceKind;
@@ -692,6 +692,7 @@ unsafe fn listen(shared: &Arc<Shared>, tab: TabId, controller: &ICoreWebView2Con
                 return Ok(());
             }
             let (of, s) = (v.source(), s.clone());
+            icons::look(&s, tab, &p.cast()?, of.clone());
             let done = GetFaviconCompletedHandler::create(Box::new(move |result, stream| {
                 result?;
                 if let Some((w, h, rgba)) = stream.and_then(|s| picture(&s)) {
