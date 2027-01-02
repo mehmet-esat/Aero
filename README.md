@@ -2,7 +2,7 @@
 
 A web browser for Windows 11 that aims to use little memory. Pages open in the WebView2 that comes with Windows; a second Chromium, through CEF, is included and can be chosen in the settings. The interface is written in Rust with iced and drawn without a web page of its own. It speaks English, Turkish, German, French, Spanish and Russian.
 
-**Status:** version 0.5.5.
+**Status:** version 0.5.5 for Windows, and 0.1.0, the first version, for Android. See [Aero for Android](#aero-for-android).
 
 ![The home page of Aero: a large clock, a search field and a bar of sites over a photo of a glacier, with two tab groups in the title bar](docs/images/home.webp)
 
@@ -46,6 +46,23 @@ The pictures were taken shortly after version 0.3.0, with an empty profile. The 
 | Privacy | No account, no server, no usage statistics. [PRIVACY.md](PRIVACY.md) lists what is stored and every place Aero connects to; the same page comes with the browser, in English and Turkish |
 | Problem reports | A button in the settings opens a form on GitHub with the versions filled in. If Aero ended with an error of its own, it says so at the next start and adds the place in the code. Nothing is sent by itself |
 
+## Aero for Android
+
+The Android version is an app of its own in [android/](android). It shares the look of the home page, the photos and the lists of dangerous sites with Aero for Windows, but not the code: it is written in Kotlin with Jetpack Compose, and its engine is GeckoView, the one of Firefox, because Android's own WebView cannot run extensions.
+
+| Area | What is included |
+| --- | --- |
+| Extensions | Firefox extensions from Mozilla's store, searched and installed inside Aero after a question that lists their permissions. They can be switched off, allowed in private tabs or removed, and their menus open from the menu of Aero. uBlock Origin is offered on the home page |
+| Home page | Clock, date and your sites over one of fifteen photos, with the address bar at the bottom |
+| Tabs | Groups with a name and a colour, private tabs, and the tabs are restored after a restart. At most eight stay awake |
+| Warnings | Sites known for stealing passwords or spreading malware are not opened. The lists are searched on the phone |
+| Everyday use | Bookmarks, history, downloads, find in page, desktop view, sound that goes on in the background |
+| Languages | English and Turkish |
+
+It needs Android 10 or newer. The packages are in [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases/releases) under tags that start with `android-v`; `arm64-v8a` is the right one for almost every phone. Aero looks for updates twice a day, and Android asks before each is installed.
+
+Known limitations of the Android version: extensions of the Chrome Web Store do not work, there is no synchronisation with Aero for Windows and no reading view, security fixes of the engine arrive only with a new version of Aero, and it has been tested on an emulated phone, not yet on a real one. Building and releasing it are described in [docs/notes/android.md](docs/notes/android.md).
+
 ## Measurements
 
 Measured with version 0.2.2, Aero's own engine and the sandbox on; the YouTube case was repeated with 0.2.3 and gave 274 MB. Memory is the sum of the private working sets of all processes, the value Task Manager shows.
@@ -85,6 +102,8 @@ These are the values once pages have settled. While a page loads, and while you 
 .\scripts\publish.ps1 -Notes docs\releases\<version>.md    # publishes it in Aero-Releases
 ```
 
+The Android version is built with Android Studio's JDK and `android\gradlew.bat`, see [docs/notes/android.md](docs/notes/android.md).
+
 `cargo run` does not work. `aero.exe` is the CEF bootstrap program that carries the sandbox, and it loads the browser itself from `aero.dll`. Details are in [docs/notes/cef-api.md](docs/notes/cef-api.md).
 
 ## Tests
@@ -107,6 +126,8 @@ To try a build without touching your own profile, start it with `aero.exe --prof
 | `aero-store` | Settings, history and session in SQLite |
 | `aero-adblock` | Filter lists, blocking, and the lists of dangerous sites |
 | `aero-app` | The window and everything drawn in it |
+
+`android/` is a separate Gradle project and not part of the Rust workspace.
 
 The home page, the settings and sleeping tabs are drawn by the application, so they need no renderer process.
 
@@ -139,4 +160,4 @@ The notes in `docs/` are partly in Turkish, partly in English: measurements, CEF
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The copy of `iced_tiny_skia` is also under MIT, by Héctor Ramón and the iced contributors. Chromium and CEF come with their own licences (`Chromium-CREDITS.html`). The licences of all Rust packages and the sources of the photos are in `Lisanslar.html`, which `scripts/licenses.ps1` makes for the installer; both files are installed with Aero and open from the settings. Filter lists are not part of this repository or of the installer. They are downloaded from their sources at first start: EasyList and EasyPrivacy, the phishing filter (CC BY-SA 4.0) and URLhaus filter of [malware-filter](https://gitlab.com/malware-filter), and [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) (MIT).
+MIT, see [LICENSE](LICENSE). The copy of `iced_tiny_skia` is also under MIT, by Héctor Ramón and the iced contributors. Chromium and CEF come with their own licences (`Chromium-CREDITS.html`). GeckoView, the engine of the Android version, is under the Mozilla Public License 2.0; its source is at [mozilla-firefox/firefox](https://github.com/mozilla-firefox/firefox). The licences of all Rust packages and the sources of the photos are in `Lisanslar.html`, which `scripts/licenses.ps1` makes for the installer; both files are installed with Aero and open from the settings. Filter lists are not part of this repository or of the installer. They are downloaded from their sources at first start: EasyList and EasyPrivacy, the phishing filter (CC BY-SA 4.0) and URLhaus filter of [malware-filter](https://gitlab.com/malware-filter), and [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) (MIT).

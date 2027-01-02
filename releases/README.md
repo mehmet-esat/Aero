@@ -9,6 +9,10 @@ Installers for Aero, a web browser for Windows 11 built on Chromium. It speaks E
 
 The installer is not signed, so Windows SmartScreen shows a warning the first time.
 
+## Android
+
+The packages for Android 10 and newer are in the releases whose tags start with `android-v`, see [all releases](https://github.com/mehmet-esat/Aero-Releases/releases). Take `Aero-<version>-arm64-v8a.apk`, or `armeabi-v7a` if an older phone refuses it. `android.json` in this repository names the newest version with the SHA-256 of each package; installed copies read it twice a day.
+
 ## Check the download
 
 `latest.json` beside each installer holds its SHA-256 and, after version 0.3.0, a signature that an installed Aero checks before it takes an update. For the first installation, compare the SHA-256 with:
@@ -30,4 +34,4 @@ An installed Aero reads `latest.json` of the latest release. Since 0.2.3 it does
 
 Aero is under the MIT licence. Chromium and the other parts have their own licences, installed with the browser as `Chromium-CREDITS.html` and `Lisanslar.html`.
 
-This repository holds only installers. `.github/workflows/publish.yml` joins an uploaded installer, checks it against `latest.json` and publishes it.
+This repository holds only installers. `.github/workflows/publish.yml` joins an uploaded installer, checks it against `latest.json` and publishes it; `publish-android.yml` does the same for the Android packages.

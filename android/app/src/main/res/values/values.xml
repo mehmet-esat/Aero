@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tile">#1c1a1f</color>
+    <style name="Aero" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#151517</item>
+        <item name="android:colorAccent">#ffc299</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

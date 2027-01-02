@@ -1,0 +1,39 @@
+# The Android version of publish.yml. scripts/publish-android.ps1 pushes the packages in parts to
+# upload/android-v<version>. This joins and checks them, publishes them as a release and then
+# points android.json on main, which installed copies read, at them.
+# The release is never the latest one: Aero for Windows looks for its updates there.
+name: Publish for Android
+on:
+  push:
+    branches: ['upload/android-v*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#upload/}"
+          version=$(jq -r .version android.json)
+          test "$tag" = "android-v$version"
+          files=()
+          for abi in $(jq -r '.files | keys[]' android.json); do
+            file="Aero-$version-$abi.apk"
+            test "$(jq -r ".files[\"$abi\"].url" android.json)" = "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$file"
+            cat "parts/$abi"/* > "$file"
+            echo "$(jq -r ".files[\"$abi\"].sha256" android.json)  $file" | sha256sum --check
+            files+=("$file")
+          done
+          gh release create "$tag" "${files[@]}" --target main --title "Aero for Android $version" --notes-file notes.md --latest=false
+          cp android.json "$RUNNER_TEMP/android.json"
+          git fetch -q origin main
+          git checkout -q -f -B main origin/main
+          cp "$RUNNER_TEMP/android.json" android.json
+          git add android.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "Aero for Android $version"
+          git push -q origin main
+          git push origin --delete "$GITHUB_REF_NAME"
