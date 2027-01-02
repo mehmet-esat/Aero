@@ -2,6 +2,7 @@ package aero
 
 import android.content.pm.PackageManager
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PermissionDelegate
 import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission
@@ -24,7 +25,12 @@ class Permissions(private val tab: Tab) : PermissionDelegate {
             PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS, PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS ->
                 tr("yerel ağındaki cihazlara erişmek istiyor", "wants to reach devices in your network")
             PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE -> return GeckoResult.fromValue(ContentPermission.VALUE_ALLOW)
-            // Notifications, sound that starts by itself, virtual reality
+            // Sound may start once the page was touched, as the play button is often in another
+            // site than the player. "Prompt" is a no that the engine does not keep.
+            PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE -> {
+                return GeckoResult.fromValue(if (tab.touched) ContentPermission.VALUE_ALLOW else ContentPermission.VALUE_PROMPT)
+            }
+            // Notifications, virtual reality
             else -> return GeckoResult.fromValue(ContentPermission.VALUE_DENY)
         }
         val answer = GeckoResult<Int>()
@@ -49,5 +55,15 @@ class Permissions(private val tab: Tab) : PermissionDelegate {
             else -> return callback.reject()
         }
         Ui.ask("${shortHost(uri)} $what", null, tr("İzin ver", "Allow"), no = { callback.reject() }, noLabel = tr("Verme", "Deny"), tab = tab) { callback.grant(eye, ear) }
+    }
+
+    companion object {
+        /** The engine keeps the answer about sound per site and for ever; it belongs to one page. */
+        fun forgetSound(runtime: GeckoRuntime) {
+            runtime.storageController.allPermissions.accept({ all ->
+                all.orEmpty().filter { it.permission == PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE && it.value != ContentPermission.VALUE_PROMPT }
+                    .forEach { runtime.storageController.setPermission(it, ContentPermission.VALUE_PROMPT) }
+            }, {})
+        }
     }
 }

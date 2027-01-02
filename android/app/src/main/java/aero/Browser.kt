@@ -53,6 +53,8 @@ class Tab(val id: Long, url: String, title: String, val private: Boolean) {
     var state: GeckoSession.SessionState? = null
     var opener: Tab? = null
     var media: org.mozilla.geckoview.MediaSession? = null
+    /** Its page was touched since it was loaded: it may start a video with sound. */
+    var touched = false
 
     val home get() = url.isEmpty()
     val name get() = when {
@@ -109,6 +111,7 @@ object Browser {
             if (saved.active) current = tab
         }
         if (current == null) current = tabs.lastOrNull()
+        Permissions.forgetSound(runtime)
         Extensions.start()
         Downloads.start()
         guard.keepFresh()
@@ -116,17 +119,21 @@ object Browser {
         if (current == null) open("") else select(current!!)
     }
 
+    // Not the strict level: that one also stops players embedded in other sites, which then load for ever.
+    private val level get() = if (Settings.trackers) ContentBlocking.EtpLevel.DEFAULT else ContentBlocking.EtpLevel.NONE
+    private val lists get() = if (Settings.trackers) ContentBlocking.AntiTracking.DEFAULT else ContentBlocking.AntiTracking.NONE
+
     private fun blocking() = ContentBlocking.Settings.Builder()
-        .enhancedTrackingProtectionLevel(if (Settings.trackers) ContentBlocking.EtpLevel.STRICT else ContentBlocking.EtpLevel.NONE)
-        .antiTracking(if (Settings.trackers) ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.NONE)
+        .enhancedTrackingProtectionLevel(level)
+        .antiTracking(lists)
         .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
         .queryParameterStrippingEnabled(Settings.trackers)
         .build()
 
     fun applySettings() {
         val s = runtime.settings
-        s.contentBlocking.setEnhancedTrackingProtectionLevel(if (Settings.trackers) ContentBlocking.EtpLevel.STRICT else ContentBlocking.EtpLevel.NONE)
-        s.contentBlocking.setAntiTracking(if (Settings.trackers) ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.NONE)
+        s.contentBlocking.setEnhancedTrackingProtectionLevel(level)
+        s.contentBlocking.setAntiTracking(lists)
         s.setAllowInsecureConnections(if (Settings.httpsOnly) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL)
     }
 
@@ -440,7 +447,7 @@ object Browser {
     }
 
     private class Progress(val tab: Tab) : GeckoSession.ProgressDelegate {
-        override fun onPageStart(session: GeckoSession, url: String) { tab.loading = true; tab.progress = 5; tab.secure = false }
+        override fun onPageStart(session: GeckoSession, url: String) { tab.loading = true; tab.progress = 5; tab.secure = false; tab.touched = false; Permissions.forgetSound(runtime) }
         override fun onPageStop(session: GeckoSession, success: Boolean) { tab.loading = false }
         override fun onProgressChange(session: GeckoSession, progress: Int) { tab.progress = progress }
         override fun onSecurityChange(session: GeckoSession, info: GeckoSession.ProgressDelegate.SecurityInformation) { tab.secure = info.isSecure }

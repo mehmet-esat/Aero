@@ -7,7 +7,7 @@ plugins {
 
 // The engine. Security fixes of Firefox reach Aero only through this line: docs/notes/android.md
 val gecko = "162.0.20261218144139"
-val release = "0.1.0"
+val release = "0.1.1"
 
 // Outside the repository. Without it a release build is not signed.
 val key = Properties().apply {

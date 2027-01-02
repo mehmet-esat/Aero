@@ -1,6 +1,7 @@
 package aero
 
 import android.graphics.Color as Paint
+import android.view.MotionEvent
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -124,6 +125,7 @@ private fun Page(tab: Tab, typing: Boolean) {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     coverUntilFirstPaint(Paint.rgb(21, 21, 23))
                     setAutofillEnabled(true)
+                    setOnTouchListener { _, event -> if (event.actionMasked == MotionEvent.ACTION_UP) Browser.current?.touched = true; false }
                 }
             },
             Modifier.fillMaxSize(),
