@@ -2,7 +2,7 @@
 
 A web browser for Windows 11 that aims to use little memory. Pages open in the WebView2 that comes with Windows; a second Chromium, through CEF, is included and can be chosen in the settings. The interface is written in Rust with iced and drawn without a web page of its own. It speaks English, Turkish, German, French, Spanish and Russian.
 
-**Status:** version 0.5.5 for Windows, and 0.1.0, the first version, for Android. See [Aero for Android](#aero-for-android).
+**Status:** version 0.5.5 for Windows, and 0.1.1 for Android. See [Aero for Android](#aero-for-android).
 
 ![The home page of Aero: a large clock, a search field and a bar of sites over a photo of a glacier, with two tab groups in the title bar](docs/images/home.webp)
 
@@ -61,7 +61,7 @@ The Android version is an app of its own in [android/](android). It shares the l
 
 It needs Android 10 or newer. The packages are in [Aero-Releases](https://github.com/mehmet-esat/Aero-Releases/releases) under tags that start with `android-v`; `arm64-v8a` is the right one for almost every phone. Aero looks for updates twice a day, and Android asks before each is installed.
 
-Known limitations of the Android version: extensions of the Chrome Web Store do not work, there is no synchronisation with Aero for Windows and no reading view, security fixes of the engine arrive only with a new version of Aero, and it has been tested on an emulated phone, not yet on a real one. Building and releasing it are described in [docs/notes/android.md](docs/notes/android.md).
+Known limitations of the Android version: extensions of the Chrome Web Store do not work, there is no synchronisation with Aero for Windows and no reading view, security fixes of the engine arrive only with a new version of Aero, and most of the testing so far was done on an emulated phone. Building and releasing it are described in [docs/notes/android.md](docs/notes/android.md).
 
 ## Measurements
 
